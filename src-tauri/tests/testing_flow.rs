@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use mcptester_lib::i18n::Locale;
 use mcptester_lib::mcp::connection::{CallOptions, ConnectionHandle};
 use mcptester_lib::mcp::models::{
     CallOrigin, RuntimeSettings, ShellWrap, StdioConfig, TransportKind,
@@ -37,8 +38,8 @@ async fn generate_preview_is_deterministic_and_assertion_passes() {
     let snapshot = h.capabilities(true).await.expect("枚举失败");
     let options = GenerationOptions::default();
 
-    let first = generator::generate(&snapshot, &[], &options);
-    let second = generator::generate(&snapshot, &[], &options);
+    let first = generator::generate(&snapshot, &[], &options, Locale::ZhCn);
+    let second = generator::generate(&snapshot, &[], &options, Locale::ZhCn);
     assert_eq!(first.capability_hash.len(), 32);
     assert!(first.stats.positive >= 1);
     assert!(first.stats.boundary >= 1 || first.stats.negative >= 1);
@@ -85,6 +86,7 @@ async fn generate_preview_is_deterministic_and_assertion_passes() {
         &positive.assertions,
         &record,
         output_schema,
+        Locale::ZhCn,
     );
     assert_eq!(
         evaluation.status,

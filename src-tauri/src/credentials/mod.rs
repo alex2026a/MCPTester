@@ -18,6 +18,7 @@
 use keyring_core::api::CredentialPersistence;
 
 use crate::core::errors::AppError;
+use crate::i18n;
 
 /// keyring 服务名
 pub const SERVICE: &str = "mcptester";
@@ -207,7 +208,7 @@ fn map_store_error(e: keyring_core::Error) -> AppError {
     match e {
         keyring_core::Error::NoEntry => AppError::CredentialNotFound,
         keyring_core::Error::NoDefaultStore => {
-            AppError::CredentialStoreUnavailable("默认凭据库未初始化".to_string())
+            AppError::CredentialStoreUnavailable(i18n::t("core.default_store_missing"))
         }
         other => AppError::Credential(other.to_string()),
     }

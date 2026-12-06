@@ -24,6 +24,8 @@ export type LoadRunStatus =
 export interface LoadStage {
   duration_secs: number;
   target_vus: number;
+  /** 阶段入口线性爬坡秒数；0 = 瞬时切换。 */
+  ramp_secs: number;
 }
 
 export interface LoadOperation {
@@ -222,6 +224,7 @@ export interface ActiveLoadRun {
   suite_name: string;
   profile_name: string;
   started_at: string;
+  stages: LoadStage[];
   latest?: LoadTick | null;
 }
 

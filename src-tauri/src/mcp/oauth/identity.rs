@@ -12,6 +12,8 @@ use rmcp::transport::auth::AuthorizationMetadata;
 use crate::mcp::models::OAuthConfig;
 use crate::storage::oauth_repo::{ClientSecretSource, OAuthCredentialRow, RegistrationKind};
 
+use crate::i18n;
+
 use super::error::OAuthError;
 
 /// 已持久化的客户端身份（只读）
@@ -233,9 +235,7 @@ fn dcr_or_error(
         })
     } else {
         Err(OAuthError::Registration {
-            message: "授权服务器不支持 CIMD，也没有 registration_endpoint；\
-                      请填写 client_id 或配置 CIMD"
-                .to_string(),
+            message: i18n::t("oauth_error.cimd_unsupported"),
         })
     }
 }

@@ -6,6 +6,8 @@
  * - 路径取值（复制值、匹配预览）。
  */
 
+import { translate } from "../../i18n";
+
 export type JsonPath = (string | number)[];
 
 export interface JsonMatch {
@@ -40,9 +42,13 @@ export function previewValue(value: unknown, max = 80): string {
     default:
       break;
   }
-  if (Array.isArray(value)) return `[${value.length} 项]`;
+  if (Array.isArray(value)) {
+    return translate("jsonView.arrayItems", { count: value.length });
+  }
   if (typeof value === "object") {
-    return `{${Object.keys(value as Record<string, unknown>).length} 个键}`;
+    return translate("jsonView.objectKeys", {
+      count: Object.keys(value as Record<string, unknown>).length,
+    });
   }
   return truncate(String(value), max);
 }

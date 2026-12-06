@@ -7,6 +7,7 @@ pub mod capability_export;
 pub mod events;
 pub mod history;
 pub mod import_export;
+pub mod interface_usage;
 pub mod input;
 pub mod loadtest;
 pub mod oauth;
@@ -18,6 +19,7 @@ pub mod testing;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use crate::i18n;
 use crate::mcp::ConnectionManager;
 use crate::mcp::input::InputBroker;
 use crate::mcp::oauth::OAuthService;
@@ -54,10 +56,10 @@ pub enum RunKind {
 }
 
 impl RunKind {
-    fn as_str(self) -> &'static str {
+    fn as_str(self) -> String {
         match self {
-            RunKind::Test => "测试",
-            RunKind::Load => "压测",
+            RunKind::Test => i18n::t("run_slot.test"),
+            RunKind::Load => i18n::t("run_slot.load"),
         }
     }
 }
@@ -77,16 +79,23 @@ pub struct RunSlotGuard {
 
 impl RunSlotGuard {
     pub fn reserve(slot: Arc<Mutex<Option<RunSlot>>>, kind: RunKind) -> Result<Self, String> {
-        let mut guard = slot.lock().map_err(|_| "运行预约锁异常".to_string())?;
+        let mut guard = slot
+            .lock()
+            .map_err(|_| i18n::t("run_slot.lock_failed"))?;
         if let Some(existing) = guard.as_ref() {
-            return Err(format!(
-                "已有{}正在运行，请先{}",
-                existing.kind.as_str(),
-                if existing.kind == RunKind::Load {
-                    "停止"
-                } else {
-                    "取消"
-                }
+            return Err(i18n::ta(
+                "run_slot.busy",
+                &[
+                    ("kind", existing.kind.as_str()),
+                    (
+                        "action",
+                        if existing.kind == RunKind::Load {
+                            i18n::t("run_slot.stop")
+                        } else {
+                            i18n::t("run_slot.cancel")
+                        },
+                    ),
+                ],
             ));
         }
         *guard = Some(RunSlot {

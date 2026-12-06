@@ -34,8 +34,12 @@ import {
   updateServer,
   type ImportReport,
 } from "../api/servers";
+import { translate, useT } from "../i18n";
+import type { MessageKey } from "../i18n/types";
+import { confirmAction } from "../lib/confirm";
 import { toErrorInfo, type ErrorInfo } from "../lib/errors";
 import { moveItem } from "../lib/serverOrder";
+import { useInterfaceSelectionStore } from "../stores/interfaceSelection";
 import { toast } from "../stores/toast";
 import type {
   ServerConfig,
@@ -44,14 +48,15 @@ import type {
   TransportKind,
 } from "../types/models";
 
-const TRANSPORT_LABEL: Record<TransportKind, string> = {
-  stdio: "stdio",
-  streamable_http: "HTTP",
-  sse: "SSE（旧协议）",
+const TRANSPORT_KEYS: Record<TransportKind, MessageKey> = {
+  stdio: "servers.transport.stdio",
+  streamable_http: "servers.transport.http",
+  sse: "servers.transport.sse",
 };
 
 /** 服务器页：列表 + 连接管理 + 新建/编辑 */
 export function Servers() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const servers = useQuery({ queryKey: ["servers"], queryFn: listServers });
   const appInfo = useQuery({ queryKey: ["appInfo"], queryFn: getAppInfo });
@@ -122,57 +127,78 @@ export function Servers() {
       setEditing(null);
       invalidate();
       if (wasConnected) {
-        toast.success("配置已保存", {
-          message: "重连后生效",
+        toast.success(translate("servers.toast.saved"), {
+          message: translate("servers.toast.reconnectMessage"),
           action: {
-            label: "重连",
+            label: translate("servers.toast.reconnectAction"),
             run: () => reconnect.mutate(savedId),
           },
         });
       }
     },
-    onError: (error) => toast.fromError(error, "保存失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("servers.toast.saveFailed")),
   });
   const probe = useMutation({
     mutationFn: (id: string) => probeServer(id),
     onSuccess: (result) => {
       if (result.ok) {
-        toast.success(`探测成功（${result.rtt_ms}ms）`, {
-          message: result.detail,
-        });
+        toast.success(
+          translate("servers.toast.probeOk", { ms: result.rtt_ms }),
+          {
+            message: result.detail,
+          },
+        );
       } else {
-        toast.error("探测失败", { message: result.detail, sticky: true });
+        toast.error(translate("servers.toast.probeFailed"), {
+          message: result.detail,
+          sticky: true,
+        });
       }
     },
-    onError: (error) => toast.fromError(error, "探测失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("servers.toast.probeFailed")),
   });
   const remove = useMutation({
     mutationFn: (id: string) => deleteServer(id),
-    onSuccess: invalidate,
-    onError: (error) => toast.fromError(error, "删除失败"),
+    onSuccess: (_data, id) => {
+      queryClient.removeQueries({ queryKey: ["interface-usage", id] });
+      useInterfaceSelectionStore.getState().clearServer(id);
+      invalidate();
+    },
+    onError: (error) =>
+      toast.fromError(error, translate("servers.toast.deleteFailed")),
   });
   const logout = useMutation({
     mutationFn: (id: string) => logoutOAuth(id),
     onSuccess: (result) => {
       toast.success(
-        result.revoked ? "已退出并撤销授权" : "已退出登录（本地凭据已清除）",
+        translate(
+          result.revoked
+            ? "servers.toast.logoutRevoked"
+            : "servers.toast.logoutLocal",
+        ),
         result.detail ? { message: result.detail } : undefined,
       );
       invalidate();
     },
-    onError: (error) => toast.fromError(error, "退出登录失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("servers.toast.logoutFailed")),
   });
   const clearRegistration = useMutation({
     mutationFn: (id: string) => clearOAuthRegistration(id),
     onSuccess: (result) => {
       toast.success(
-        result.cleared
-          ? "已清除客户端注册；下次登录会重新选择 DCR/CIMD"
-          : "没有可清除的客户端注册",
+        translate(
+          result.cleared
+            ? "servers.toast.registrationCleared"
+            : "servers.toast.registrationNone",
+        ),
       );
       invalidate();
     },
-    onError: (error) => toast.fromError(error, "清除客户端注册失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("servers.toast.registrationFailed")),
   });
   const duplicate = useMutation({
     mutationFn: (id: string) => duplicateServer(id),
@@ -184,17 +210,21 @@ export function Servers() {
         ) ||
         (config.stdio?.env ?? []).some((item) => item.secret && !item.value);
       const messages = [
-        pending ? "部分敏感请求头待配置，请编辑副本补全" : null,
+        pending ? translate("servers.toast.duplicatePending") : null,
         source?.oauth?.configured
-          ? "OAuth 登录状态、客户端密钥与注册身份未复制，请重新登录/注册"
+          ? translate("servers.toast.duplicateOauth")
           : null,
       ].filter((item): item is string => Boolean(item));
-      toast.success(`已复制为「${config.name}」`, {
-        message: messages.length > 0 ? messages.join("；") : undefined,
-      });
+      toast.success(
+        translate("servers.toast.duplicated", { name: config.name }),
+        {
+          message: messages.length > 0 ? messages.join(" · ") : undefined,
+        },
+      );
       invalidate();
     },
-    onError: (error) => toast.fromError(error, "复制服务器失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("servers.toast.duplicateFailed")),
   });
   const reorder = useMutation<
     void,
@@ -220,7 +250,7 @@ export function Servers() {
       if (context?.previous) {
         queryClient.setQueryData(["servers"], context.previous);
       }
-      toast.fromError(error, "保存服务器顺序失败");
+      toast.fromError(error, translate("servers.toast.reorderFailed"));
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["servers"] });
@@ -325,13 +355,17 @@ export function Servers() {
     <section className="flex h-full flex-col">
       <div className="mb-2 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <h2 className="text-xl font-semibold text-slate-800">服务器</h2>
+          <h2 className="text-xl font-semibold text-slate-800">
+            {t("servers.title")}
+          </h2>
           {appInfo.data?.portable ? (
             <span
               className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700"
-              title={`便携数据目录：${appInfo.data.data_dir}`}
+              title={t("servers.portableDataDirTitle", {
+                path: appInfo.data.data_dir,
+              })}
             >
-              便携模式
+              {t("servers.portable")}
             </span>
           ) : null}
         </div>
@@ -341,14 +375,14 @@ export function Servers() {
             className="rounded border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50"
             onClick={() => setImportOpen(true)}
           >
-            导入
+            {t("servers.importAction")}
           </button>
           <button
             type="button"
             className="rounded border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50"
             onClick={() => setExportOpen(true)}
           >
-            导出
+            {t("servers.exportAction")}
           </button>
           <button
             type="button"
@@ -358,25 +392,24 @@ export function Servers() {
               setShowForm(true);
             }}
           >
-            新建服务器
+            {t("servers.newServer")}
           </button>
         </div>
       </div>
 
       {serverList.length > 1 ? (
         <p className="mb-3 text-[11px] text-slate-400">
-          拖动左侧手柄调整顺序；接口/测试页的服务器选择列表会按状态分组，组内沿用此顺序。
+          {t("servers.reorderHint")}
         </p>
       ) : null}
 
       {appInfo.data?.config_error ? (
         <div className="mb-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600">
-          启动配置：{appInfo.data.config_error}
+          {t("servers.configError", { error: appInfo.data.config_error })}
         </div>
       ) : appInfo.data?.config_changed ? (
         <div className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-          启动配置文件已变化；seed
-          模式不会覆盖已有服务器。可在「设置」页重新应用配置。
+          {t("servers.configChanged")}
         </div>
       ) : null}
 
@@ -400,15 +433,15 @@ export function Servers() {
 
       <div className="flex-1 space-y-3 overflow-y-auto">
         {servers.isLoading ? (
-          <div className="text-sm text-slate-400">加载中…</div>
+          <div className="text-sm text-slate-400">{t("common.loading")}</div>
         ) : servers.isError ? (
           <div className="text-sm text-red-500">
-            加载失败：{String(servers.error)}
+            {t("servers.loadFailed", { error: String(servers.error) })}
           </div>
         ) : (servers.data ?? []).length === 0 ? (
           <EmptyState
-            title="还没有服务器"
-            description="点击右上角「新建服务器」添加 stdio / HTTP / SSE 服务器，然后连接并开始测试接口。"
+            title={t("servers.emptyTitle")}
+            description={t("servers.emptyDescription")}
           />
         ) : (
           serverList.map((server) => {
@@ -450,8 +483,10 @@ export function Servers() {
                     onKeyDown={(event) => handleKeyboard(event, server.id)}
                     disabled={reorder.isPending}
                     className="shrink-0 cursor-grab rounded px-1 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40"
-                    aria-label={`调整「${server.name}」顺序，使用上下方向键移动`}
-                    title="拖动排序；聚焦后可用 ↑/↓"
+                    aria-label={t("servers.reorderItem", {
+                      name: server.name,
+                    })}
+                    title={t("servers.reorderItemHint")}
                   >
                     ⠿
                   </button>
@@ -461,14 +496,14 @@ export function Servers() {
                         {server.name}
                       </span>
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
-                        {TRANSPORT_LABEL[server.transport]}
+                        {t(TRANSPORT_KEYS[server.transport])}
                       </span>
                       {server.origin?.source === "config" ? (
                         <span
                           className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] text-sky-600"
-                          title="由 mcptester.config.json 预置；凭据以明文保存在本地数据库"
+                          title={t("servers.configFileHint")}
                         >
-                          配置文件
+                          {t("servers.configFile")}
                         </span>
                       ) : null}
                       {oauthConfigured ? (
@@ -480,33 +515,42 @@ export function Servers() {
                           }`}
                           title={
                             server.oauth?.refreshable
-                              ? `OAuth 已登录${server.oauth.expires_at ? `，过期时间 ${server.oauth.expires_at}` : ""}`
-                              : "OAuth 本次会话有效；重启后需重新登录"
+                              ? t("servers.oauth.authorizedTitle", {
+                                  expires: server.oauth.expires_at
+                                    ? t("servers.oauth.expires", {
+                                        time: server.oauth.expires_at,
+                                      })
+                                    : "",
+                                })
+                              : t("servers.oauth.sessionTitle")
                           }
                         >
                           {oauthRequired
-                            ? "OAuth 需要登录"
+                            ? t("servers.oauth.required")
                             : oauthStepUp
-                              ? "OAuth 需要补充授权"
+                              ? t("servers.oauth.stepUp")
                               : oauthAuthorized
-                                ? "OAuth 已登录"
-                                : "OAuth 未登录"}
+                                ? t("servers.oauth.loggedIn")
+                                : t("servers.oauth.notLoggedIn")}
                         </span>
                       ) : null}
                       {server.oauth?.allow_insecure_http ? (
                         <span
                           className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] text-red-600"
-                          title="OAuth 允许明文 HTTP：授权码与 token 可能被同网段截获"
+                          title={t("servers.oauth.insecureHint")}
                         >
-                          明文 HTTP
+                          {t("servers.oauth.insecure")}
                         </span>
                       ) : null}
                     </div>
                     <StatusBadge state={server.state} />
                     {oauthStepUp ? (
                       <p className="text-[11px] text-amber-700">
-                        缺少权限：
-                        {oauthRequiredScope ?? "由服务器挑战指定"}
+                        {t("servers.oauth.missingScope", {
+                          scope:
+                            oauthRequiredScope ??
+                            t("servers.oauth.scopeFromChallenge"),
+                        })}
                       </p>
                     ) : null}
                     {stateError ? (
@@ -516,7 +560,8 @@ export function Servers() {
                         title={stateError.message}
                         onClick={() => setDetail(stateError)}
                       >
-                        {stateError.message}（详情）
+                        {stateError.message}
+                        {t("servers.details")}
                       </button>
                     ) : null}
                   </div>
@@ -530,14 +575,14 @@ export function Servers() {
                         onClick={() => disconnect.mutate(server.id)}
                         disabled={busy}
                       >
-                        断开
+                        {t("servers.actions.disconnect")}
                       </button>
                       <button
                         type="button"
                         className="rounded border border-slate-200 px-2 py-1 hover:bg-slate-50"
                         onClick={() => probe.mutate(server.id)}
                       >
-                        探测
+                        {t("servers.actions.probe")}
                       </button>
                     </>
                   ) : (
@@ -547,7 +592,9 @@ export function Servers() {
                       onClick={() => connect.mutate(server.id)}
                       disabled={busy}
                     >
-                      {server.state.state === "connecting" ? "连接中…" : "连接"}
+                      {server.state.state === "connecting"
+                        ? t("servers.actions.connecting")
+                        : t("servers.actions.connect")}
                     </button>
                   )}
                   {server.state.state === "lost" ||
@@ -558,7 +605,7 @@ export function Servers() {
                       onClick={() => reconnect.mutate(server.id)}
                       disabled={busy}
                     >
-                      重连
+                      {t("servers.actions.reconnect")}
                     </button>
                   ) : null}
                   {oauthRequired ||
@@ -569,7 +616,9 @@ export function Servers() {
                       className="rounded border border-sky-200 bg-sky-50 px-2 py-1 text-sky-700 hover:bg-sky-100"
                       onClick={() => setOauthServer(server)}
                     >
-                      {oauthStepUp ? "补充授权" : "登录"}
+                      {oauthStepUp
+                        ? t("servers.actions.stepUp")
+                        : t("servers.actions.login")}
                     </button>
                   ) : null}
                   {oauthConfigured && oauthAuthorized && !oauthRequired ? (
@@ -579,7 +628,7 @@ export function Servers() {
                       onClick={() => logout.mutate(server.id)}
                       disabled={logout.isPending}
                     >
-                      退出登录
+                      {t("servers.actions.logout")}
                     </button>
                   ) : null}
                   {oauthConfigured ? (
@@ -588,7 +637,7 @@ export function Servers() {
                       className="rounded border border-slate-200 px-2 py-1 hover:bg-slate-50"
                       onClick={() => setDiagnosticsServer(server)}
                     >
-                      诊断
+                      {t("servers.actions.diagnostics")}
                     </button>
                   ) : null}
                   {oauthConfigured ? (
@@ -596,17 +645,19 @@ export function Servers() {
                       type="button"
                       className="rounded border border-amber-200 px-2 py-1 text-amber-700 hover:bg-amber-50 disabled:opacity-50"
                       onClick={() => {
-                        if (
-                          window.confirm(
-                            "清除客户端注册会删除当前 DCR/CIMD 身份和 token，下次登录将重新注册。继续？",
-                          )
-                        ) {
-                          clearRegistration.mutate(server.id);
-                        }
+                        void (async () => {
+                          if (
+                            await confirmAction(
+                              t("servers.confirm.clearRegistration"),
+                            )
+                          ) {
+                            clearRegistration.mutate(server.id);
+                          }
+                        })();
                       }}
                       disabled={clearRegistration.isPending}
                     >
-                      清除注册
+                      {t("servers.actions.clearRegistration")}
                     </button>
                   ) : null}
                   <button
@@ -624,29 +675,33 @@ export function Servers() {
                     disabled={duplicate.isPending}
                     onClick={() => duplicate.mutate(server.id)}
                   >
-                    复制
+                    {t("servers.actions.copy")}
                   </button>
                   <button
                     type="button"
                     className="rounded border border-slate-200 px-2 py-1 hover:bg-slate-50"
                     onClick={() => void startEdit(server.id)}
                   >
-                    编辑
+                    {t("servers.actions.edit")}
                   </button>
                   <button
                     type="button"
                     className="rounded border border-red-100 px-2 py-1 text-red-500 hover:bg-red-50"
                     onClick={() => {
-                      if (
-                        window.confirm(
-                          `确定删除服务器「${server.name}」？（历史记录保留）`,
-                        )
-                      ) {
-                        remove.mutate(server.id);
-                      }
+                      void (async () => {
+                        if (
+                          await confirmAction(
+                            t("servers.confirm.delete", {
+                              name: server.name,
+                            }),
+                          )
+                        ) {
+                          remove.mutate(server.id);
+                        }
+                      })();
                     }}
                   >
-                    删除
+                    {t("servers.actions.delete")}
                   </button>
                 </div>
               </div>
@@ -685,7 +740,11 @@ export function Servers() {
           onClose={() => setImportOpen(false)}
           onImported={(report: ImportReport) => {
             toast.success(
-              `导入完成：新增 ${report.added}，跳过 ${report.skipped.length}，失败 ${report.failed.length}`,
+              translate("servers.toast.imported", {
+                added: report.added,
+                skipped: report.skipped.length,
+                failed: report.failed.length,
+              }),
             );
             setImportOpen(false);
             invalidate();
@@ -696,7 +755,7 @@ export function Servers() {
       {exportOpen ? (
         <ExportPreviewDialog
           key={exportFormat}
-          title="导出服务器配置"
+          title={t("servers.export.title")}
           defaultFilename={`mcptester-servers-${new Date()
             .toISOString()
             .slice(0, 10)
@@ -712,8 +771,8 @@ export function Servers() {
                 setExportFormat(event.target.value as "claude" | "vscode")
               }
             >
-              <option value="claude">Claude / Cursor 格式（mcpServers）</option>
-              <option value="vscode">VS Code 格式（servers）</option>
+              <option value="claude">{t("servers.export.claudeFormat")}</option>
+              <option value="vscode">{t("servers.export.vscodeFormat")}</option>
             </select>
           }
         />

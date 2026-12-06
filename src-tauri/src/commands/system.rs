@@ -6,6 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::bootstrap::config_file;
 use crate::commands::AppState;
+use crate::i18n;
 
 /// 客户端支持的协议版本清单（与 02 文档 1.1 对齐，新版本在前）
 pub const SUPPORTED_PROTOCOL_VERSIONS: [&str; 5] = [
@@ -68,7 +69,7 @@ pub fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInf
 pub fn open_data_dir(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     app.opener()
         .open_path(state.data_dir.display().to_string(), None::<&str>)
-        .map_err(|e| format!("打开数据目录失败：{e}"))
+        .map_err(|e| i18n::ta("system.open_data_dir_failed", &[("error", e.to_string())]))
 }
 
 /// 调起系统文件管理器打开启动配置文件所在目录；未找到配置时打开数据目录。
@@ -85,5 +86,5 @@ pub fn open_config_dir(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 
     app.opener()
         .open_path(target.display().to_string(), None::<&str>)
-        .map_err(|e| format!("打开配置目录失败：{e}"))
+        .map_err(|e| i18n::ta("system.open_config_dir_failed", &[("error", e.to_string())]))
 }

@@ -43,6 +43,9 @@ pub enum LoadSessionMode {
 pub struct LoadStage {
     pub duration_secs: u64,
     pub target_vus: u32,
+    /// 阶段入口线性爬坡秒数；0 = 瞬时切换到 target_vus。
+    #[serde(default)]
+    pub ramp_secs: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -60,6 +63,7 @@ fn default_stages() -> Vec<LoadStage> {
     vec![LoadStage {
         duration_secs: 60,
         target_vus: 10,
+        ramp_secs: 0,
     }]
 }
 
@@ -405,6 +409,7 @@ pub struct ActiveLoadRun {
     pub suite_name: String,
     pub profile_name: String,
     pub started_at: DateTime<Utc>,
+    pub stages: Vec<LoadStage>,
     pub latest: Option<LoadTick>,
 }
 
@@ -513,5 +518,37 @@ pub fn max_vus_for(transport: &TransportKind, shared: bool, oauth: bool) -> u32 
         TransportKind::Sse => MAX_SSE_VUS,
         TransportKind::StreamableHttp if oauth => MAX_OAUTH_PER_VU_VUS,
         TransportKind::StreamableHttp => MAX_HTTP_VUS,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_stage_defaults_ramp_to_zero() {
+        let stage: LoadStage =
+            serde_json::from_str(r#"{"duration_secs":10,"target_vus":5}"#)
+                .expect("旧 stage 反序列化失败");
+        assert_eq!(stage.ramp_secs, 0);
+    }
+
+    #[test]
+    fn active_run_serializes_stages() {
+        let run = ActiveLoadRun {
+            run_id: "r1".to_string(),
+            server_id: "s1".to_string(),
+            suite_name: "suite".to_string(),
+            profile_name: "profile".to_string(),
+            started_at: Utc::now(),
+            stages: vec![LoadStage {
+                duration_secs: 10,
+                target_vus: 5,
+                ramp_secs: 2,
+            }],
+            latest: None,
+        };
+        let value = serde_json::to_value(&run).expect("ActiveLoadRun 序列化失败");
+        assert_eq!(value["stages"][0]["ramp_secs"], 2);
     }
 }

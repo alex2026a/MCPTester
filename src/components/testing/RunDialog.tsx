@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { runTestCases, runTestSuite } from "../../api/tests";
+import { translate, useT } from "../../i18n";
 import { toast } from "../../stores/toast";
 import type { RunOptions } from "../../types/testing";
 import { Field, Modal } from "./SuiteDialog";
@@ -24,6 +25,7 @@ export function RunDialog({
   onClose,
   onStarted,
 }: Props) {
+  const { t } = useT();
   const [stopOnFailure, setStopOnFailure] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [timeoutSecs, setTimeoutSecs] = useState("");
@@ -51,34 +53,38 @@ export function RunDialog({
       return runTestSuite(suiteId, options);
     },
     onSuccess: (runId) => {
-      toast.info("测试已开始");
+      toast.info(translate("runDialog.started"));
       onStarted(runId);
       onClose();
     },
-    onError: (error) => toast.fromError(error, "启动测试失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("runDialog.startFailed")),
   });
 
   return (
     <Modal
-      title={mode === "suite" ? "运行套件" : `运行选中用例（${caseCount} 条）`}
+      title={
+        mode === "suite"
+          ? t("runDialog.titleSuite")
+          : t("runDialog.titleSelected", { count: caseCount })
+      }
       onClose={onClose}
     >
       <div className="space-y-3 text-sm">
         <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
-          默认串行执行；write/unknown 需授权，destructive 默认跳过。生产标签服务器禁止
-          destructive。
+          {t("runDialog.warning")}
         </p>
         <div className="grid grid-cols-2 gap-3 text-xs">
-          <Field label="单用例超时（秒，可空）">
+          <Field label={t("runDialog.timeout")}>
             <input
               className="w-full rounded border border-slate-200 px-2 py-1.5"
               value={timeoutSecs}
               onChange={(event) => setTimeoutSecs(event.target.value)}
               inputMode="numeric"
-              placeholder="使用设置页全局超时"
+              placeholder={t("runDialog.timeoutPlaceholder")}
             />
           </Field>
-          <Field label="环境错误重试次数">
+          <Field label={t("runDialog.retry")}>
             <input
               type="number"
               min={0}
@@ -94,7 +100,7 @@ export function RunDialog({
               checked={stopOnFailure}
               onChange={(event) => setStopOnFailure(event.target.checked)}
             />
-            失败即停
+            {t("runDialog.stopOnFailure")}
           </label>
           <label className="flex items-center gap-2">
             <input
@@ -102,7 +108,7 @@ export function RunDialog({
               checked={postCaseHealth}
               onChange={(event) => setPostCaseHealth(event.target.checked)}
             />
-            每 20 条健康探测
+            {t("runDialog.healthEvery20")}
           </label>
           <label className="flex items-center gap-2 text-amber-700">
             <input
@@ -110,7 +116,7 @@ export function RunDialog({
               checked={allowWrite}
               onChange={(event) => setAllowWrite(event.target.checked)}
             />
-            允许写操作（write）
+            {t("runDialog.allowWrite")}
           </label>
           <label className="flex items-center gap-2 text-amber-700">
             <input
@@ -118,7 +124,7 @@ export function RunDialog({
               checked={allowUnknown}
               onChange={(event) => setAllowUnknown(event.target.checked)}
             />
-            允许未知风险（unknown）
+            {t("runDialog.allowUnknown")}
           </label>
           <label className="flex items-center gap-2 text-red-600">
             <input
@@ -128,7 +134,7 @@ export function RunDialog({
                 setAllowDestructive(event.target.checked)
               }
             />
-            允许破坏性操作（destructive）
+            {t("runDialog.allowDestructive")}
           </label>
         </div>
         <div className="flex justify-end gap-2 pt-2">
@@ -137,7 +143,7 @@ export function RunDialog({
             className="rounded border border-slate-200 px-3 py-1.5 text-xs hover:bg-slate-50"
             onClick={onClose}
           >
-            取消
+            {t("runDialog.cancel")}
           </button>
           <button
             type="button"
@@ -145,7 +151,9 @@ export function RunDialog({
             disabled={start.isPending}
             onClick={() => start.mutate()}
           >
-            {start.isPending ? "启动中…" : "开始运行"}
+            {start.isPending
+              ? t("runDialog.starting")
+              : t("runDialog.start")}
           </button>
         </div>
       </div>

@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export interface Settings {
+  /** 界面语言；en-US / zh-CN */
+  locale: string;
   request_timeout_secs: number;
   connect_timeout_secs: number;
   history_retention_days: number;
@@ -15,6 +17,8 @@ export interface Settings {
   test_run_max_rows: number;
   load_run_retention_days: number;
   load_run_max_rows: number;
+  /** 接口页最近使用条数；0 = 关闭，最大 50 */
+  explorer_recent_limit: number;
 }
 
 export function getSettings(): Promise<Settings> {
@@ -23,4 +27,9 @@ export function getSettings(): Promise<Settings> {
 
 export function updateSettings(settings: Settings): Promise<Settings> {
   return invoke<Settings>("update_settings", { settings });
+}
+
+/** 持久化界面语言；后端严格校验 en-US / zh-CN。 */
+export function persistLocale(locale: string): Promise<Settings> {
+  return invoke<Settings>("set_locale", { locale });
 }

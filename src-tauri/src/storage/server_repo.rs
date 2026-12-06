@@ -5,6 +5,7 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::i18n;
 use crate::mcp::models::ServerConfig;
 
 /// 服务器行（列表/详情；仅取行级元信息，配置以 config_json 为准）
@@ -103,7 +104,7 @@ pub fn reorder(conn: &mut Connection, ids: &[String]) -> anyhow::Result<()> {
     let mut seen = std::collections::HashSet::with_capacity(ids.len());
     for id in ids {
         if !seen.insert(id.as_str()) {
-            anyhow::bail!("服务器列表包含重复项");
+            anyhow::bail!(i18n::t("storage.server_list_duplicate"));
         }
     }
 
@@ -113,7 +114,7 @@ pub fn reorder(conn: &mut Connection, ids: &[String]) -> anyhow::Result<()> {
         rows.collect::<rusqlite::Result<_>>()?
     };
     if existing.len() != ids.len() || !ids.iter().all(|id| existing.contains(id)) {
-        anyhow::bail!("服务器列表已变化，请刷新后重试");
+        anyhow::bail!(i18n::t("storage.server_list_changed"));
     }
 
     let tx = conn.transaction()?;
@@ -123,7 +124,7 @@ pub fn reorder(conn: &mut Connection, ids: &[String]) -> anyhow::Result<()> {
             rusqlite::params![id, index as i64],
         )?;
         if updated == 0 {
-            anyhow::bail!("服务器列表已变化，请刷新后重试");
+            anyhow::bail!(i18n::t("storage.server_list_changed"));
         }
     }
     tx.commit()?;

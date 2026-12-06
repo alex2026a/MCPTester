@@ -6,6 +6,12 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::i18n::{self, Locale};
+
+fn tr(locale: Locale, key: &str) -> String {
+    i18n::translate_at(locale, key, &[])
+}
+
 use super::models::{
     Coverage, Evidence, FailureKind, TestRun, TestRunCaseDetail, TestRunCaseStatus,
 };
@@ -43,13 +49,16 @@ pub fn to_json(report: &ReportData, include_sensitive: bool) -> String {
 }
 
 /// 生成 HTML 报告（单文件、内嵌 CSS）。
-pub fn to_html(report: &ReportData, include_sensitive: bool) -> String {
+pub fn to_html(report: &ReportData, include_sensitive: bool, locale: Locale) -> String {
     let run = &report.run;
     let summary = &run.summary;
     let mut html = String::new();
-    html.push_str("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">");
+    html.push_str(&format!(
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">",
+        locale.as_str()
+    ));
     html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
-    html.push_str("<title>MCP Tester 测试报告</title>");
+    html.push_str(&format!("<title>{}</title>", tr(locale, "report.html_title")));
     html.push_str("<style>");
     html.push_str("body{font-family:system-ui,'Segoe UI',sans-serif;margin:0;background:#f8fafc;color:#0f172a}");
     html.push_str(".wrap{max-width:1200px;margin:0 auto;padding:24px}h1{font-size:22px}h2{font-size:16px;margin-top:28px}");
@@ -65,49 +74,62 @@ pub fn to_html(report: &ReportData, include_sensitive: bool) -> String {
     html.push_str(".ok{color:#059669}.bad{color:#dc2626}.warn{color:#d97706}");
     html.push_str("</style></head><body><div class=\"wrap\">");
     html.push_str(&format!(
-        "<h1>MCP Tester 测试报告 · {}</h1>",
-        escape(&run.suite_name)
+        "<h1>{}</h1>",
+        i18n::translate_at(locale, "report.html_title",
+            &[("suite", escape(&run.suite_name))]
+        )
     ));
     html.push_str(&format!(
-        "<div class=\"muted\">运行 {} · {} · {} · 开始 {} · 耗时 {}ms</div>",
-        escape(&run.id),
-        escape(&run.server_name),
-        escape(&run.manifest.protocol_version),
-        escape(&run.started_at.to_rfc3339()),
-        summary.duration_ms
+        "<div class=\"muted\">{}</div>",
+        i18n::translate_at(locale, "report.meta",
+            &[
+                ("run", escape(&run.id)),
+                ("server", escape(&run.server_name)),
+                ("protocol", escape(&run.manifest.protocol_version)),
+                ("started", escape(&run.started_at.to_rfc3339())),
+                ("ms", summary.duration_ms.to_string()),
+            ]
+        )
     ));
-    html.push_str("<h2>概览</h2><div class=\"cards\">");
+    html.push_str(&format!(
+        "<h2>{}</h2><div class=\"cards\">",
+        tr(locale, "report.overview")
+    ));
     for (label, value, class) in [
-        ("总数", summary.total, ""),
-        ("通过", summary.passed, "passed"),
-        ("失败", summary.failed, "failed"),
-        ("警告", summary.warning, "warning"),
-        ("跳过", summary.skipped, "skipped"),
-        ("错误", summary.error, "error"),
-        ("取消", summary.canceled, "skipped"),
+        (tr(locale, "report.total"), summary.total, ""),
+        (tr(locale, "report.passed"), summary.passed, "passed"),
+        (tr(locale, "report.failed"), summary.failed, "failed"),
+        (tr(locale, "report.warning"), summary.warning, "warning"),
+        (tr(locale, "report.skipped"), summary.skipped, "skipped"),
+        (tr(locale, "report.error"), summary.error, "error"),
+        (tr(locale, "report.canceled"), summary.canceled, "skipped"),
     ] {
         html.push_str(&format!(
             "<div class=\"card\"><div class=\"muted\">{label}</div><div class=\"num {class}\">{value}</div></div>"
         ));
     }
     html.push_str(&format!(
-        "<div class=\"card\"><div class=\"muted\">有效通过率</div><div class=\"num\">{:.1}%</div></div>",
+        "<div class=\"card\"><div class=\"muted\">{}</div><div class=\"num\">{:.1}%</div></div>",
+        tr(locale, "report.effective_pass_rate"),
         summary.effective_pass_rate * 100.0
     ));
     html.push_str("</div>");
 
-    html.push_str("<h2>覆盖率</h2><div class=\"cards\">");
+    html.push_str(&format!(
+        "<h2>{}</h2><div class=\"cards\">",
+        tr(locale, "report.coverage")
+    ));
     for (label, covered, total) in [
-        ("Tools", report.coverage.tools_covered, report.coverage.tools_total),
-        ("Resources", report.coverage.resources_covered, report.coverage.resources_total),
-        ("Prompts", report.coverage.prompts_covered, report.coverage.prompts_total),
+        ("Tools".to_string(), report.coverage.tools_covered, report.coverage.tools_total),
+        ("Resources".to_string(), report.coverage.resources_covered, report.coverage.resources_total),
+        ("Prompts".to_string(), report.coverage.prompts_covered, report.coverage.prompts_total),
         (
-            "必填参数",
+            tr(locale, "report.required_params"),
             report.coverage.required_params_covered,
             report.coverage.required_params_total,
         ),
         (
-            "约束",
+            tr(locale, "report.constraints"),
             report.coverage.constraints_covered,
             report.coverage.constraints_total,
         ),
@@ -118,75 +140,111 @@ pub fn to_html(report: &ReportData, include_sensitive: bool) -> String {
     }
     html.push_str("</div>");
 
-    html.push_str("<h2>运行清单</h2><table><tbody>");
+    html.push_str(&format!(
+        "<h2>{}</h2><table><tbody>",
+        tr(locale, "report.manifest")
+    ));
     for (key, value) in [
-        ("应用版本", run.manifest.app_version.clone()),
-        ("服务器", run.manifest.server_name.clone()),
-        ("协议", run.manifest.protocol_version.clone()),
-        ("世代", run.manifest.lifecycle.clone()),
-        ("传输", run.manifest.transport.clone()),
-        ("能力指纹", run.manifest.capability_hash.clone()),
-        ("套件指纹", run.manifest.suite_hash.clone()),
-        ("种子", run.manifest.seed.to_string()),
+        (tr(locale, "report.app_version"), run.manifest.app_version.clone()),
+        (tr(locale, "report.server"), run.manifest.server_name.clone()),
+        (tr(locale, "report.protocol"), run.manifest.protocol_version.clone()),
+        (tr(locale, "report.lifecycle"), run.manifest.lifecycle.clone()),
+        (tr(locale, "report.transport"), run.manifest.transport.clone()),
+        (
+            tr(locale, "report.capability_hash"),
+            run.manifest.capability_hash.clone(),
+        ),
+        (tr(locale, "report.suite_hash"), run.manifest.suite_hash.clone()),
+        (tr(locale, "report.seed"), run.manifest.seed.to_string()),
     ] {
         html.push_str(&format!(
             "<tr><th>{}</th><td>{}</td></tr>",
-            escape(key),
+            escape(&key),
             escape(&value)
         ));
     }
     html.push_str("</tbody></table>");
 
-    html.push_str("<h2>用例结果</h2><table><thead><tr><th>状态</th><th>用例</th><th>方法/目标</th><th>耗时</th><th>失败分类</th></tr></thead><tbody>");
+    html.push_str(&format!(
+        "<h2>{}</h2><table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
+        tr(locale, "report.case_results"),
+        tr(locale, "report.col_status"),
+        tr(locale, "report.col_case"),
+        tr(locale, "report.col_method_target"),
+        tr(locale, "report.col_duration"),
+        tr(locale, "report.col_failure_kind")
+    ));
     for case in &report.cases {
         let s = &case.summary;
         html.push_str(&format!(
             "<tr><td class=\"{}\">{}</td><td>{}</td><td>{}<br><span class=\"muted\">{}</span></td><td>{}ms</td><td>{}</td></tr>",
             status_class(&s.status),
-            status_label(&s.status),
+            status_label(&s.status, locale),
             escape(&s.case_name),
             escape(method_label(&s.method)),
             escape(&s.target),
             s.duration_ms,
             s.failure_kind
                 .as_ref()
-                .map(failure_label)
-                .unwrap_or("")
+                .map(|kind| failure_label(kind, locale))
+                .unwrap_or_default()
         ));
     }
     html.push_str("</tbody></table>");
 
-    html.push_str("<h2>用例详情</h2>");
+    html.push_str(&format!(
+        "<h2>{}</h2>",
+        tr(locale, "report.case_details")
+    ));
     for case in &report.cases {
         let s = &case.summary;
         html.push_str("<div class=\"case\">");
         html.push_str(&format!(
-            "<div><span class=\"{}\">{}</span> <strong>{}</strong> <span class=\"muted\">{} · {} · {}ms · {} 次尝试</span></div>",
+            "<div><span class=\"{}\">{}</span> <strong>{}</strong> <span class=\"muted\">{} · {} · {}ms · {}</span></div>",
             status_class(&s.status),
-            status_label(&s.status),
+            status_label(&s.status, locale),
             escape(&s.case_name),
             escape(method_label(&s.method)),
             escape(&s.target),
             s.duration_ms,
-            s.attempts
+            i18n::translate_at(
+                locale,
+                "report.attempts",
+                &[("count", s.attempts.to_string())]
+            )
         ));
         if let Some(message) = &s.message {
             html.push_str(&format!("<div class=\"muted\">{}</div>", escape(message)));
         }
         if let Some(reason) = &s.skip_reason {
             html.push_str(&format!(
-                "<div class=\"muted\">跳过原因：{}</div>",
-                escape(skip_reason_label(reason))
+                "<div class=\"muted\">{}</div>",
+                escape(&i18n::translate_at(
+                    locale,
+                    "report.skip_reason",
+                    &[("reason", skip_reason_label(reason, locale))]
+                ))
             ));
         }
         if !case.assertions.is_empty() {
-            html.push_str("<table><thead><tr><th>断言</th><th>结果</th><th>期望</th><th>实际</th><th>说明</th></tr></thead><tbody>");
+            html.push_str(&format!(
+                "<table><thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>",
+                tr(locale, "report.assertion"),
+                tr(locale, "report.result"),
+                tr(locale, "report.expected"),
+                tr(locale, "report.actual"),
+                tr(locale, "report.note")
+            ));
             for assertion in &case.assertions {
                 html.push_str(&format!(
                     "<tr><td>{}</td><td class=\"{}\">{}</td><td><code>{}</code></td><td><code>{}</code></td><td>{}</td></tr>",
                     escape(&format!("{:?}", assertion.kind)),
                     if assertion.passed { "ok" } else { "bad" },
-                    if assertion.passed { "通过" } else { "失败" },
+                    if assertion.passed {
+                        tr(locale, "report.passed")
+                    } else {
+                        tr(locale, "report.failed")
+                    },
                     escape(&compact(assertion.expected.as_ref())),
                     escape(&compact(assertion.actual.as_ref())),
                     escape(assertion.message.as_deref().unwrap_or(""))
@@ -195,16 +253,19 @@ pub fn to_html(report: &ReportData, include_sensitive: bool) -> String {
             html.push_str("</tbody></table>");
         }
         let evidence = redact_evidence(&case.evidence, include_sensitive);
-        push_evidence_sections(&mut html, case, &evidence, include_sensitive);
+        push_evidence_sections(&mut html, case, &evidence, include_sensitive, locale);
         html.push_str("</div>");
     }
-    html.push_str("<p class=\"muted\">由 MCP Tester 生成。报告默认脱敏；完整结果请查看本地调用记录。</p>");
+    html.push_str(&format!(
+        "<p class=\"muted\">{}</p>",
+        tr(locale, "report.footer")
+    ));
     html.push_str("</div></body></html>");
     html
 }
 
 /// 生成 JUnit XML。
-pub fn to_junit(report: &ReportData) -> String {
+pub fn to_junit(report: &ReportData, locale: Locale) -> String {
     let summary = &report.run.summary;
     let skipped = summary.skipped + summary.canceled;
     let mut xml = String::new();
@@ -252,32 +313,44 @@ pub fn to_junit(report: &ReportData) -> String {
             TestRunCaseStatus::Failed => {
                 xml.push_str(&format!(
                     "<failure message=\"{}\">{}</failure>\n",
-                    xml_escape(s.message.as_deref().unwrap_or("断言失败")),
-                    xml_escape(&failure_detail(case))
+                    xml_escape(
+                        s.message
+                            .as_deref()
+                            .unwrap_or(&tr(locale, "report.junit_assertion_failed"))
+                    ),
+                    xml_escape(&failure_detail(case, locale))
                 ));
             }
             TestRunCaseStatus::Error => {
                 xml.push_str(&format!(
                     "<error message=\"{}\">{}</error>\n",
-                    xml_escape(s.message.as_deref().unwrap_or("执行错误")),
-                    xml_escape(&failure_detail(case))
+                    xml_escape(
+                        s.message
+                            .as_deref()
+                            .unwrap_or(&tr(locale, "report.junit_exec_error"))
+                    ),
+                    xml_escape(&failure_detail(case, locale))
                 ));
             }
             TestRunCaseStatus::Skipped | TestRunCaseStatus::Canceled => {
                 xml.push_str(&format!(
                     "<skipped message=\"{}\"/>\n",
                     xml_escape(
-                        s.skip_reason
+                        &s.skip_reason
                             .as_deref()
-                            .map(skip_reason_label)
-                            .unwrap_or("跳过")
+                            .map(|reason| skip_reason_label(reason, locale))
+                            .unwrap_or_else(|| tr(locale, "report.junit_skipped"))
                     )
                 ));
             }
             TestRunCaseStatus::Warning => {
                 xml.push_str(&format!(
                     "<system-out>{}</system-out>\n",
-                    xml_escape(s.message.as_deref().unwrap_or("警告"))
+                    xml_escape(
+                        s.message
+                            .as_deref()
+                            .unwrap_or(&tr(locale, "report.junit_warning"))
+                    )
                 ));
             }
             TestRunCaseStatus::Passed => {}
@@ -289,21 +362,48 @@ pub fn to_junit(report: &ReportData) -> String {
 }
 
 /// 生成 Markdown 摘要。
-pub fn to_markdown(report: &ReportData) -> String {
+pub fn to_markdown(report: &ReportData, locale: Locale) -> String {
     let summary = &report.run.summary;
     let mut md = String::new();
-    md.push_str(&format!("# MCP Tester 测试报告 · {}\n\n", report.run.suite_name));
     md.push_str(&format!(
-        "- 服务器：{}（{} / {}）\n- 开始：{}\n- 耗时：{}ms\n- 通过率：{:.1}%（有效 {:.1}%）\n\n",
-        report.run.server_name,
-        report.run.manifest.protocol_version,
-        report.run.manifest.transport,
-        report.run.started_at.to_rfc3339(),
-        summary.duration_ms,
-        summary.pass_rate * 100.0,
-        summary.effective_pass_rate * 100.0
+        "{}\n\n",
+        i18n::translate_at(locale, "report.md_title",
+            &[("suite", report.run.suite_name.clone())]
+        )
     ));
-    md.push_str("| 总数 | 通过 | 失败 | 警告 | 跳过 | 错误 | 取消 |\n");
+    md.push_str(&format!(
+        "{}\n\n",
+        i18n::translate_at(locale, "report.md_meta",
+            &[
+                ("server", report.run.server_name.clone()),
+                (
+                    "protocol",
+                    report.run.manifest.protocol_version.clone()
+                ),
+                ("transport", report.run.manifest.transport.clone()),
+                (
+                    "started",
+                    report.run.started_at.to_rfc3339()
+                ),
+                ("ms", summary.duration_ms.to_string()),
+                ("rate", format!("{:.1}", summary.pass_rate * 100.0)),
+                (
+                    "effective",
+                    format!("{:.1}", summary.effective_pass_rate * 100.0)
+                ),
+            ]
+        )
+    ));
+    md.push_str(&format!(
+        "| {} | {} | {} | {} | {} | {} | {} |\n",
+        tr(locale, "report.md_total"),
+        tr(locale, "report.md_passed"),
+        tr(locale, "report.md_failed"),
+        tr(locale, "report.md_warning"),
+        tr(locale, "report.md_skipped"),
+        tr(locale, "report.md_error"),
+        tr(locale, "report.md_canceled")
+    ));
     md.push_str("|---|---|---|---|---|---|---|\n");
     md.push_str(&format!(
         "| {} | {} | {} | {} | {} | {} | {} |\n\n",
@@ -326,20 +426,29 @@ pub fn to_markdown(report: &ReportData) -> String {
         })
         .collect();
     if failures.is_empty() {
-        md.push_str("无失败用例。\n");
+        md.push_str(&format!("{}\n", tr(locale, "report.md_no_failures")));
     } else {
-        md.push_str("## 失败用例\n\n");
-        md.push_str("| 用例 | 状态 | 失败分类 | 说明 |\n|---|---|---|---|\n");
+        md.push_str(&format!(
+            "{}\n\n",
+            tr(locale, "report.md_failure_cases")
+        ));
+        md.push_str(&format!(
+            "| {} | {} | {} | {} |\n|---|---|---|---|\n",
+            tr(locale, "report.md_col_case"),
+            tr(locale, "report.md_col_status"),
+            tr(locale, "report.md_col_kind"),
+            tr(locale, "report.md_col_note")
+        ));
         for case in failures {
             md.push_str(&format!(
                 "| {} | {} | {} | {} |\n",
                 md_escape(&case.summary.case_name),
-                status_label(&case.summary.status),
+                status_label(&case.summary.status, locale),
                 case.summary
                     .failure_kind
                     .as_ref()
-                    .map(failure_label)
-                    .unwrap_or(""),
+                    .map(|kind| failure_label(kind, locale))
+                    .unwrap_or_default(),
                 md_escape(case.summary.message.as_deref().unwrap_or(""))
             ));
         }
@@ -451,6 +560,7 @@ fn push_evidence_sections(
     case: &TestRunCaseDetail,
     evidence: &Value,
     include_sensitive: bool,
+    locale: Locale,
 ) {
     let summary = &case.summary;
     let request = evidence.get("request").unwrap_or(&Value::Null);
@@ -465,7 +575,10 @@ fn push_evidence_sections(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    html.push_str("<details open><summary class=\"muted\">请求</summary>");
+    html.push_str(&format!(
+        "<details open><summary class=\"muted\">{}</summary>",
+        tr(locale, "report.request")
+    ));
     html.push_str(&format!(
         "<div class=\"muted\">{} · {}</div>",
         escape(method_label(&summary.method)),
@@ -485,10 +598,16 @@ fn push_evidence_sections(
         }
         html.push_str(&format!("<pre>{}</pre>", escape(&pretty(&value))));
     } else {
-        html.push_str("<div class=\"muted\">无参数</div>");
+        html.push_str(&format!(
+            "<div class=\"muted\">{}</div>",
+            tr(locale, "report.no_args")
+        ));
     }
     if matches!(summary.status, TestRunCaseStatus::Skipped) {
-        html.push_str("<div class=\"muted\">用例未执行</div>");
+        html.push_str(&format!(
+            "<div class=\"muted\">{}</div>",
+            tr(locale, "report.case_not_executed")
+        ));
     }
     html.push_str("</details>");
 
@@ -501,7 +620,8 @@ fn push_evidence_sections(
         ""
     };
     html.push_str(&format!(
-        "<details{open}><summary class=\"muted\">响应</summary>"
+        "<details{open}><summary class=\"muted\">{}</summary>",
+        tr(locale, "report.response")
     ));
     if !response_error.is_null() {
         let failed = matches!(
@@ -509,7 +629,11 @@ fn push_evidence_sections(
             TestRunCaseStatus::Failed | TestRunCaseStatus::Error
         );
         let class = if failed { "bad" } else { "warn" };
-        let label = if failed { "错误" } else { "预期协议错误" };
+        let label = if failed {
+            tr(locale, "report.error")
+        } else {
+            tr(locale, "report.expected_protocol_error")
+        };
         html.push_str(&format!(
             "<div class=\"{class}\">{label}</div><pre>{}</pre>",
             escape(&pretty(response_error))
@@ -520,23 +644,34 @@ fn push_evidence_sections(
     } else if response_error.is_null() {
         html.push_str(&format!(
             "<div class=\"muted\">{}</div>",
-            response_placeholder(&summary.status)
+            response_placeholder(&summary.status, locale)
         ));
     }
     if truncated {
-        html.push_str("<div class=\"warn\">结果已截断入库，完整内容见调用记录。</div>");
+        html.push_str(&format!(
+            "<div class=\"warn\">{}</div>",
+            tr(locale, "report.result_truncated")
+        ));
     }
     html.push_str("</details>");
 
     let wire = wire_payloads(evidence);
     html.push_str(&format!(
-        "<details><summary class=\"muted\">报文（{}）</summary>",
-        wire.len()
+        "<details><summary class=\"muted\">{}</summary>",
+        i18n::translate_at(locale, "report.frames",
+            &[("count", wire.len().to_string())]
+        )
     ));
     if omitted {
-        html.push_str("<div class=\"muted\">证据超过 16KB，已省略。</div>");
+        html.push_str(&format!(
+            "<div class=\"muted\">{}</div>",
+            tr(locale, "report.evidence_omitted")
+        ));
     } else if wire.is_empty() {
-        html.push_str("<div class=\"muted\">无请求/响应报文。</div>");
+        html.push_str(&format!(
+            "<div class=\"muted\">{}</div>",
+            tr(locale, "report.no_frames")
+        ));
     } else {
         for frame in wire {
             html.push_str(&format!("<pre>{}</pre>", escape(&pretty(frame))));
@@ -546,17 +681,19 @@ fn push_evidence_sections(
 
     push_list_section(
         html,
-        "通知",
+        &tr(locale, "report.notifications"),
         evidence_list(evidence, "notifications"),
         omitted,
-        "无通知。",
+        &tr(locale, "report.no_notifications"),
+        locale,
     );
     push_list_section(
         html,
-        "stderr",
+        &tr(locale, "report.stderr"),
         evidence_list(evidence, "stderr"),
         omitted,
-        "无 stderr 输出。",
+        &tr(locale, "report.no_stderr"),
+        locale,
     );
 }
 
@@ -566,14 +703,21 @@ fn push_list_section(
     items: &[Value],
     omitted: bool,
     empty: &str,
+    locale: Locale,
 ) {
     html.push_str(&format!(
-        "<details><summary class=\"muted\">{}（{}）</summary>",
-        escape(title),
-        items.len()
+        "<details><summary class=\"muted\">{}</summary>",
+        i18n::translate_at(
+            locale,
+            "report.list_title",
+            &[("title", escape(title)), ("count", items.len().to_string())],
+        )
     ));
     if omitted {
-        html.push_str("<div class=\"muted\">证据超过 16KB，已省略。</div>");
+        html.push_str(&format!(
+            "<div class=\"muted\">{}</div>",
+            i18n::translate_at(locale, "report.evidence_omitted", &[])
+        ));
     } else if items.is_empty() {
         html.push_str(&format!("<div class=\"muted\">{}</div>", escape(empty)));
     } else {
@@ -591,11 +735,15 @@ fn case_arguments(case: &TestRunCaseDetail) -> Option<&Value> {
         .filter(|value| !value.is_null())
 }
 
-fn response_placeholder(status: &TestRunCaseStatus) -> &'static str {
+fn response_placeholder(status: &TestRunCaseStatus, locale: Locale) -> String {
     match status {
-        TestRunCaseStatus::Skipped => "用例未执行",
-        TestRunCaseStatus::Canceled => "运行被取消",
-        _ => "无响应体（服务端未返回）",
+        TestRunCaseStatus::Skipped => {
+            i18n::translate_at(locale, "report.response_skipped", &[])
+        }
+        TestRunCaseStatus::Canceled => {
+            i18n::translate_at(locale, "report.response_canceled", &[])
+        }
+        _ => i18n::translate_at(locale, "report.response_missing", &[]),
     }
 }
 
@@ -623,32 +771,44 @@ fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }
 
-fn skip_reason_label(reason: &str) -> &'static str {
-    match reason {
-        "disabled" => "用例已禁用",
-        "write_not_allowed" => "未允许写入",
-        "unknown_not_allowed" => "未允许未知风险",
-        "destructive_not_allowed" => "未允许破坏性操作",
-        "target_missing" => "目标不存在",
-        "after_cancel" => "运行取消后跳过",
-        "after_failure" => "失败后跳过",
-        "skipped" => "已跳过",
-        _ => "已跳过（未知原因）",
-    }
+fn skip_reason_label(reason: &str, locale: Locale) -> String {
+    let key = match reason {
+        "disabled" => "report.skip.disabled",
+        "write_not_allowed" => "report.skip.write_not_allowed",
+        "unknown_not_allowed" => "report.skip.unknown_not_allowed",
+        "destructive_not_allowed" => "report.skip.destructive_not_allowed",
+        "target_missing" => "report.skip.target_missing",
+        "after_cancel" => "report.skip.after_cancel",
+        "after_failure" => "report.skip.after_failure",
+        "skipped" => "report.skip.skipped",
+        _ => "report.skip.unknown",
+    };
+    i18n::translate_at(locale, key, &[])
 }
 
-fn failure_detail(case: &TestRunCaseDetail) -> String {
+fn failure_detail(case: &TestRunCaseDetail, locale: Locale) -> String {
     let assertions: Vec<String> = case
         .assertions
         .iter()
         .filter(|assertion| !assertion.passed)
         .map(|assertion| {
-            format!(
-                "{:?}: {}（期望 {}，实际 {}）",
-                assertion.kind,
-                assertion.message.as_deref().unwrap_or("失败"),
-                compact(assertion.expected.as_ref()),
-                compact(assertion.actual.as_ref())
+            i18n::translate_at(
+                locale,
+                "report.failure_detail",
+                &[
+                    ("kind", format!("{:?}", assertion.kind)),
+                    (
+                        "message",
+                        assertion
+                            .message
+                            .clone()
+                            .unwrap_or_else(|| {
+                                tr(locale, "report.failure_fallback")
+                            }),
+                    ),
+                    ("expected", compact(assertion.expected.as_ref())),
+                    ("actual", compact(assertion.actual.as_ref())),
+                ],
             )
         })
         .collect();
@@ -663,15 +823,16 @@ fn method_label(method: &super::models::TestMethod) -> &'static str {
     method.as_str()
 }
 
-fn status_label(status: &TestRunCaseStatus) -> &'static str {
-    match status {
-        TestRunCaseStatus::Passed => "通过",
-        TestRunCaseStatus::Failed => "失败",
-        TestRunCaseStatus::Warning => "警告",
-        TestRunCaseStatus::Skipped => "跳过",
-        TestRunCaseStatus::Error => "错误",
-        TestRunCaseStatus::Canceled => "取消",
-    }
+fn status_label(status: &TestRunCaseStatus, locale: Locale) -> String {
+    let key = match status {
+        TestRunCaseStatus::Passed => "report.status.passed",
+        TestRunCaseStatus::Failed => "report.status.failed",
+        TestRunCaseStatus::Warning => "report.status.warning",
+        TestRunCaseStatus::Skipped => "report.status.skipped",
+        TestRunCaseStatus::Error => "report.status.error",
+        TestRunCaseStatus::Canceled => "report.status.canceled",
+    };
+    i18n::translate_at(locale, key, &[])
 }
 
 fn status_class(status: &TestRunCaseStatus) -> &'static str {
@@ -685,19 +846,20 @@ fn status_class(status: &TestRunCaseStatus) -> &'static str {
     }
 }
 
-fn failure_label(kind: &FailureKind) -> &'static str {
-    match kind {
-        FailureKind::AssertionFailed => "断言失败",
-        FailureKind::InvalidInputAccepted => "非法输入被接受",
-        FailureKind::ProtocolError => "协议错误",
-        FailureKind::ToolErrorUnexpected => "非预期工具错误",
-        FailureKind::TransportError => "传输错误",
-        FailureKind::Timeout => "超时",
-        FailureKind::ServerUnhealthy => "服务不健康",
-        FailureKind::CaseInvalid => "用例无效",
-        FailureKind::InputRequired => "需要交互输入",
-        FailureKind::Unknown => "未知",
-    }
+fn failure_label(kind: &FailureKind, locale: Locale) -> String {
+    let key = match kind {
+        FailureKind::AssertionFailed => "report.failure.assertion_failed",
+        FailureKind::InvalidInputAccepted => "report.failure.invalid_input_accepted",
+        FailureKind::ProtocolError => "report.failure.protocol_error",
+        FailureKind::ToolErrorUnexpected => "report.failure.tool_error_unexpected",
+        FailureKind::TransportError => "report.failure.transport_error",
+        FailureKind::Timeout => "report.failure.timeout",
+        FailureKind::ServerUnhealthy => "report.failure.server_unhealthy",
+        FailureKind::CaseInvalid => "report.failure.case_invalid",
+        FailureKind::InputRequired => "report.failure.input_required",
+        FailureKind::Unknown => "report.failure.unknown",
+    };
+    i18n::translate_at(locale, key, &[])
 }
 
 fn compact(value: Option<&Value>) -> String {
@@ -828,9 +990,26 @@ mod tests {
     }
 
     #[test]
+    fn english_report_labels_keep_historical_messages() {
+        let report = report();
+        let html = to_html(&report, true, Locale::EnUs);
+        assert!(html.contains("Case results"));
+        assert!(html.contains("Case details"));
+        assert!(html.contains("Assertion failed"));
+        assert!(html.contains("断言失败"));
+        let md = to_markdown(&report, Locale::EnUs);
+        assert!(md.contains("## Failed cases"));
+        assert!(md.contains("Assertion failed"));
+        assert!(md.contains("断言失败"));
+        let junit = to_junit(&report, Locale::EnUs);
+        assert!(junit.contains("<failure"));
+        assert!(junit.contains("断言失败"));
+    }
+
+    #[test]
     fn html_json_junit_escape_and_redact() {
         let report = report();
-        let html = to_html(&report, false);
+        let html = to_html(&report, false, Locale::ZhCn);
         assert!(html.contains("&lt;script&gt;"));
         assert!(html.contains("******"));
         assert!(!html.contains("Bearer secret"));
@@ -839,7 +1018,7 @@ mod tests {
         assert!(json.contains("report_schema_version"));
         assert!(!json.contains("Bearer secret"));
 
-        let junit = to_junit(&report);
+        let junit = to_junit(&report, Locale::ZhCn);
         assert!(junit.contains("<testsuites"));
         assert!(junit.contains("<failure"));
         assert!(junit.contains("套件 &lt;x&gt;"));
@@ -848,7 +1027,7 @@ mod tests {
     #[test]
     fn html_has_five_evidence_sections() {
         let report = report();
-        let html = to_html(&report, true);
+        let html = to_html(&report, true, Locale::ZhCn);
         assert!(html.contains("<summary class=\"muted\">请求</summary>"));
         assert!(html.contains("<summary class=\"muted\">响应</summary>"));
         assert!(html.contains("<summary class=\"muted\">报文（"));
@@ -867,12 +1046,12 @@ mod tests {
         report.cases[0].evidence.response_error = Some(CallError::Timeout { timeout_secs: 5 });
 
         report.cases[0].summary.status = TestRunCaseStatus::Failed;
-        let html = to_html(&report, true);
+        let html = to_html(&report, true, Locale::ZhCn);
         assert!(html.contains("class=\"bad\">错误"));
         assert!(html.contains("timeout"));
 
         report.cases[0].summary.status = TestRunCaseStatus::Passed;
-        let html = to_html(&report, true);
+        let html = to_html(&report, true, Locale::ZhCn);
         assert!(html.contains("class=\"warn\">预期协议错误"));
         assert!(!html.contains("class=\"bad\">错误"));
     }
@@ -911,7 +1090,7 @@ mod tests {
             }
         ]))
         .unwrap();
-        let html = to_html(&report, true);
+        let html = to_html(&report, true, Locale::ZhCn);
         assert!(html.contains("报文（1）"));
         let start = html.find("报文（1）").unwrap();
         let end = html[start..].find("</details>").unwrap() + start;
@@ -923,7 +1102,7 @@ mod tests {
         let mut report = report();
         report.cases[0].summary.status = TestRunCaseStatus::Skipped;
         report.cases[0].summary.skip_reason = Some("write_not_allowed".to_string());
-        let junit = to_junit(&report);
+        let junit = to_junit(&report, Locale::ZhCn);
         assert!(junit.contains("未允许写入"));
         assert!(!junit.contains("write_not_allowed"));
     }
@@ -946,7 +1125,7 @@ mod tests {
     fn markdown_escapes_pipes() {
         let mut report = report();
         report.cases[0].summary.case_name = "a|b".to_string();
-        let md = to_markdown(&report);
+        let md = to_markdown(&report, Locale::ZhCn);
         assert!(md.contains("a\\|b"));
     }
 }

@@ -15,6 +15,7 @@ use process_wrap::tokio::ProcessGroup;
 use rmcp::transport::child_process::TokioChildProcess;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use crate::i18n;
 use crate::mcp::error::McpError;
 use crate::mcp::handler::EventHub;
 use crate::mcp::models::{ShellWrap, StdioConfig};
@@ -64,14 +65,17 @@ pub fn build_stdio(
                         Ok(Some(line)) => hub.push_stderr(line),
                         Ok(None) => break,
                         Err(e) => {
-                            hub.push_stderr(format!("[mcp] 读取 stderr 失败：{e}"));
+                            hub.push_stderr(i18n::ta(
+            "transport.stderr_read_failed",
+            &[("error", e.to_string())],
+        ));
                             break;
                         }
                     }
                 }
             });
         }
-        None => hub.push_stderr("[mcp] stderr 未捕获（管道创建失败）"),
+        None => hub.push_stderr(i18n::t("transport.stderr_not_captured")),
     }
 
     Ok(transport)
@@ -83,9 +87,9 @@ fn resolve_program(cfg: &StdioConfig) -> Result<(String, Vec<String>), McpError>
         ShellWrap::Resolve => {
             let resolved =
                 rmcp::transport::which_command(&cfg.command).map_err(|e| McpError::SpawnFailed {
-                    message: format!(
-                        "找不到命令「{}」：{e}（可在高级设置改为 cmd_shell 或检查 PATH）",
-                        cfg.command
+                    message: i18n::ta(
+                        "transport.stdio_command_not_found",
+                        &[("command", cfg.command.clone()), ("error", e.to_string())],
                     ),
                 })?;
             let program = resolved
@@ -115,12 +119,12 @@ fn resolve_program(cfg: &StdioConfig) -> Result<(String, Vec<String>), McpError>
 fn spawn_error(cfg: &StdioConfig, e: std::io::Error) -> McpError {
     let hint = match cfg.shell_wrap {
         ShellWrap::Resolve => {
-            "（提示：命令需在 PATH 中；也可在高级设置改为 cmd_shell）"
+            i18n::t("transport.stdio_hint_path")
         }
-        ShellWrap::CmdShell => "（提示：cmd_shell 存在参数转义风险，可尝试 resolve）",
-        ShellWrap::Never => "（提示：never 模式不做路径解析，请填完整路径）",
+        ShellWrap::CmdShell => i18n::t("transport.stdio_hint_cmd_shell"),
+        ShellWrap::Never => i18n::t("transport.stdio_hint_never"),
     };
     McpError::SpawnFailed {
-        message: format!("启动进程失败：{e}{hint}"),
+        message: format!("{e}{hint}"),
     }
 }

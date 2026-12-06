@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { RunResult } from "./RunResult";
+import { applyLocale } from "../../stores/locale";
 import type {
   LoadCaseSnapshot,
   LoadOperation,
@@ -79,7 +80,7 @@ function makeRun(options: {
     profile: {
       name: "回归套件 压测",
       session_mode: "per_vu",
-      stages: [{ duration_secs: 60, target_vus: 10 }],
+      stages: [{ duration_secs: 60, target_vus: 10, ramp_secs: 0 }],
       think_time_min_ms: 0,
       think_time_max_ms: 0,
       timeout_secs: 30,
@@ -327,9 +328,7 @@ describe("RunResult 操作占比", () => {
     expect(within(row("alpha")).getByText("33.4%")).toBeInTheDocument();
     expect(within(row("beta")).getByText("33.3%")).toBeInTheDocument();
     expect(within(row("gamma")).getByText("33.3%")).toBeInTheDocument();
-    expect(
-      within(row("alpha")).getByText("实际 33.3%"),
-    ).toBeInTheDocument();
+    expect(within(row("alpha")).getByText("实际 33.3%")).toBeInTheDocument();
   });
 
   it("total=0 且 eligible=0 时成功率/延迟显示 -", () => {
@@ -435,12 +434,8 @@ describe("RunResult 操作占比", () => {
     });
     render(<RunResult run={run} />);
 
-    expect(
-      within(row("list_products")).getByText("70.0%"),
-    ).toBeInTheDocument();
-    expect(
-      within(row("list_projects")).getByText("30.0%"),
-    ).toBeInTheDocument();
+    expect(within(row("list_products")).getByText("70.0%")).toBeInTheDocument();
+    expect(within(row("list_projects")).getByText("30.0%")).toBeInTheDocument();
     const extra = row("extra_case");
     expect(within(extra).queryByText("0.1%")).toBeNull();
     expect(within(extra).getByText("实际 10.0%")).toBeInTheDocument();
@@ -480,6 +475,40 @@ describe("RunResult 操作占比", () => {
     expect(within(row("alpha")).getByText("50.0%")).toBeInTheDocument();
     expect(within(row("beta")).getByText("50.0%")).toBeInTheDocument();
     expect(within(row("alpha")).getByText("实际 50.0%")).toBeInTheDocument();
+  });
+
+  it("英文界面使用英文标签与百分比", () => {
+    applyLocale("en-US");
+    const run = makeRun({
+      operations: [caseSnapshot("c1", "echo", 1000)],
+      summaryOperations: [
+        opSummary("c1", "echo", 1000, {
+          total: 10,
+          eligible: 10,
+          ok: 9,
+          errors: 1,
+          success_rate: 0.9,
+        }),
+      ],
+      summary: {
+        total: 10,
+        eligible: 10,
+        ok: 9,
+        tool_error: 1,
+        success_rate: 0.9,
+        error_rate: 0.1,
+      },
+    });
+    render(<RunResult run={run} />);
+
+    expect(screen.getByText("Breakdown by operation")).toBeInTheDocument();
+    expect(screen.getByText("Configured share")).toBeInTheDocument();
+    expect(screen.getAllByText("Success rate").length).toBeGreaterThan(0);
+    expect(
+      within(screen.getByTestId("metric-Success rate")).getByText("90.0%"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Weight 1000")).toBeInTheDocument();
+    expect(screen.getByText("Actual 100.0%")).toBeInTheDocument();
   });
 
   it("run.operations 与 summary.operations 都为空时不崩溃", () => {
@@ -563,9 +592,7 @@ describe("RunResult 操作占比", () => {
     });
     render(<RunResult run={run} />);
 
-    expect(
-      within(row("alpha")).getByText("实际 88.9%"),
-    ).toBeInTheDocument();
+    expect(within(row("alpha")).getByText("实际 88.9%")).toBeInTheDocument();
     const beta = row("beta");
     expect(
       within(beta).getByText(
@@ -574,5 +601,42 @@ describe("RunResult 操作占比", () => {
     ).toBeInTheDocument();
     expect(within(beta).getByText(/取消 10/)).toBeInTheDocument();
     expect(within(beta).getByText("90.0%")).toBeInTheDocument();
+  });
+
+  it("历史图显示时间轴与阶段带", () => {
+    const run = makeRun({
+      summary: {
+        total: 120,
+        eligible: 120,
+        ok: 120,
+        success_rate: 1,
+        rps: 2,
+        p95_ms: 12,
+        p99_ms: 15,
+        duration_ms: 60_000,
+      },
+    });
+    const point = (at_ms: number, rps: number) => ({
+      at_ms,
+      stage_index: 0,
+      target_vus: 10,
+      active_vus: 10,
+      completed_delta: 10,
+      eligible_delta: 10,
+      error_delta: 0,
+      error_rate: 0,
+      rps,
+      p50_ms: 10,
+      p95_ms: 12,
+      p99_ms: 15,
+      inflight: 0,
+    });
+    run.series = [point(0, 1), point(60_000, 2)];
+
+    render(<RunResult run={run} />);
+
+    expect(screen.getAllByText("0s").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("15s").length).toBeGreaterThan(0);
+    expect(screen.getByText("S1 · 10 VU")).toBeInTheDocument();
   });
 });

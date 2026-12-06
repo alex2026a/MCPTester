@@ -3,6 +3,7 @@
 pub mod engine;
 pub mod metrics;
 pub mod models;
+pub mod schedule;
 pub mod session;
 pub mod validate;
 

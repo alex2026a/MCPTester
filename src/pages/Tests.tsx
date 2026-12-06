@@ -24,25 +24,23 @@ import {
   reorderTestCases,
 } from "../api/tests";
 import { listServers } from "../api/servers";
+import { translate, useT } from "../i18n";
+import type { MessageKey } from "../i18n/types";
+import { confirmAction } from "../lib/confirm";
 import { pickDefaultServerId } from "../lib/serverOrder";
 import { toast } from "../stores/toast";
 import type { TestCase, TestSuiteSummary } from "../types/testing";
 
-const RISK_LABEL: Record<string, string> = {
-  read_only: "只读",
-  write: "写",
-  unknown: "未知",
-  destructive: "破坏性",
-};
-
-const PRIORITY_LABEL: Record<string, string> = {
-  p0: "P0",
-  p1: "P1",
-  p2: "P2",
+const RISK_KEY: Record<string, MessageKey> = {
+  read_only: "caseEditor.riskValue.readOnly",
+  write: "caseEditor.riskValue.write",
+  unknown: "caseEditor.riskValue.unknown",
+  destructive: "caseEditor.riskValue.destructive",
 };
 
 /** 测试用例库（M1）：套件/用例 CRUD、排序、批量删除、导入导出、契约漂移。 */
 export function Tests() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -105,73 +103,90 @@ export function Tests() {
   const removeCases = useMutation({
     mutationFn: (ids: string[]) => deleteTestCases(ids),
     onSuccess: (count) => {
-      toast.success(`已删除 ${count} 条用例`);
+      toast.success(translate("tests.toast.deletedCases", { count }));
       setSelectedIds([]);
       invalidateCases();
     },
-    onError: (error) => toast.fromError(error, "删除用例失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("tests.toast.deleteCaseFailed")),
   });
 
   const removeSuite = useMutation({
     mutationFn: (id: string) => deleteTestSuite(id),
     onSuccess: () => {
-      toast.success("套件已删除");
+      toast.success(translate("tests.toast.suiteDeleted"));
       setSuiteId("");
       setSelectedIds([]);
       invalidateCases();
     },
-    onError: (error) => toast.fromError(error, "删除套件失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("tests.toast.deleteSuiteFailed")),
   });
 
   const duplicate = useMutation({
     mutationFn: (id: string) => duplicateTestCase(id),
     onSuccess: () => {
-      toast.success("已复制用例");
+      toast.success(translate("tests.toast.duplicated"));
       invalidateCases();
     },
-    onError: (error) => toast.fromError(error, "复制用例失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("tests.toast.duplicateFailed")),
   });
 
   const move = useMutation({
     mutationFn: ({ ids }: { ids: string[] }) =>
       reorderTestCases(activeSuite?.id ?? "", ids),
     onSuccess: invalidateCases,
-    onError: (error) => toast.fromError(error, "排序失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("tests.toast.reorderFailed")),
   });
 
   const importCases = useMutation({
     mutationFn: (json: string) =>
       importTestCases(activeSuite?.id ?? "", json, "import"),
     onSuccess: (report) => {
-      toast.success(`已导入 ${report.added} 条用例`, {
-        message:
-          report.failed.length > 0
-            ? `${report.failed.length} 条失败，请查看控制台`
-            : undefined,
-      });
+      toast.success(
+        translate("tests.toast.imported", { count: report.added }),
+        {
+          message:
+            report.failed.length > 0
+              ? translate("tests.toast.importFailedCount", {
+                  count: report.failed.length,
+                })
+              : undefined,
+        },
+      );
       if (report.failed.length > 0) {
-        console.warn("导入失败明细", report.failed);
+        console.warn("import failed", report.failed);
       }
       invalidateCases();
     },
-    onError: (error) => toast.fromError(error, "导入失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("tests.toast.importFailed")),
   });
 
   const compareContract = useMutation({
     mutationFn: () => diffContract(activeSuite?.id ?? ""),
     onSuccess: (diff) => {
       if (!diff.changed) {
-        setContractDiff("契约未变化");
+        setContractDiff(translate("tests.toast.contractUnchanged"));
         return;
       }
       const parts = [
-        `新增 ${diff.added.length}`,
-        `删除 ${diff.removed.length}`,
-        `修改 ${diff.modified.length}`,
+        translate("tests.toast.contractAdded", {
+          count: diff.added.length,
+        }),
+        translate("tests.toast.contractRemoved", {
+          count: diff.removed.length,
+        }),
+        translate("tests.toast.contractModified", {
+          count: diff.modified.length,
+        }),
       ];
       setContractDiff(parts.join(" · "));
     },
-    onError: (error) => toast.fromError(error, "契约对比失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("tests.toast.contractFailed")),
   });
 
   function toggle(id: string) {
@@ -201,7 +216,9 @@ export function Tests() {
   return (
     <section className="flex h-full flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-xl font-semibold text-slate-800">测试用例</h2>
+        <h2 className="text-xl font-semibold text-slate-800">
+          {t("tests.title")}
+        </h2>
         <ServerSelect
           servers={serverList}
           value={activeServerId}
@@ -211,9 +228,9 @@ export function Tests() {
             setSelectedIds([]);
             setContractDiff(null);
           }}
-          placeholder="选择服务器"
+          placeholder={t("tests.selectServer")}
           className="rounded border border-slate-200 px-2 py-1 text-xs"
-          ariaLabel="选择服务器"
+          ariaLabel={t("tests.selectServer")}
         />
         <ServerStatusActions key={activeServer?.id} server={activeServer} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -223,7 +240,7 @@ export function Tests() {
             disabled={!activeServerId}
             onClick={() => setSuiteDialog({})}
           >
-            新建套件
+            {t("tests.newSuite")}
           </button>
           <button
             type="button"
@@ -231,7 +248,7 @@ export function Tests() {
             disabled={!activeSuite}
             onClick={() => fileInputRef.current?.click()}
           >
-            导入
+            {t("tests.import")}
           </button>
           <button
             type="button"
@@ -239,7 +256,7 @@ export function Tests() {
             disabled={!activeSuite}
             onClick={() => setExportOpen(true)}
           >
-            导出套件
+            {t("tests.exportSuite")}
           </button>
           <button
             type="button"
@@ -247,28 +264,28 @@ export function Tests() {
             disabled={!activeSuite}
             onClick={() => setEditor("new")}
           >
-            新建用例
+            {t("tests.newCase")}
           </button>
           <button
             type="button"
             className="rounded border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50"
             disabled={!activeSuite || !ready}
-            title={!ready ? "服务器未连接，请先连接" : undefined}
+            title={!ready ? t("tests.serverNotConnected") : undefined}
             onClick={() => {
               setGenerateTarget(null);
               setGenerateOpen(true);
             }}
           >
-            生成用例
+            {t("tests.generateCases")}
           </button>
           <button
             type="button"
             className="rounded border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50"
             disabled={!activeSuite || !ready}
-            title={!ready ? "服务器未连接，请先连接" : undefined}
+            title={!ready ? t("tests.serverNotConnected") : undefined}
             onClick={() => setLlmOpen(true)}
           >
-            LLM 辅助
+            {t("tests.llmAssist")}
           </button>
 
           <button
@@ -277,10 +294,10 @@ export function Tests() {
             disabled={
               !activeSuite || !ready || Boolean(runId || activeRun.data)
             }
-            title={!ready ? "服务器未连接，请先连接" : undefined}
+            title={!ready ? t("tests.serverNotConnected") : undefined}
             onClick={() => setRunDialog("suite")}
           >
-            运行套件
+            {t("tests.runSuite")}
           </button>
           <button
             type="button"
@@ -290,10 +307,10 @@ export function Tests() {
               !ready ||
               Boolean(runId || activeRun.data)
             }
-            title={!ready ? "服务器未连接，请先连接" : undefined}
+            title={!ready ? t("tests.serverNotConnected") : undefined}
             onClick={() => setRunDialog("selected")}
           >
-            运行选中
+            {t("tests.runSelected")}
           </button>
         </div>
         <input
@@ -314,8 +331,8 @@ export function Tests() {
       {activeServer && !ready ? (
         <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
           {activeServer.state.state === "connecting"
-            ? `服务器「${activeServer.name}」正在连接，生成与运行类操作暂不可用。`
-            : `服务器「${activeServer.name}」当前不可用，生成与运行类操作已禁用。`}
+            ? t("tests.serverConnecting", { name: activeServer.name })
+            : t("tests.serverUnavailable", { name: activeServer.name })}
         </div>
       ) : null}
 
@@ -341,23 +358,27 @@ export function Tests() {
 
       {!activeServerId ? (
         <EmptyState
-          title="先选择服务器"
-          description="测试套件必须绑定一个 MCP 服务器。"
+          title={t("tests.selectServerFirst")}
+          description={t("tests.selectServerDescription")}
         />
       ) : (
         <div className="flex min-h-0 flex-1 gap-3">
           <aside className="w-64 shrink-0 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2">
             <div className="mb-2 flex items-center justify-between px-1">
-              <span className="text-xs font-medium text-slate-500">套件</span>
+              <span className="text-xs font-medium text-slate-500">
+                {t("tests.suites")}
+              </span>
               <span className="text-[11px] text-slate-400">
                 {suiteList.length}
               </span>
             </div>
             {suites.isLoading ? (
-              <div className="p-2 text-xs text-slate-400">加载中…</div>
+              <div className="p-2 text-xs text-slate-400">
+                {t("tests.loading")}
+              </div>
             ) : suiteList.length === 0 ? (
               <div className="p-2 text-xs text-slate-400">
-                暂无套件，点击“新建套件”开始。
+                {t("tests.noSuites")}
               </div>
             ) : (
               suiteList.map((suite) => (
@@ -389,7 +410,9 @@ export function Tests() {
                   </div>
                   {suite.last_run_status ? (
                     <div className="mt-0.5 text-[10px] opacity-70">
-                      最近：{suite.last_run_status}
+                      {t("tests.lastRun", {
+                        status: suite.last_run_status,
+                      })}
                     </div>
                   ) : null}
                 </button>
@@ -402,31 +425,35 @@ export function Tests() {
                   className="rounded border border-slate-200 px-1.5 py-1 text-[11px] hover:bg-slate-50"
                   onClick={() => setSuiteDialog({ suite: activeSuite })}
                 >
-                  编辑
+                  {t("tests.edit")}
                 </button>
                 <button
                   type="button"
                   className="rounded border border-red-100 px-1.5 py-1 text-[11px] text-red-500 hover:bg-red-50"
                   onClick={() => {
-                    if (
-                      window.confirm(
-                        `删除套件「${activeSuite.name}」及其全部用例？`,
-                      )
-                    ) {
-                      removeSuite.mutate(activeSuite.id);
-                    }
+                    void (async () => {
+                      if (
+                        await confirmAction(
+                          t("tests.deleteSuiteConfirm", {
+                            name: activeSuite.name,
+                          }),
+                        )
+                      ) {
+                        removeSuite.mutate(activeSuite.id);
+                      }
+                    })();
                   }}
                 >
-                  删除
+                  {t("tests.delete")}
                 </button>
                 <button
                   type="button"
                   className="rounded border border-slate-200 px-1.5 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-50"
                   disabled={!ready}
-                  title={!ready ? "服务器未连接，请先连接" : undefined}
+                  title={!ready ? t("tests.serverNotConnected") : undefined}
                   onClick={() => compareContract.mutate()}
                 >
-                  契约漂移
+                  {t("tests.contractDrift")}
                 </button>
               </div>
             ) : null}
@@ -440,15 +467,17 @@ export function Tests() {
           <div className="min-w-0 flex-1 overflow-y-auto rounded-lg border border-slate-200 bg-white">
             {!activeSuite ? (
               <EmptyState
-                title="暂无套件"
-                description="新建套件后即可添加/导入用例。"
+                title={t("tests.noSuiteTitle")}
+                description={t("tests.noSuiteDescription")}
               />
             ) : cases.isLoading ? (
-              <div className="p-3 text-xs text-slate-400">加载用例中…</div>
+              <div className="p-3 text-xs text-slate-400">
+                {t("tests.loadingCases")}
+              </div>
             ) : caseList.length === 0 ? (
               <EmptyState
-                title="套件还没有用例"
-                description="新建用例，或从历史调用保存为用例。"
+                title={t("tests.noCasesTitle")}
+                description={t("tests.noCasesDescription")}
               />
             ) : (
               <>
@@ -462,41 +491,48 @@ export function Tests() {
                       }
                       onChange={toggleAll}
                     />
-                    全选
+                    {t("tests.selectAll")}
                   </label>
                   <span className="text-slate-400">
-                    已选 {selectedIds.length} / {caseList.length}
+                    {t("tests.selectedCount", {
+                      selected: selectedIds.length,
+                      total: caseList.length,
+                    })}
                   </span>
                   <button
                     type="button"
                     className="rounded border border-red-100 px-2 py-1 text-red-500 hover:bg-red-50 disabled:opacity-50"
                     disabled={selectedCases.length === 0}
                     onClick={() => {
-                      if (
-                        window.confirm(
-                          `删除选中的 ${selectedCases.length} 条用例？`,
-                        )
-                      ) {
-                        removeCases.mutate(
-                          selectedCases.map((item) => item.id),
-                        );
-                      }
+                      void (async () => {
+                        if (
+                          await confirmAction(
+                            t("tests.deleteSelectedConfirm", {
+                              count: selectedCases.length,
+                            }),
+                          )
+                        ) {
+                          removeCases.mutate(
+                            selectedCases.map((item) => item.id),
+                          );
+                        }
+                      })();
                     }}
                   >
-                    删除选中
+                    {t("tests.deleteSelected")}
                   </button>
                 </div>
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500">
                     <tr>
                       <th className="w-8 px-2 py-2" />
-                      <th className="px-2 py-2">名称</th>
-                      <th className="px-2 py-2">方法 / 目标</th>
-                      <th className="px-2 py-2">标签</th>
-                      <th className="px-2 py-2">风险</th>
-                      <th className="px-2 py-2">优先级</th>
-                      <th className="px-2 py-2">启用</th>
-                      <th className="w-40 px-2 py-2">操作</th>
+                      <th className="px-2 py-2">{t("tests.colName")}</th>
+                      <th className="px-2 py-2">{t("tests.colMethodTarget")}</th>
+                      <th className="px-2 py-2">{t("tests.colTags")}</th>
+                      <th className="px-2 py-2">{t("tests.colRisk")}</th>
+                      <th className="px-2 py-2">{t("tests.colPriority")}</th>
+                      <th className="px-2 py-2">{t("tests.colEnabled")}</th>
+                      <th className="w-40 px-2 py-2">{t("tests.colActions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -540,14 +576,17 @@ export function Tests() {
                                   : "text-slate-500"
                             }
                           >
-                            {RISK_LABEL[item.risk] ?? item.risk}
+                            {t(
+                              RISK_KEY[item.risk] ??
+                                "caseEditor.riskValue.unknown",
+                            )}
                           </span>
                         </td>
                         <td className="px-2 py-2 text-slate-500">
-                          {PRIORITY_LABEL[item.priority] ?? item.priority}
+                          {item.priority.toUpperCase()}
                         </td>
                         <td className="px-2 py-2 text-slate-500">
-                          {item.enabled ? "是" : "否"}
+                          {item.enabled ? t("tests.yes") : t("tests.no")}
                         </td>
                         <td className="px-2 py-2">
                           <div className="flex flex-wrap gap-1">
@@ -556,14 +595,14 @@ export function Tests() {
                               className="rounded border border-slate-200 px-1.5 py-0.5 hover:bg-slate-50"
                               onClick={() => setEditor(item)}
                             >
-                              编辑
+                              {t("tests.edit")}
                             </button>
                             <button
                               type="button"
                               className="rounded border border-slate-200 px-1.5 py-0.5 hover:bg-slate-50"
                               onClick={() => duplicate.mutate(item.id)}
                             >
-                              复制
+                              {t("servers.actions.copy")}
                             </button>
                             <button
                               type="button"
@@ -584,7 +623,7 @@ export function Tests() {
                               className="rounded border border-red-100 px-1.5 py-0.5 text-red-500 hover:bg-red-50"
                               onClick={() => removeCases.mutate([item.id])}
                             >
-                              删除
+                              {t("tests.delete")}
                             </button>
                           </div>
                         </td>
@@ -662,7 +701,7 @@ export function Tests() {
 
       {exportOpen && activeSuite ? (
         <ExportPreviewDialog
-          title="导出测试套件"
+          title={t("tests.exportTitle")}
           defaultFilename={`mcptester-suite-${activeSuite.name}.json`}
           load={() => exportTestSuite(activeSuite.id)}
           onSave={(path) => exportTestSuite(activeSuite.id, path)}

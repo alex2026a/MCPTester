@@ -5,7 +5,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { LoadTest } from "./LoadTest";
+import { applyLocale } from "../stores/locale";
 import type { ServerSummary } from "../types/models";
 import type { TestCase, TestSuiteSummary } from "../types/testing";
 import type {
@@ -17,6 +19,13 @@ import type {
 
 const invokeMock = vi.mocked(invoke);
 const listenMock = vi.mocked(listen);
+
+vi.mock("@tauri-apps/plugin-dialog", async () => {
+  const actual = await vi.importActual<
+    typeof import("@tauri-apps/plugin-dialog")
+  >("@tauri-apps/plugin-dialog");
+  return { ...actual, ask: vi.fn().mockResolvedValue(true) };
+});
 
 const server: ServerSummary = {
   id: "srv-1",
@@ -76,7 +85,7 @@ const testCase: TestCase = {
 const profile: LoadProfile = {
   name: "回归套件 压测",
   session_mode: "per_vu",
-  stages: [{ duration_secs: 60, target_vus: 10 }],
+  stages: [{ duration_secs: 60, target_vus: 10, ramp_secs: 0 }],
   think_time_min_ms: 0,
   think_time_max_ms: 0,
   timeout_secs: 30,
@@ -250,14 +259,12 @@ function renderPage() {
   );
 }
 
-beforeEach(() => {
-  invokeMock.mockReset();
-  listenMock.mockReset();
-  listenMock.mockResolvedValue(() => {});
+/** 安装压测页所需 IPC mock；可按用例替换服务器列表 */
+function mockInvoke(servers: ServerSummary[] = [server]) {
   invokeMock.mockImplementation(((cmd: string) => {
     switch (cmd) {
       case "list_servers":
-        return Promise.resolve([server]);
+        return Promise.resolve(servers);
       case "list_test_suites":
         return Promise.resolve([suite]);
       case "list_test_cases":
@@ -302,6 +309,13 @@ beforeEach(() => {
         return Promise.resolve(null);
     }
   }) as never);
+}
+
+beforeEach(() => {
+  invokeMock.mockReset();
+  listenMock.mockReset();
+  listenMock.mockResolvedValue(() => {});
+  mockInvoke();
 });
 
 afterEach(() => {
@@ -309,10 +323,41 @@ afterEach(() => {
 });
 
 describe("压测页面", () => {
+  it("英文界面渲染压测页", async () => {
+    applyLocale("en-US");
+    renderPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "Load test" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Load-test history")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "New load test" }),
+    ).toBeInTheDocument();
+  });
+
+  it("未连接时可从压测页直接连接服务器", async () => {
+    mockInvoke([{ ...server, state: { state: "disconnected" } }]);
+    renderPage();
+
+    expect(await screen.findByText("未连接")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "新建压测" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "连接" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("connect_server", {
+        id: "srv-1",
+      }),
+    );
+  });
+
   it("展示历史运行与结果详情", async () => {
     renderPage();
     expect(await screen.findByText("压测历史")).toBeInTheDocument();
-    expect((await screen.findAllByText("回归套件 压测")).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText("回归套件 压测")).length,
+    ).toBeGreaterThan(0);
     expect(await screen.findByText("按操作拆分")).toBeInTheDocument();
     expect(screen.getByText("echo · 正向基线")).toBeInTheDocument();
   });
@@ -431,6 +476,7 @@ describe("压测页面", () => {
             suite_name: "回归套件",
             profile_name: "回归套件 压测",
             started_at: "2026-11-13T10:00:00Z",
+            stages: [{ duration_secs: 60, target_vus: 10, ramp_secs: 0 }],
             latest: { ...tick, run_id: "run-1" },
           });
         case "list_load_runs":
@@ -487,6 +533,7 @@ describe("压测页面", () => {
             suite_name: "回归套件",
             profile_name: "回归套件 压测",
             started_at: "2026-11-13T10:00:00Z",
+            stages: [{ duration_secs: 60, target_vus: 10, ramp_secs: 0 }],
             latest: tick,
           });
         case "list_load_runs":
@@ -495,17 +542,36 @@ describe("压测页面", () => {
           return Promise.resolve(null);
       }
     }) as never);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(ask).mockResolvedValue(true);
 
     renderPage();
     expect(await screen.findByText("压测运行中")).toBeInTheDocument();
+    expect(await screen.findByText("S1 · 10 VU")).toBeInTheDocument();
     await waitFor(() => expect(handlers.has("loadtest://tick")).toBe(true));
     act(() => {
       handlers.get("loadtest://tick")?.({
-        payload: { ...tick, rps: 20, p95_ms: 90 },
+        payload: {
+          ...tick,
+          rps: 20,
+          p95_ms: 90,
+          eligible: 99,
+          recent_errors: [
+            {
+              at: "2026-11-13T10:00:01Z",
+              case_name: "echo",
+              method: "tools_call",
+              target: "echo",
+              status: "tool_error",
+              duration_ms: 12,
+              message: "boom",
+            },
+          ],
+        },
       });
     });
     expect(await screen.findByText("20.0")).toBeInTheDocument();
+    expect(await screen.findByText("99")).toBeInTheDocument();
+    expect(await screen.findByText(/boom/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "停止" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("cancel_load_test", {

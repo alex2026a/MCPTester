@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { connectServer, reconnectServer } from "../api/servers";
+import { translate, useT } from "../i18n";
 import { toast } from "../stores/toast";
 import type { ServerSummary } from "../types/models";
 import { StatusBadge } from "./StatusBadge";
@@ -14,11 +15,13 @@ export function ServerStatusActions({
   server,
   className,
 }: ServerStatusActionsProps) {
+  const { t } = useT();
   const queryClient = useQueryClient();
 
   const connect = useMutation({
     mutationFn: () => connectServer(server?.id ?? ""),
-    onError: (error) => toast.fromError(error, "连接失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("servers.statusActions.connectFailed")),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["servers"] });
     },
@@ -26,7 +29,11 @@ export function ServerStatusActions({
 
   const reconnect = useMutation({
     mutationFn: () => reconnectServer(server?.id ?? ""),
-    onError: (error) => toast.fromError(error, "重连失败"),
+    onError: (error) =>
+      toast.fromError(
+        error,
+        translate("servers.statusActions.reconnectFailed"),
+      ),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["servers"] });
     },
@@ -48,10 +55,10 @@ export function ServerStatusActions({
 
   return (
     <span className={`inline-flex items-center gap-2 ${className ?? ""}`}>
-      <StatusBadge state={server.state} />
+      <StatusBadge state={server.state} showDetail={false} />
       {oauthRequired ? (
         <span className="text-[11px] text-amber-600">
-          需要登录；请到「服务器」页处理
+          {t("servers.statusActions.needLogin")}
         </span>
       ) : null}
       {state === "connecting" ? (
@@ -60,7 +67,7 @@ export function ServerStatusActions({
           className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-400"
           disabled
         >
-          连接中…
+          {t("servers.statusActions.connecting")}
         </button>
       ) : action ? (
         <button
@@ -69,19 +76,23 @@ export function ServerStatusActions({
           disabled={pending}
           title={
             action === "connect"
-              ? "连接服务器"
+              ? t("servers.statusActions.connectServer")
               : state === "degraded"
-                ? "连接已降级，重连以恢复"
+                ? t("servers.statusActions.degradedHint")
                 : state === "lost"
-                  ? "连接已掉线，重连以恢复"
-                  : "连接出错，重连以恢复"
+                  ? t("servers.statusActions.lostHint")
+                  : t("servers.statusActions.errorHint")
           }
           onClick={() => {
             if (action === "connect") connect.mutate();
             else reconnect.mutate();
           }}
         >
-          {pending ? "处理中…" : action === "connect" ? "连接" : "重连"}
+          {pending
+            ? t("servers.statusActions.processing")
+            : action === "connect"
+              ? t("servers.statusActions.connect")
+              : t("servers.statusActions.reconnect")}
         </button>
       ) : null}
     </span>

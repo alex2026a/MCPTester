@@ -21,6 +21,8 @@ use serde_json::Value;
 use tokio::sync::{Mutex, RwLock};
 use url::Url;
 
+use crate::i18n;
+
 use super::error::{CallError, McpError};
 use super::handler::{AppClientHandler, EventHub};
 use super::input::{
@@ -335,7 +337,7 @@ impl ConnectionHandle {
         if cfg.oauth.is_some() {
             let Some(manager) = auth_manager else {
                 return Err(McpError::Config {
-                    message: "OAuth 连接缺少认证管理器".to_string(),
+                    message: i18n::t("connection.oauth_manager_missing"),
                 });
             };
             self.oauth_enabled.store(true, Ordering::Relaxed);
@@ -356,7 +358,7 @@ impl ConnectionHandle {
     pub async fn connect_sse(self: &Arc<Self>, cfg: &HttpConfig) -> Result<(), McpError> {
         if cfg.oauth.is_some() {
             return Err(McpError::Config {
-                message: "OAuth 仅支持 Streamable HTTP，不支持遗留 SSE".to_string(),
+                message: i18n::t("server.oauth_sse_unsupported"),
             });
         }
         self.oauth_enabled.store(false, Ordering::Relaxed);
@@ -395,8 +397,10 @@ impl ConnectionHandle {
                 let err = McpError::ConnectTimeout {
                     timeout_secs: self.settings.connect_timeout_secs,
                 };
-                self.wire
-                    .push_system(format!("连接失败：{}", err.message()));
+                self.wire.push_system(i18n::ta(
+                    "connection.connect_failed",
+                    &[("error", err.message())],
+                ));
                 self.set_state(ConnectionState::Error { error: err.clone() })
                     .await;
                 return Err(err);
@@ -410,8 +414,10 @@ impl ConnectionHandle {
                 }
                 let base = self.http_url.lock().await.clone();
                 let err = map_initialize_error(&e, self.oauth_enabled(), base.as_ref());
-                self.wire
-                    .push_system(format!("连接失败：{}", err.message()));
+                self.wire.push_system(i18n::ta(
+                    "connection.connect_failed",
+                    &[("error", err.message())],
+                ));
                 self.set_state(ConnectionState::Error { error: err.clone() })
                     .await;
                 return Err(err);
@@ -429,15 +435,20 @@ impl ConnectionHandle {
         .await;
         *self.last_oauth_challenge.lock().await = None;
 
-        self.wire.push_system(format!(
-            "连接建立：{} v{} · 协议 {} · {}",
-            handshake.server_name,
-            handshake.server_version,
-            handshake.protocol_version,
-            match era {
-                LifecycleEra::Modern => "现代世代",
-                LifecycleEra::Legacy => "旧世代",
-            }
+        self.wire.push_system(i18n::ta(
+            "connection.connected_detail",
+            &[
+                ("name", handshake.server_name.clone()),
+                ("version", handshake.server_version.clone()),
+                ("protocol", handshake.protocol_version.clone()),
+                (
+                    "generation",
+                    match era {
+                        LifecycleEra::Modern => i18n::t("server.modern"),
+                        LifecycleEra::Legacy => i18n::t("server.legacy"),
+                    },
+                ),
+            ],
         ));
 
         tracing::info!(
@@ -455,7 +466,12 @@ impl ConnectionHandle {
             tracing::warn!(server_id = %self.server_id, error = %e, "列表变更订阅失败");
             self.hub.push_notification(
                 "mcp/notice",
-                serde_json::json!({ "message": format!("列表变更订阅失败：{e}") }),
+                serde_json::json!({
+                    "message": i18n::ta(
+                        "connection.subscribe_failed",
+                        &[("error", e.to_string())],
+                    )
+                }),
             );
         }
 
@@ -498,7 +514,8 @@ impl ConnectionHandle {
         *self.capabilities.write().await = None;
         *self.last_oauth_challenge.lock().await = None;
         self.set_state(ConnectionState::Disconnected).await;
-        self.wire.push_system("连接已断开");
+        self.wire
+            .push_system(i18n::t("connection.disconnected"));
     }
 
     /// 服务器进程退出 / 传输关闭监控
@@ -544,11 +561,11 @@ impl ConnectionHandle {
                         *this.capabilities.write().await = None;
                         if !already_oauth_required {
                             this.set_state(ConnectionState::Lost {
-                                reason: "连接已关闭（服务器退出或网络中断）".to_string(),
+                                reason: i18n::t("connection.closed_by_server"),
                                 can_reconnect: true,
                             })
                             .await;
-                            this.wire.push_system("连接丢失（服务器退出或网络中断）");
+                            this.wire.push_system(i18n::t("connection.lost"));
                             tracing::warn!(server_id = %this.server_id, "MCP 连接断开（lost）");
                         }
                     }
@@ -596,7 +613,10 @@ impl ConnectionHandle {
             peer.listen(filter)
                 .await
                 .map_err(|e| McpError::HandshakeFailed {
-                    message: format!("订阅列表变更失败：{e}"),
+                    message: i18n::ta(
+                        "connection.subscribe_failed",
+                        &[("error", e.to_string())],
+                    ),
                 })?;
         let hub = Arc::clone(&self.hub);
         let task = tokio::spawn(async move {
@@ -621,7 +641,7 @@ impl ConnectionHandle {
         match guard.as_ref() {
             Some(service) => Ok(service.peer().clone()),
             None => Err(McpError::Internal {
-                message: "连接不可用，请先连接服务器".to_string(),
+                message: i18n::t("connection.not_available"),
             }),
         }
     }
@@ -638,7 +658,10 @@ impl ConnectionHandle {
             }
             Err(e) => {
                 self.wire
-                    .push_system(format!("能力枚举失败：{}", e.message()));
+                    .push_system(i18n::ta(
+                "connection.capability_failed",
+                &[("error", e.message())],
+            ));
                 // 失败回退上次快照并标注过期
                 let mut guard = self.capabilities.write().await;
                 if let Some(previous) = guard.as_mut() {
@@ -702,7 +725,7 @@ impl ConnectionHandle {
             }
             items
         } else {
-            skipped.push("tools/list（未声明 tools）");
+            skipped.push(i18n::t("connection.skip_tools"));
             Vec::new()
         };
 
@@ -744,7 +767,7 @@ impl ConnectionHandle {
             }
             (resources, templates)
         } else {
-            skipped.push("resources/list、resources/templates/list（未声明 resources）");
+            skipped.push(i18n::t("connection.skip_resources"));
             (Vec::new(), Vec::new())
         };
 
@@ -766,16 +789,22 @@ impl ConnectionHandle {
             }
             items
         } else {
-            skipped.push("prompts/list（未声明 prompts）");
+            skipped.push(i18n::t("connection.skip_prompts"));
             Vec::new()
         };
 
         if !skipped.is_empty() {
-            self.wire
-                .push_system(format!("按服务器能力跳过枚举：{}", skipped.join("、")));
+            let separator = i18n::t("common.list_separator");
+            self.wire.push_system(i18n::ta(
+                "connection.skipped_summary",
+                &[("items", skipped.join(&separator))],
+            ));
         }
         for warning in &warnings {
-            self.wire.push_system(format!("能力枚举降级：{warning}"));
+            self.wire.push_system(i18n::ta(
+                "connection.capability_degraded",
+                &[("warning", warning.clone())],
+            ));
         }
 
         Ok(CapabilitySnapshot {
@@ -812,21 +841,41 @@ impl ConnectionHandle {
                         {
                             peer.list_all_tools()
                                 .await
-                                .map(|tools| format!("可用（{} 个工具）", tools.len()))
+                                .map(|tools| {
+                                    i18n::ta(
+                                        "connection.available_tools",
+                                        &[("count", tools.len().to_string())],
+                                    )
+                                })
                         }
                         Some(caps) if caps.resources.is_some() => peer
                             .list_all_resources()
                             .await
-                            .map(|items| format!("可用（{} 个资源）", items.len())),
+                            .map(|items| {
+                                i18n::ta(
+                                    "connection.available_resources",
+                                    &[("count", items.len().to_string())],
+                                )
+                            }),
                         Some(caps) if caps.prompts.is_some() => peer
                             .list_all_prompts()
                             .await
-                            .map(|items| format!("可用（{} 个提示词）", items.len())),
-                        Some(_) => Ok("可用（服务器未声明可枚举能力）".to_string()),
+                            .map(|items| {
+                                i18n::ta(
+                                    "connection.available_prompts",
+                                    &[("count", items.len().to_string())],
+                                )
+                            }),
+                        Some(_) => Ok(i18n::t("connection.available_none")),
                         None => peer
                             .list_all_tools()
                             .await
-                            .map(|tools| format!("可用（{} 个工具）", tools.len())),
+                            .map(|tools| {
+                                i18n::ta(
+                                    "connection.available_tools",
+                                    &[("count", tools.len().to_string())],
+                                )
+                            }),
                     }
                 })
                 .await
@@ -838,7 +887,7 @@ impl ConnectionHandle {
                 });
                 tokio::time::timeout(timeout, peer.send_request(request))
                     .await
-                    .map(|r| r.map(|_| "可用（ping 成功）".to_string()))
+                    .map(|r| r.map(|_| i18n::t("connection.available_ping")))
             }
         };
 
@@ -853,13 +902,16 @@ impl ConnectionHandle {
                 Ok(ProbeResult {
                     ok: false,
                     rtt_ms: started.elapsed().as_millis() as u64,
-                    detail: format!("探测失败：{e}"),
+                    detail: i18n::ta(
+                        "connection.probe_failed",
+                        &[("error", e.to_string())],
+                    ),
                 })
             }
             Err(_) => Ok(ProbeResult {
                 ok: false,
                 rtt_ms: started.elapsed().as_millis() as u64,
-                detail: "探测超时".to_string(),
+                detail: i18n::t("connection.probe_timeout"),
             }),
         }
     }
@@ -905,7 +957,7 @@ impl ConnectionHandle {
                         name,
                         other,
                         CallError::Validation {
-                            message: "arguments 必须是 JSON 对象".to_string(),
+                            message: i18n::t("connection.args_object_required"),
                         },
                     )
                     .await;
@@ -1131,7 +1183,7 @@ impl ConnectionHandle {
                 } else {
                     RoundOutcome::Error {
                         error: CallError::TransportClosed {
-                            reason: "请求已取消".to_string(),
+                            reason: i18n::t("connection.request_canceled"),
                         },
                         rpc_id: Some(rpc_id),
                     }
@@ -1256,9 +1308,9 @@ impl ConnectionHandle {
                                         started,
                                         Some(protocol_version),
                                         CallError::InputInvalid {
-                                            message:
-                                                "input_required 既无输入请求也无 requestState"
-                                                    .to_string(),
+                                            message: i18n::t(
+                                                "connection.input_required_missing",
+                                            ),
                                         },
                                     )
                                     .await;
@@ -1322,7 +1374,7 @@ impl ConnectionHandle {
                         let error = if is_error {
                             Some(CallError::RpcError {
                                 code: 0,
-                                message: "工具返回 isError=true".to_string(),
+                                message: i18n::t("connection.tool_is_error"),
                                 data: Some(value.clone()),
                             })
                         } else {
@@ -1521,7 +1573,7 @@ impl ConnectionHandle {
                     started,
                     protocol_version,
                     CallError::TransportClosed {
-                        reason: "连接已断开".to_string(),
+                        reason: i18n::t("connection.disconnected"),
                     },
                 )
                 .await
@@ -1600,7 +1652,10 @@ impl ConnectionHandle {
             let _ = peer
                 .notify_cancelled(rmcp::model::CancelledNotificationParam::new(
                     entry.rpc_id,
-                    Some(format!("用户取消（call_id={call_id}）")),
+                    Some(i18n::ta(
+                    "connection.user_canceled",
+                    &[("call_id", call_id.to_string())],
+                )),
                 ))
                 .await;
         }
@@ -1864,38 +1919,63 @@ fn handle_list_result<T>(
             }),
             AuthFailure::Forbidden { .. } => Ok((
                 Vec::new(),
-                Some(format!("{label} 返回 403（非 step-up），已跳过")),
+                Some(i18n::ta("connection.skipped_403", &[("label", label.to_string())])),
             )),
             AuthFailure::Transient(message) if !fatal => Ok((
                 Vec::new(),
-                Some(format!("{label} OAuth 临时认证失败：{message}，已跳过")),
+                Some(i18n::ta(
+                    "connection.skipped_auth_transient",
+                    &[("label", label.to_string()), ("message", message)],
+                )),
             )),
             AuthFailure::Transient(message) => Err(McpError::TransportFailed {
-                message: format!("OAuth 临时认证失败：{message}"),
+                message: i18n::ta(
+                    "connection.auth_transient",
+                    &[("message", message)],
+                ),
             }),
         };
     }
     match result {
         Ok(Ok(items)) => Ok((items, None)),
         Ok(Err(error)) if is_connection_fatal(&error) => Err(McpError::Internal {
-            message: format!("枚举 {label} 失败：{error}"),
+            message: i18n::ta(
+                "connection.enumerate_failed",
+                &[("label", label.to_string()), ("error", error.to_string())],
+            ),
         }),
         Ok(Err(error)) if is_method_not_found(&error) => Ok((
             Vec::new(),
-            Some(format!(
-                "{label} 返回 -32601（Method not found），已按空列表处理"
+            Some(i18n::ta(
+                "connection.method_not_found_empty",
+                &[("label", label.to_string())],
             )),
         )),
         Ok(Err(error)) if !fatal => Ok((
             Vec::new(),
-            Some(format!("{label} 枚举失败：{error}，已按空列表处理")),
+            Some(i18n::ta(
+                "connection.enumerate_failed_empty",
+                &[("label", label.to_string()), ("error", error.to_string())],
+            )),
         )),
         Ok(Err(error)) => Err(McpError::Internal {
-            message: format!("枚举 {label} 失败：{error}"),
+            message: i18n::ta(
+                "connection.enumerate_failed",
+                &[("label", label.to_string()), ("error", error.to_string())],
+            ),
         }),
-        Err(_) if !fatal => Ok((Vec::new(), Some(format!("{label} 枚举超时，已跳过")))),
+        Err(_) if !fatal => Ok((
+            Vec::new(),
+            Some(i18n::ta(
+                "connection.enumerate_timeout_skipped",
+                &[("label", label.to_string())],
+            )),
+        )),
         Err(_) => Err(McpError::Internal {
-            message: format!("枚举 {label} 超时"),
+            message: i18n::ta(
+                "connection.enumerate_timeout",
+                &[("label", label.to_string())],
+            ),
         }),
     }
 }
@@ -1969,7 +2049,10 @@ fn map_initialize_error(
     if oauth_enabled && let Some(auth_error) = find_auth_error(e) {
         return match auth_error {
             AuthError::TokenRefreshFailed(message) => McpError::TransportFailed {
-                message: format!("OAuth token 刷新失败：{message}"),
+                message: i18n::ta(
+                    "connection.oauth_refresh_failed",
+                    &[("message", message.to_string())],
+                ),
             },
             AuthError::InsufficientScope {
                 required_scope, ..
@@ -1998,9 +2081,12 @@ fn map_initialize_error(
         // 4) discover 与旧世代握手均失败：汇总两段原因便于排障
         ClientInitializeError::LegacyFallbackFailed { discover, fallback } => {
             McpError::HandshakeFailed {
-                message: format!(
-                    "自动协商（server/discover）与旧世代握手（initialize）均失败：\
-                     discover → {discover}；initialize → {fallback}"
+                message: i18n::ta(
+                    "connection.negotiation_failed",
+                    &[
+                        ("discover", discover.to_string()),
+                        ("fallback", fallback.to_string()),
+                    ],
                 ),
             }
         }
@@ -2178,16 +2264,26 @@ fn map_transport_error(error: &rmcp::transport::DynamicTransportError, context: 
         let url = reqwest_error
             .url()
             .map(ToString::to_string)
-            .unwrap_or_else(|| "（未知地址）".to_string());
+            .unwrap_or_else(|| i18n::t("connection.unknown_address"));
         let message = if reqwest_error.is_connect() {
-            format!(
-                "无法连接服务器 {url}（连接被拒绝或网络不可达）。\
-                 请检查：URL 与端口是否正确、服务是否已启动、网络/代理设置。{stage}"
+            i18n::ta(
+                "connection.connect_refused",
+                &[("url", url.clone()), ("stage", stage.to_string())],
             )
         } else if reqwest_error.is_timeout() {
-            format!("连接服务器超时：{url}。请检查网络与服务状态。{stage}")
+            i18n::ta(
+                "connection.connect_timeout_url",
+                &[("url", url.clone()), ("stage", stage.to_string())],
+            )
         } else {
-            format!("请求发送失败：{url}（{reqwest_error}）。{stage}")
+            i18n::ta(
+                "connection.send_failed_url",
+                &[
+                    ("url", url.clone()),
+                    ("error", reqwest_error.to_string()),
+                    ("stage", stage.to_string()),
+                ],
+            )
         };
         return McpError::TransportFailed { message };
     }
@@ -2195,15 +2291,18 @@ fn map_transport_error(error: &rmcp::transport::DynamicTransportError, context: 
     let text = strip_type_parameters(&error.to_string());
     if let Some(url) = extract_send_error_url(&text) {
         return McpError::TransportFailed {
-            message: format!(
-                "无法连接服务器 {url}（连接被拒绝、网络不可达或超时）。\
-                 请检查：URL 与端口是否正确、服务是否已启动、网络/代理设置。{stage}"
+            message: i18n::ta(
+                "connection.connect_refused_or_timeout",
+                &[("url", url), ("stage", stage.to_string())],
             ),
         };
     }
 
     McpError::TransportFailed {
-        message: format!("{text}（阶段：{context}）"),
+        message: i18n::ta(
+            "connection.text_with_stage",
+            &[("text", text), ("context", context.to_string())],
+        ),
     }
 }
 
@@ -2240,12 +2339,12 @@ fn extract_send_error_url(text: &str) -> Option<String> {
 }
 
 /// 传输阶段名 → 中文可读（保持简短）
-fn translate_transport_stage(context: &str) -> &'static str {
+fn translate_transport_stage(context: &str) -> String {
     match context {
-        "send discover request" => "阶段：协议协商（server/discover）",
-        "send initialize request" => "阶段：握手（initialize）",
-        "send initialized notification" => "阶段：握手完成通知",
-        _ => "阶段：建立连接",
+        "send discover request" => i18n::t("connection.stage_discover"),
+        "send initialize request" => i18n::t("connection.stage_initialize"),
+        "send initialized notification" => i18n::t("connection.stage_initialized"),
+        _ => i18n::t("connection.stage_connect"),
     }
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { cancelTestRun } from "../../api/tests";
+import { useT } from "../../i18n";
 import { toast } from "../../stores/toast";
 
 interface Progress {
@@ -41,6 +42,7 @@ export function RunProgress({
   onClose: () => void;
   onFinished: (runId: string) => void;
 }) {
+  const { t, formatPercent } = useT();
   const [progress, setProgress] = useState<Progress | null>(null);
   const [finished, setFinished] = useState<Finished | null>(null);
   const [canceling, setCanceling] = useState(false);
@@ -65,10 +67,12 @@ export function RunProgress({
         error: event.payload.summary.error,
         current: current?.current ?? null,
       }));
-      toast.success("测试运行完成", {
-        message: `通过率 ${(event.payload.summary.effective_pass_rate * 100).toFixed(1)}%`,
+      toast.success(t("runProgress.completed"), {
+        message: t("runProgress.passRate", {
+          rate: formatPercent(event.payload.summary.effective_pass_rate),
+        }),
         action: {
-          label: "查看报告",
+          label: t("runProgress.viewReport"),
           run: () => onFinished(runId),
         },
       });
@@ -96,7 +100,7 @@ export function RunProgress({
       void unlistenFinished.then((unlisten) => unlisten());
       void unlistenStarted.then((unlisten) => unlisten());
     };
-  }, [runId, onFinished]);
+  }, [runId, onFinished, t, formatPercent]);
 
   const total = progress?.total ?? 0;
   const completed = progress?.completed ?? 0;
@@ -106,16 +110,25 @@ export function RunProgress({
     <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
       <div className="flex items-center gap-2">
         <span className="font-medium text-slate-700">
-          {finished ? "运行完成" : "测试运行中"}
+          {finished ? t("runProgress.finished") : t("runProgress.running")}
         </span>
         <span className="text-slate-400">
           {completed}/{total || "?"}
         </span>
-        <span className="text-emerald-600">通过 {progress?.passed ?? 0}</span>
-        <span className="text-red-600">失败 {progress?.failed ?? 0}</span>
-        <span className="text-amber-600">警告 {progress?.warning ?? 0}</span>
+        <span className="text-emerald-600">
+          {t("runProgress.passed", { count: progress?.passed ?? 0 })}
+        </span>
+        <span className="text-red-600">
+          {t("runProgress.failed", { count: progress?.failed ?? 0 })}
+        </span>
+        <span className="text-amber-600">
+          {t("runProgress.warning", { count: progress?.warning ?? 0 })}
+        </span>
         <span className="text-slate-500">
-          跳过 {progress?.skipped ?? 0} · 错误 {progress?.error ?? 0}
+          {t("runProgress.skippedErrors", {
+            skipped: progress?.skipped ?? 0,
+            errors: progress?.error ?? 0,
+          })}
         </span>
         <div className="ml-auto flex items-center gap-2">
           {!finished ? (
@@ -126,12 +139,14 @@ export function RunProgress({
               onClick={() => {
                 setCanceling(true);
                 void cancelTestRun(runId)
-                  .then(() => toast.info("已请求取消"))
-                  .catch((error) => toast.fromError(error, "取消失败"))
+                  .then(() => toast.info(t("runProgress.cancelRequested")))
+                  .catch((error) =>
+                    toast.fromError(error, t("runProgress.cancelFailed")),
+                  )
                   .finally(() => setCanceling(false));
               }}
             >
-              取消
+              {t("runProgress.cancel")}
             </button>
           ) : (
             <button
@@ -139,7 +154,7 @@ export function RunProgress({
               className="rounded bg-slate-800 px-2 py-1 text-white hover:bg-slate-700"
               onClick={() => onFinished(runId)}
             >
-              查看报告
+              {t("runProgress.viewReport")}
             </button>
           )}
           <button
@@ -147,7 +162,7 @@ export function RunProgress({
             className="rounded border border-slate-200 px-2 py-1 hover:bg-slate-50"
             onClick={onClose}
           >
-            关闭
+            {t("runProgress.close")}
           </button>
         </div>
       </div>
@@ -165,7 +180,7 @@ export function RunProgress({
       </div>
       {progress?.current ? (
         <div className="mt-1 truncate text-slate-400">
-          当前：{progress.current}
+          {t("runProgress.current", { name: progress.current })}
         </div>
       ) : null}
     </div>

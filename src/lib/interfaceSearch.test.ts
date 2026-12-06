@@ -105,7 +105,7 @@ describe("interfaceSearch", () => {
     expect(allResult.contentHits.map((hit) => hit.key)).toEqual([
       "search_files",
     ]);
-    expect(allResult.contentHits[0].contentLabel).toBe("描述");
+    expect(allResult.contentHits[0].contentLabel).toBe("description");
     expect(allResult.contentHits[0].snippet).toContain("搜索文件");
   });
 
@@ -141,7 +141,7 @@ describe("interfaceSearch", () => {
       "all",
     );
     expect(description.contentHits[0]?.key).toBe("file:///readme.md");
-    expect(description.contentHits[0]?.contentLabel).toBe("描述");
+    expect(description.contentHits[0]?.contentLabel).toBe("description");
   });
 
   it("Prompt 参数名与参数说明参与内容搜索", () => {
@@ -151,7 +151,7 @@ describe("interfaceSearch", () => {
 
     const byName = searchInterfaceEntries(entries("prompts"), "who", "all");
     expect(byName.contentHits[0]?.key).toBe("greet");
-    expect(byName.contentHits[0]?.contentLabel).toBe("参数");
+    expect(byName.contentHits[0]?.contentLabel).toBe("argument");
     expect(byName.contentHits[0]?.snippet).toContain("who");
 
     const byDescription = searchInterfaceEntries(
@@ -160,7 +160,7 @@ describe("interfaceSearch", () => {
       "all",
     );
     expect(byDescription.contentHits[0]?.key).toBe("greet");
-    expect(byDescription.contentHits[0]?.contentLabel).toBe("参数");
+    expect(byDescription.contentHits[0]?.contentLabel).toBe("argument");
   });
 
   it("Tool Schema 字段名与字段说明参与内容搜索，类型值不参与", () => {
@@ -170,19 +170,19 @@ describe("interfaceSearch", () => {
 
     const byField = searchInterfaceEntries(entries("tools"), "query", "all");
     expect(byField.contentHits[0]?.key).toBe("search_files");
-    expect(byField.contentHits[0]?.contentLabel).toBe("字段");
+    expect(byField.contentHits[0]?.contentLabel).toBe("field");
     expect(byField.contentHits[0]?.snippet).toContain("query");
 
     const nested = searchInterfaceEntries(entries("tools"), "tag", "all");
     expect(nested.contentHits[0]?.key).toBe("search_files");
-    expect(nested.contentHits[0]?.contentLabel).toBe("字段");
+    expect(nested.contentHits[0]?.contentLabel).toBe("field");
 
     const byDescription = searchInterfaceEntries(
       entries("tools"),
       "关键词",
       "all",
     );
-    expect(byDescription.contentHits[0]?.contentLabel).toBe("字段");
+    expect(byDescription.contentHits[0]?.contentLabel).toBe("field");
 
     expect(
       searchInterfaceEntries(entries("tools"), "integer", "all").total,

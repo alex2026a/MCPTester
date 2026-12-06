@@ -5,6 +5,7 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use crate::commands::{AppState, RunKind, RunSlotGuard};
+use crate::i18n;
 use crate::mcp::models::{CallMethod, CallOrigin, CallRecord, CallStatus};
 use crate::storage::{call_repo, settings_repo, test_repo};
 use crate::testing::report;
@@ -45,7 +46,7 @@ pub async fn get_test_suite(
         .db
         .with_read_blocking(|conn| test_repo::get_suite(conn, &id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "套件不存在".to_string())
+        .ok_or_else(|| i18n::t("testing_cmd.suite_missing"))
 }
 
 #[tauri::command]
@@ -54,10 +55,10 @@ pub async fn create_test_suite(
     draft: TestSuiteDraft,
 ) -> Result<TestSuite, String> {
     if draft.name.trim().is_empty() {
-        return Err("套件名称不能为空".to_string());
+        return Err(i18n::t("testing_cmd.suite_name_required"));
     }
     if draft.server_id.trim().is_empty() {
-        return Err("套件必须绑定服务器".to_string());
+        return Err(i18n::t("testing_cmd.suite_server_required"));
     }
     state
         .db
@@ -72,7 +73,7 @@ pub async fn update_test_suite(
     draft: TestSuiteUpdateDraft,
 ) -> Result<TestSuite, String> {
     if draft.name.trim().is_empty() {
-        return Err("套件名称不能为空".to_string());
+        return Err(i18n::t("testing_cmd.suite_name_required"));
     }
     state
         .db
@@ -118,7 +119,7 @@ pub async fn create_test_cases(
     cases: Vec<TestCaseDraft>,
 ) -> Result<Vec<TestCase>, String> {
     if cases.is_empty() {
-        return Err("没有要创建的用例".to_string());
+        return Err(i18n::t("testing_cmd.no_cases_to_create"));
     }
     for case in &cases {
         validate_draft(case)?;
@@ -192,7 +193,7 @@ pub async fn generate_test_cases(
         .manager
         .handle(&server_id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("runner.not_connected"))?;
     let capabilities = handle
         .capabilities(true)
         .await
@@ -205,7 +206,12 @@ pub async fn generate_test_cases(
     } else {
         Vec::new()
     };
-    Ok(generator::generate(&capabilities, &samples, &options))
+    Ok(generator::generate(
+        &capabilities,
+        &samples,
+        &options,
+        i18n::current(),
+    ))
 }
 
 /// 保存生成预览：原子写入用例 + 能力快照/指纹。
@@ -221,7 +227,7 @@ pub async fn save_generated_cases(
     capability_snapshot: String,
 ) -> Result<Vec<TestCase>, String> {
     if cases.is_empty() {
-        return Err("没有要保存的用例".to_string());
+        return Err(i18n::t("testing_cmd.no_cases_to_save"));
     }
     for case in &cases {
         validate_draft(case)?;
@@ -230,11 +236,11 @@ pub async fn save_generated_cases(
         .db
         .with_read_blocking(|conn| test_repo::get_suite(conn, &suite_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "套件不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.suite_missing"))?;
     let (snapshot_value, snapshot) = parse_snapshot(&capability_snapshot)
-        .map_err(|e| format!("能力快照不合法：{e}"))?;
+        .map_err(|e| i18n::ta("testing_cmd.snapshot_invalid", &[("error", e.to_string())]))?;
     if snapshot.server_id != suite.server_id {
-        return Err("能力快照与套件不属于同一服务器".to_string());
+        return Err(i18n::t("testing_cmd.snapshot_server_mismatch"));
     }
     let actual_hash = compute_capability_hash(&snapshot);
     if actual_hash != capability_hash {
@@ -246,7 +252,7 @@ pub async fn save_generated_cases(
             "保存生成用例时能力指纹不一致"
         );
         return Err(
-            "能力指纹不一致，预览数据可能已被修改，请重新生成".to_string(),
+            i18n::t("testing_cmd.fingerprint_modified"),
         );
     }
     state
@@ -274,7 +280,7 @@ pub async fn run_test_suite(
         .db
         .with_read_blocking(|conn| test_repo::get_suite(conn, &suite_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "套件不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.suite_missing"))?;
     let mut cases = state
         .db
         .with_read_blocking(|conn| test_repo::list_cases(conn, &suite_id))
@@ -284,7 +290,7 @@ pub async fn run_test_suite(
         cases.retain(|case| ids.contains(&case.id));
     }
     if cases.is_empty() {
-        return Err("没有可运行的启用用例".to_string());
+        return Err(i18n::t("testing_cmd.no_enabled_cases"));
     }
     let settings = state
         .db
@@ -298,6 +304,7 @@ pub async fn run_test_suite(
         suite.name.clone(),
         cases.clone(),
         options,
+        i18n::current(),
     )
     .await?;
     let run_id = start_background(
@@ -323,7 +330,7 @@ pub async fn run_test_cases(
 ) -> Result<String, String> {
     let mut slot = RunSlotGuard::reserve(state.run_slot.clone(), RunKind::Test)?;
     if case_ids.is_empty() {
-        return Err("没有选中的用例".to_string());
+        return Err(i18n::t("testing_cmd.no_selected_cases"));
     }
     let mut cases = Vec::new();
     let mut suite_ids = std::collections::HashSet::new();
@@ -332,14 +339,14 @@ pub async fn run_test_cases(
             .db
             .with_read_blocking(|conn| test_repo::get_case(conn, id))
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("用例不存在：{id}"))?;
+            .ok_or_else(|| i18n::ta("testing_cmd.case_missing", &[("id", id.clone())]))?;
         let suite = state
             .db
             .with_read_blocking(|conn| test_repo::get_suite(conn, &case.suite_id))
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "用例所属套件不存在".to_string())?;
+            .ok_or_else(|| i18n::t("testing_cmd.case_suite_missing"))?;
         if suite.server_id != server_id {
-            return Err("选中的用例不属于同一服务器".to_string());
+            return Err(i18n::t("testing_cmd.case_server_mismatch"));
         }
         suite_ids.insert(suite.id.clone());
         cases.push(case);
@@ -356,10 +363,10 @@ pub async fn run_test_cases(
             .db
             .with_read_blocking(|conn| test_repo::get_suite(conn, &id))
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "套件不存在".to_string())?;
+            .ok_or_else(|| i18n::t("testing_cmd.suite_missing"))?;
         (Some(id), suite.name)
     } else {
-        (None, "多套件".to_string())
+        (None, i18n::t("testing_cmd.multi_suite"))
     };
     let settings = state
         .db
@@ -373,6 +380,7 @@ pub async fn run_test_cases(
         suite_name,
         cases.clone(),
         options,
+        i18n::current(),
     )
     .await?;
     let run_id = start_background(
@@ -401,7 +409,7 @@ async fn start_background(
     {
         let mut guard = control_guard.lock().await;
         if guard.is_some() {
-            return Err("已有测试正在运行".to_string());
+            return Err(i18n::t("testing_cmd.run_running"));
         }
         *guard = Some(control.clone());
     }
@@ -411,7 +419,7 @@ async fn start_background(
     {
         let mut guard = control_guard.lock().await;
         *guard = None;
-        return Err(format!("创建运行记录失败：{error}"));
+        return Err(i18n::ta("testing_cmd.run_create_failed", &[("error", error.to_string())]));
     }
     runner::spawn(
         app,
@@ -422,6 +430,7 @@ async fn start_background(
         cases,
         control,
         default_timeout_secs,
+        i18n::current(),
     );
     Ok(run_id)
 }
@@ -508,7 +517,7 @@ pub async fn get_test_run(
         .db
         .with_read_blocking(|conn| test_repo::get_run(conn, &run_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "运行不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.run_missing"))?;
     Ok(TestRunDetail {
         coverage: run.summary.coverage.clone(),
         run,
@@ -547,7 +556,7 @@ pub async fn get_test_run_case(
         .db
         .with_read_blocking(|conn| test_repo::get_run_case(conn, &run_case_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "运行用例不存在".to_string())
+        .ok_or_else(|| i18n::t("testing_cmd.run_case_missing"))
 }
 
 #[tauri::command]
@@ -571,12 +580,12 @@ pub async fn compare_test_runs(
         .db
         .with_read_blocking(|conn| test_repo::get_run(conn, &base_run_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "基线运行不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.baseline_missing"))?;
     let target = state
         .db
         .with_read_blocking(|conn| test_repo::get_run(conn, &target_run_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "目标运行不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.target_missing"))?;
     let base_cases = state
         .db
         .with_read_blocking(|conn| test_repo::get_all_run_cases(conn, &base_run_id))
@@ -600,7 +609,7 @@ pub async fn rerun_failed_test_cases(
         .db
         .with_read_blocking(|conn| test_repo::get_run(conn, &run_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "运行不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.run_missing"))?;
     let cases = state
         .db
         .with_read_blocking(|conn| test_repo::get_all_run_cases(conn, &run_id))
@@ -614,11 +623,11 @@ pub async fn rerun_failed_test_cases(
             continue;
         }
         let parsed: TestCase = serde_json::from_value(case.case_snapshot)
-            .map_err(|e| format!("用例快照无法恢复：{e}"))?;
+            .map_err(|e| i18n::ta("testing_cmd.snapshot_restore_failed", &[("error", e.to_string())]))?;
         rerun.push(parsed);
     }
     if rerun.is_empty() {
-        return Err("没有失败用例可重跑".to_string());
+        return Err(i18n::t("testing_cmd.no_failed_cases"));
     }
     let settings = state
         .db
@@ -632,6 +641,7 @@ pub async fn rerun_failed_test_cases(
         run.suite_name.clone(),
         rerun.clone(),
         options,
+        i18n::current(),
     )
     .await?;
     let run_id = start_background(
@@ -659,22 +669,22 @@ pub async fn export_test_report(
         .db
         .with_read_blocking(|conn| test_repo::get_run(conn, &run_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "运行不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.run_missing"))?;
     let cases = state
         .db
         .with_read_blocking(|conn| test_repo::get_all_run_cases(conn, &run_id))
         .map_err(|e| e.to_string())?;
     let report = report::build(run.clone(), run.summary.coverage.clone(), cases);
     let content = match format.as_str() {
-        "html" => report::to_html(&report, include_sensitive),
+        "html" => report::to_html(&report, include_sensitive, crate::i18n::current()),
         "json" => report::to_json(&report, include_sensitive),
-        "junit" => report::to_junit(&report),
-        "md" | "markdown" => report::to_markdown(&report),
-        other => return Err(format!("不支持的报告格式：{other}")),
+        "junit" => report::to_junit(&report, crate::i18n::current()),
+        "md" | "markdown" => report::to_markdown(&report, crate::i18n::current()),
+        other => return Err(i18n::ta("testing_cmd.unsupported_report_format", &[("format", other.to_string())])),
     };
     if let Some(path) = path {
         report::write(std::path::Path::new(&path), &content)
-            .map_err(|e| format!("写入报告失败：{e}"))?;
+            .map_err(|e| i18n::ta("testing_cmd.write_report_failed", &[("error", e.to_string())]))?;
         return Ok(path);
     }
     let _ = include_full;
@@ -803,7 +813,7 @@ pub async fn get_contract_snapshot(
         .manager
         .handle(&server_id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("runner.not_connected"))?;
     let snapshot = handle
         .capabilities(true)
         .await
@@ -821,15 +831,15 @@ pub async fn diff_contract(
         .db
         .with_read_blocking(|conn| test_repo::get_suite(conn, &suite_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "套件不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.suite_missing"))?;
     let old = suite
         .capability_snapshot
-        .ok_or_else(|| "套件尚未保存契约快照，请先生成用例".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.contract_snapshot_missing"))?;
     let handle = state
         .manager
         .handle(&suite.server_id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("runner.not_connected"))?;
     let current = handle
         .capabilities(true)
         .await
@@ -849,17 +859,17 @@ pub async fn save_call_as_case(
         .db
         .with_read_blocking(|conn| test_repo::get_suite(conn, &suite_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "套件不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.suite_missing"))?;
     let record = state
         .db
         .with_read_blocking(|conn| call_repo::get(conn, &record_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "调用记录不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.record_missing"))?;
     if record.method == CallMethod::Probe {
-        return Err("探测记录不支持保存为测试用例".to_string());
+        return Err(i18n::t("testing_cmd.probe_case_unsupported"));
     }
     if record.server_id != suite.server_id {
-        return Err("调用记录与套件不属于同一服务器".to_string());
+        return Err(i18n::t("testing_cmd.record_server_mismatch"));
     }
     let draft = case_from_record(&record, name)?;
     state
@@ -871,7 +881,7 @@ pub async fn save_call_as_case(
             inserted
                 .into_iter()
                 .next()
-                .ok_or_else(|| anyhow::anyhow!("保存用例失败"))
+                .ok_or_else(|| anyhow::anyhow!(i18n::t("testing_cmd.save_case_failed")))
         })
         .map_err(|e| e.to_string())
 }
@@ -887,7 +897,7 @@ pub async fn export_test_suite(
         .db
         .with_read_blocking(|conn| test_repo::get_suite(conn, &suite_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "套件不存在".to_string())?;
+        .ok_or_else(|| i18n::t("testing_cmd.suite_missing"))?;
     let cases = state
         .db
         .with_read_blocking(|conn| test_repo::list_cases(conn, &suite_id))
@@ -908,7 +918,7 @@ pub async fn export_test_suite(
     }))
     .map_err(|e| e.to_string())?;
     if let Some(path) = path {
-        std::fs::write(&path, &json).map_err(|e| format!("写入失败：{e}"))?;
+        std::fs::write(&path, &json).map_err(|e| i18n::ta("testing_cmd.write_failed", &[("error", e.to_string())]))?;
     }
     Ok(json)
 }
@@ -950,12 +960,16 @@ pub async fn export_llm_prompt(
         .manager
         .handle(&server_id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("runner.not_connected"))?;
     let snapshot = handle
         .capabilities(true)
         .await
         .map_err(|e| e.message())?;
-    Ok(crate::testing::llm::build_prompt(&snapshot, &options))
+    Ok(crate::testing::llm::build_prompt(
+        &snapshot,
+        &options,
+        i18n::current(),
+    ))
 }
 
 fn import_cases(
@@ -964,15 +978,15 @@ fn import_cases(
     json: &str,
     source: Option<&str>,
 ) -> Result<ImportTestCasesReport, String> {
-    let value: Value = serde_json::from_str(json).map_err(|e| format!("JSON 解析失败：{e}"))?;
+    let value: Value = serde_json::from_str(json).map_err(|e| i18n::ta("testing_cmd.json_parse_failed", &[("error", e.to_string())]))?;
     let cases_value = match value {
         Value::Array(items) => items,
         Value::Object(_) => {
             let payload: ImportSuitePayload =
-                serde_json::from_value(value).map_err(|e| format!("结构不合法：{e}"))?;
+                serde_json::from_value(value).map_err(|e| i18n::ta("testing_cmd.schema_invalid", &[("error", e.to_string())]))?;
             payload.cases
         }
-        _ => return Err("JSON 必须是数组或包含 cases 的对象".to_string()),
+        _ => return Err(i18n::t("testing_cmd.cases_shape")),
     };
     let source = match source {
         Some("llm") => TestSource::Llm,
@@ -998,14 +1012,14 @@ fn import_cases(
             .get("name")
             .and_then(Value::as_str)
             .map(ToString::to_string)
-            .unwrap_or_else(|| format!("导入用例 {index}"));
+            .unwrap_or_else(|| i18n::ta("testing_cmd.import_case", &[("index", index.to_string())]));
         match serde_json::from_value::<TestCaseDraft>(item) {
             Ok(mut draft) => {
                 if target.trim().is_empty() {
                     failed.push(ImportTestIssue {
                         index: index as u32,
                         name: Some(name),
-                        reason: "target 不能为空".to_string(),
+                        reason: i18n::t("testing_cmd.target_required"),
                     });
                     continue;
                 }
@@ -1016,7 +1030,7 @@ fn import_cases(
                     failed.push(ImportTestIssue {
                         index: index as u32,
                         name: Some(name),
-                        reason: format!("不支持的方法：{method}"),
+                        reason: i18n::ta("testing_cmd.method_unsupported", &[("method", method.to_string())]),
                     });
                     continue;
                 }
@@ -1069,13 +1083,13 @@ fn import_cases(
 
 fn validate_draft(draft: &TestCaseDraft) -> Result<(), String> {
     if draft.name.trim().is_empty() {
-        return Err("用例名称不能为空".to_string());
+        return Err(i18n::t("testing_cmd.case_name_required"));
     }
     if draft.target.trim().is_empty() {
-        return Err("target 不能为空".to_string());
+        return Err(i18n::t("testing_cmd.target_required"));
     }
     if !draft.arguments.is_object() && !draft.arguments.is_null() {
-        return Err("arguments 必须是 JSON 对象".to_string());
+        return Err(i18n::t("testing_cmd.arguments_object"));
     }
     Ok(())
 }
@@ -1087,7 +1101,7 @@ fn case_from_record(record: &CallRecord, name: Option<String>) -> Result<TestCas
                 .params
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or_else(|| "记录缺少工具名".to_string())?;
+                .ok_or_else(|| i18n::t("testing_cmd.record_missing_tool"))?;
             let arguments = record
                 .params
                 .get("arguments")
@@ -1100,7 +1114,7 @@ fn case_from_record(record: &CallRecord, name: Option<String>) -> Result<TestCas
                 .params
                 .get("uri")
                 .and_then(Value::as_str)
-                .ok_or_else(|| "记录缺少资源 URI".to_string())?;
+                .ok_or_else(|| i18n::t("testing_cmd.record_missing_uri"))?;
             (
                 TestMethod::ResourcesRead,
                 target.to_string(),
@@ -1112,7 +1126,7 @@ fn case_from_record(record: &CallRecord, name: Option<String>) -> Result<TestCas
                 .params
                 .get("name")
                 .and_then(Value::as_str)
-                .ok_or_else(|| "记录缺少提示词名".to_string())?;
+                .ok_or_else(|| i18n::t("testing_cmd.record_missing_prompt"))?;
             let arguments = record
                 .params
                 .get("arguments")
@@ -1120,7 +1134,7 @@ fn case_from_record(record: &CallRecord, name: Option<String>) -> Result<TestCas
                 .unwrap_or_else(|| Value::Object(Default::default()));
             (TestMethod::PromptsGet, target.to_string(), arguments)
         }
-        CallMethod::Probe => return Err("探测记录不支持保存为测试用例".to_string()),
+        CallMethod::Probe => return Err(i18n::t("testing_cmd.probe_case_unsupported")),
     };
     let ok = record.status == CallStatus::Ok;
     let expect = if ok {
@@ -1145,7 +1159,7 @@ fn case_from_record(record: &CallRecord, name: Option<String>) -> Result<TestCas
             op: None,
             expected: None,
             value_ms: None,
-            message: Some("MCP 结果基本形状".to_string()),
+            message: Some(i18n::t("testing_cmd.shape_note")),
             ignore_paths: Vec::new(),
             schema: None,
             schema_ref: None,
@@ -1154,8 +1168,8 @@ fn case_from_record(record: &CallRecord, name: Option<String>) -> Result<TestCas
         Vec::new()
     };
     Ok(TestCaseDraft {
-        name: name.unwrap_or_else(|| format!("{target} · 来自历史")),
-        description: format!("由调用记录 {} 保存", record.id),
+        name: name.unwrap_or_else(|| i18n::ta("testing_cmd.from_history", &[("target", target.clone())])),
+        description: i18n::ta("testing_cmd.from_record", &[("id", record.id.clone())]),
         method,
         target,
         arguments,
@@ -1165,7 +1179,13 @@ fn case_from_record(record: &CallRecord, name: Option<String>) -> Result<TestCas
         priority: crate::testing::models::TestPriority::P1,
         risk: crate::testing::models::TestRisk::Unknown,
         source: TestSource::History,
-        generation_note: Some(format!("历史调用 {}（origin={}）", record.id, record.origin.as_str())),
+        generation_note: Some(i18n::ta(
+            "testing_cmd.history_call",
+            &[
+                ("id", record.id.clone()),
+                ("origin", record.origin.as_str().to_string()),
+            ],
+        )),
         enabled: true,
         timeout_secs: None,
         retry_count: 0,

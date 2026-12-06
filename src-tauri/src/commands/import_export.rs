@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use tauri::State;
 
 use crate::commands::AppState;
+use crate::i18n;
 use crate::commands::server::{
     SecretAction, SecretInput, SecretKindInput, ServerDraft, add_server_inner,
 };
@@ -48,14 +49,14 @@ pub async fn import_servers_from_file(
     path: String,
 ) -> Result<ImportReport, String> {
     let json =
-        std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败「{path}」：{e}"))?;
+        std::fs::read_to_string(&path).map_err(|e| i18n::ta("import_export.read_file_failed", &[("path", path.clone()), ("error", e.to_string())]))?;
     import_servers_inner(&state, &json).await
 }
 
 async fn import_servers_inner(state: &AppState, json: &str) -> Result<ImportReport, String> {
-    let root: Value = serde_json::from_str(json).map_err(|e| format!("JSON 解析失败：{e}"))?;
+    let root: Value = serde_json::from_str(json).map_err(|e| i18n::ta("import_export.json_parse_failed", &[("error", e.to_string())]))?;
     let entries = detect_entries(&root)
-        .ok_or_else(|| "无法识别格式（需为 mcpServers 或 servers 结构）".to_string())?;
+        .ok_or_else(|| i18n::t("import_export.unknown_format"))?;
 
     let mut report = ImportReport {
         added: 0,
@@ -99,7 +100,7 @@ pub async fn get_server_json(state: State<'_, AppState>, id: String) -> Result<S
     let server = servers
         .into_iter()
         .find(|server| server.id == id)
-        .ok_or_else(|| "服务器不存在".to_string())?;
+        .ok_or_else(|| i18n::t("import_export.server_not_found"))?;
     build_export(&[server], "claude")
 }
 
@@ -167,7 +168,7 @@ pub(crate) fn build_draft_with_options(
 ) -> Result<ServerDraft, String> {
     let object = value
         .as_object()
-        .ok_or_else(|| "条目不是对象".to_string())?;
+        .ok_or_else(|| i18n::t("import_export.entry_not_object"))?;
 
     // 传输类型：type 字段优先；有 command → stdio；有 url → http（无 type 时按 sse 兼容旧格式）
     let described_type = object.get("type").and_then(Value::as_str);
@@ -179,10 +180,10 @@ pub(crate) fn build_draft_with_options(
             TransportKind::StreamableHttp
         }
         Some("sse") => TransportKind::Sse,
-        Some(other) => return Err(format!("不支持的传输类型：{other}")),
+        Some(other) => return Err(i18n::ta("import_export.unsupported_transport", &[("transport", other.to_string())])),
         None if has_command => TransportKind::Stdio,
         None if has_url => TransportKind::Sse, // 未标 type 的 URL 条目按旧协议处理
-        None => return Err("缺少 command 或 url".to_string()),
+        None => return Err(i18n::t("import_export.missing_command_or_url")),
     };
 
     let display_name = object
@@ -218,7 +219,7 @@ pub(crate) fn build_draft_with_options(
         let command = object
             .get("command")
             .and_then(Value::as_str)
-            .ok_or_else(|| "缺少 command".to_string())?
+            .ok_or_else(|| i18n::t("import_export.missing_command"))?
             .to_string();
         let args = object
             .get("args")
@@ -263,7 +264,7 @@ pub(crate) fn build_draft_with_options(
         let url = object
             .get("url")
             .and_then(Value::as_str)
-            .ok_or_else(|| "缺少 url".to_string())?
+            .ok_or_else(|| i18n::t("import_export.missing_url"))?
             .to_string();
         let headers = collect_key_values(
             object.get("headers"),
@@ -404,7 +405,7 @@ fn build_export(servers: &[ServerConfig], format: &str) -> Result<String, String
     let body = match format {
         "claude" => serde_json::json!({ "mcpServers": map }),
         "vscode" => serde_json::json!({ "servers": map }),
-        other => return Err(format!("不支持的导出格式：{other}")),
+        other => return Err(i18n::ta("import_export.unsupported_export_format", &[("format", other.to_string())])),
     };
     let mut root = body;
     if let Some(object) = root.as_object_mut() {

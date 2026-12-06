@@ -4,6 +4,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::commands::AppState;
+use crate::i18n;
 use crate::mcp::error::McpErrorInfo;
 use crate::mcp::models::ConnectionState;
 use crate::mcp::oauth::{
@@ -21,13 +22,13 @@ pub async fn start_oauth_login(
     let config = crate::commands::server::load_resolved_config(&state, &server_id)?;
     let http = config.http.as_ref().ok_or_else(|| {
         OAuthError::Config {
-            message: "当前服务器没有 HTTP 配置".to_string(),
+            message: i18n::t("server.no_http_config"),
         }
         .to_info()
     })?;
     if http.oauth.is_none() {
         return Err(OAuthError::Config {
-            message: "当前服务器未启用 OAuth".to_string(),
+            message: i18n::t("server.oauth_not_enabled"),
         }
         .to_info());
     }
@@ -148,23 +149,23 @@ pub async fn get_oauth_diagnostics(
         .with_read_blocking(|conn| crate::storage::server_repo::get(conn, &server_id))
         .map_err(|e| McpErrorInfo {
             kind: "oauth_config".to_string(),
-            message: format!("读取服务器配置失败：{e}"),
+            message: i18n::ta("server.read_config_failed", &[("error", e.to_string())]),
             ..Default::default()
         })?
         .ok_or_else(|| McpErrorInfo {
             kind: "oauth_config".to_string(),
-            message: "服务器不存在".to_string(),
+            message: i18n::t("server.not_found"),
             ..Default::default()
         })?;
     let http = config.http.as_ref().ok_or_else(|| McpErrorInfo {
         kind: "oauth_config".to_string(),
-        message: "当前服务器没有 HTTP 配置".to_string(),
+        message: i18n::t("server.no_http_config"),
         ..Default::default()
     })?;
     if http.oauth.is_none() {
         return Err(McpErrorInfo {
             kind: "oauth_config".to_string(),
-            message: "当前服务器未启用 OAuth".to_string(),
+            message: i18n::t("server.oauth_not_enabled"),
             ..Default::default()
         });
     }
@@ -189,13 +190,13 @@ pub async fn refresh_oauth_token(
     let config = crate::commands::server::load_resolved_config(&state, &server_id)?;
     let http = config.http.as_ref().ok_or_else(|| McpErrorInfo {
         kind: "oauth_config".to_string(),
-        message: "当前服务器没有 HTTP 配置".to_string(),
+        message: i18n::t("server.no_http_config"),
         ..Default::default()
     })?;
     if http.oauth.is_none() {
         return Err(McpErrorInfo {
             kind: "oauth_config".to_string(),
-            message: "当前服务器未启用 OAuth".to_string(),
+            message: i18n::t("server.oauth_not_enabled"),
             ..Default::default()
         });
     }
@@ -220,13 +221,13 @@ pub async fn get_oauth_access_token(
     let config = crate::commands::server::load_resolved_config(&state, &server_id)?;
     let http = config.http.as_ref().ok_or_else(|| McpErrorInfo {
         kind: "oauth_config".to_string(),
-        message: "当前服务器没有 HTTP 配置".to_string(),
+        message: i18n::t("server.no_http_config"),
         ..Default::default()
     })?;
     if http.oauth.is_none() {
         return Err(McpErrorInfo {
             kind: "oauth_config".to_string(),
-            message: "当前服务器未启用 OAuth".to_string(),
+            message: i18n::t("server.oauth_not_enabled"),
             ..Default::default()
         });
     }

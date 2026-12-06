@@ -18,6 +18,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (7, MIGRATION_0007),
     (8, MIGRATION_0008),
     (9, MIGRATION_0009),
+    (10, MIGRATION_0010),
 ];
 
 /// 执行所有未应用的迁移
@@ -299,6 +300,25 @@ CREATE INDEX IF NOT EXISTS idx_load_runs_started ON load_runs(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_load_runs_server ON load_runs(server_id, started_at DESC);
 "#;
 
+/// 迁移 0010：v0.8.2 接口最近使用/收藏
+///
+/// 只存接口 key、使用时间、次数和收藏标记；不存参数/结果。
+const MIGRATION_0010: &str = r#"
+CREATE TABLE IF NOT EXISTS interface_usage (
+    server_id TEXT NOT NULL,
+    category TEXT NOT NULL CHECK (
+        category IN ('tools','resources','templates','prompts')
+    ),
+    interface_key TEXT NOT NULL,
+    last_used_at TEXT,
+    use_count INTEGER NOT NULL DEFAULT 0,
+    pinned_at TEXT,
+    PRIMARY KEY (server_id, category, interface_key)
+);
+CREATE INDEX IF NOT EXISTS idx_interface_usage_recent
+    ON interface_usage(server_id, category, last_used_at DESC);
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,7 +333,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
 
         // transport 约束生效（非法值应失败）
         let insert_err = conn.execute(
@@ -361,7 +381,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
     }
 
     #[test]
@@ -399,7 +419,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
     }
 
     #[test]
@@ -428,7 +448,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         let ref_value: String = conn
             .query_row(
                 "SELECT ref FROM credentials WHERE server_id = 's1' AND kind = 'header'",
@@ -531,7 +551,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
 
         let rounds: Option<String> = conn
             .query_row(
@@ -571,7 +591,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
 
         let row: (String, Option<String>, Option<String>, Option<String>, i64) = conn
             .query_row(
@@ -605,7 +625,7 @@ mod tests {
         assert_eq!(
             conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            9
+            10
         );
     }
 
@@ -640,7 +660,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         let table: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='load_runs'",

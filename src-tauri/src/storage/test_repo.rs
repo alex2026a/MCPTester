@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::i18n;
 use crate::testing::models::{
     TestCase, TestCaseDraft, TestPriority, TestRisk, TestRunStatus, TestSource, TestSuite,
     TestSuiteDraft, TestSuiteSummary, TestSuiteUpdateDraft, TestMethod,
@@ -176,9 +177,9 @@ pub fn update_suite(
         ],
     )?;
     if changed == 0 {
-        anyhow::bail!("套件不存在");
+        anyhow::bail!(i18n::t("test_repo.suite_missing"));
     }
-    get_suite(conn, id)?.ok_or_else(|| anyhow::anyhow!("套件不存在"))
+    get_suite(conn, id)?.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.suite_missing")))
 }
 
 /// 仅当套件没有用例时允许重新绑定服务器。
@@ -189,16 +190,16 @@ pub fn rebind_suite(conn: &Connection, id: &str, server_id: &str) -> anyhow::Res
         |row| row.get(0),
     )?;
     if count > 0 {
-        anyhow::bail!("套件已有用例，不能更换服务器；请新建套件或导出/导入");
+        anyhow::bail!(i18n::t("test_repo.suite_has_cases"));
     }
     let changed = conn.execute(
         "UPDATE test_suites SET server_id = ?1, updated_at = ?2 WHERE id = ?3",
         rusqlite::params![server_id, Utc::now().to_rfc3339(), id],
     )?;
     if changed == 0 {
-        anyhow::bail!("套件不存在");
+        anyhow::bail!(i18n::t("test_repo.suite_missing"));
     }
-    get_suite(conn, id)?.ok_or_else(|| anyhow::anyhow!("套件不存在"))
+    get_suite(conn, id)?.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.suite_missing")))
 }
 
 pub fn delete_suite(conn: &Connection, id: &str) -> anyhow::Result<u64> {
@@ -308,9 +309,9 @@ pub fn update_case(conn: &Connection, id: &str, draft: &TestCaseDraft) -> anyhow
         ],
     )?;
     if changed == 0 {
-        anyhow::bail!("用例不存在");
+        anyhow::bail!(i18n::t("test_repo.case_missing"));
     }
-    let case = get_case(conn, id)?.ok_or_else(|| anyhow::anyhow!("用例不存在"))?;
+    let case = get_case(conn, id)?.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.case_missing")))?;
     touch_suite(conn, &case.suite_id)?;
     Ok(case)
 }
@@ -327,9 +328,9 @@ pub fn delete_cases(conn: &Connection, ids: &[String]) -> anyhow::Result<u64> {
 }
 
 pub fn duplicate_case(conn: &Connection, id: &str) -> anyhow::Result<TestCase> {
-    let source = get_case(conn, id)?.ok_or_else(|| anyhow::anyhow!("用例不存在"))?;
+    let source = get_case(conn, id)?.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.case_missing")))?;
     let draft = TestCaseDraft {
-        name: format!("{}（副本）", source.name),
+        name: i18n::ta("test_repo.copy_name", &[("name", source.name.clone())]),
         description: source.description,
         method: source.method,
         target: source.target,
@@ -346,7 +347,7 @@ pub fn duplicate_case(conn: &Connection, id: &str) -> anyhow::Result<TestCase> {
         retry_count: source.retry_count,
     };
     let mut inserted = insert_cases(conn, &source.suite_id, &[draft])?;
-    inserted.pop().ok_or_else(|| anyhow::anyhow!("复制失败"))
+    inserted.pop().ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.copy_failed")))
 }
 
 /// 按传入 id 顺序重排；ids 必须全部属于同一套件。
@@ -361,7 +362,7 @@ pub fn reorder_cases(conn: &Connection, suite_id: &str, ids: &[String]) -> anyho
         || existing.iter().any(|id| !ids.contains(id))
         || ids.iter().any(|id| !existing.contains(id))
     {
-        anyhow::bail!("排序列表必须完整覆盖该套件的用例");
+        anyhow::bail!(i18n::t("test_repo.reorder_incomplete"));
     }
     for (index, id) in ids.iter().enumerate() {
         conn.execute(
@@ -403,10 +404,10 @@ pub fn set_baseline(conn: &Connection, run_id: &str) -> anyhow::Result<()> {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?
-        .ok_or_else(|| anyhow::anyhow!("运行不存在"))?;
-    let suite_id = suite_id.ok_or_else(|| anyhow::anyhow!("该运行不属于任何套件，不能设为基线"))?;
+        .ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.run_missing")))?;
+    let suite_id = suite_id.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.run_no_suite")))?;
     if status != "completed" && status != "failed" {
-        anyhow::bail!("只有已完成/失败的运行可以设为基线");
+        anyhow::bail!(i18n::t("test_repo.run_not_finished"));
     }
     conn.execute(
         "UPDATE test_suites SET baseline_run_id = ?1, updated_at = ?2 WHERE id = ?3",
@@ -581,7 +582,12 @@ fn source_str(value: &TestSource) -> &'static str {
 
 fn parse_enum<T: DeserializeOwned>(value: &str) -> anyhow::Result<T> {
     serde_json::from_value(Value::String(value.to_string()))
-        .map_err(|error| anyhow::anyhow!("非法枚举值 {value}：{error}"))
+        .map_err(|error| {
+            anyhow::anyhow!(i18n::ta(
+                "test_repo.invalid_enum",
+                &[("value", value.to_string()), ("error", error.to_string())],
+            ))
+        })
 }
 
 fn parse_time(value: &str) -> anyhow::Result<DateTime<Utc>> {

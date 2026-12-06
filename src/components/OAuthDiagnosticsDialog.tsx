@@ -8,6 +8,7 @@ import {
   type OAuthDiagnostics,
 } from "../api/oauth";
 import { JsonViewer } from "./JsonViewer";
+import { translate, useT } from "../i18n";
 import { toast } from "../stores/toast";
 
 interface OAuthDiagnosticsDialogProps {
@@ -52,6 +53,7 @@ export function OAuthDiagnosticsDialog({
   serverName,
   onClose,
 }: OAuthDiagnosticsDialogProps) {
+  const { t } = useT();
   const diagnostics = useQuery({
     queryKey: ["oauthDiagnostics", serverId],
     queryFn: () => getOAuthDiagnostics(serverId),
@@ -59,10 +61,14 @@ export function OAuthDiagnosticsDialog({
   const refresh = useMutation({
     mutationFn: () => refreshOAuthToken(serverId),
     onSuccess: () => {
-      toast.success("OAuth token 已强制刷新");
+      toast.success(translate("servers.oauthDiagnostics.tokenRefreshed"));
       void diagnostics.refetch();
     },
-    onError: (error) => toast.fromError(error, "强制刷新失败"),
+    onError: (error) =>
+      toast.fromError(
+        error,
+        translate("servers.oauthDiagnostics.refreshFailed"),
+      ),
   });
   const [token, setToken] = useState<OAuthAccessToken | null>(null);
   const [revealed, setRevealed] = useState(false);
@@ -72,7 +78,11 @@ export function OAuthDiagnosticsDialog({
       setToken(value);
       setRevealed(false);
     },
-    onError: (error) => toast.fromError(error, "读取 access token 失败"),
+    onError: (error) =>
+      toast.fromError(
+        error,
+        translate("servers.oauthDiagnostics.readTokenFailed"),
+      ),
   });
 
   async function copyJson() {
@@ -81,9 +91,9 @@ export function OAuthDiagnosticsDialog({
       await navigator.clipboard.writeText(
         JSON.stringify(summary(diagnostics.data), null, 2),
       );
-      toast.success("已复制诊断摘要");
+      toast.success(translate("servers.oauthDiagnostics.copiedSummary"));
     } catch {
-      toast.error("复制失败");
+      toast.error(translate("servers.oauthDiagnostics.copyFailed"));
     }
   }
 
@@ -91,9 +101,9 @@ export function OAuthDiagnosticsDialog({
     if (!token) return;
     try {
       await navigator.clipboard.writeText(token.access_token);
-      toast.success("已复制 access token");
+      toast.success(translate("servers.oauthDiagnostics.copiedToken"));
     } catch {
-      toast.error("复制失败");
+      toast.error(translate("servers.oauthDiagnostics.copyFailed"));
     }
   }
 
@@ -103,24 +113,24 @@ export function OAuthDiagnosticsDialog({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-slate-800">
-              OAuth 诊断 · {serverName}
+              {t("servers.oauthDiagnostics.title", { name: serverName })}
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              显式读取授权服务器元数据；不包含 client_secret / token。
+              {t("servers.oauthDiagnostics.description")}
             </p>
           </div>
           <button
             type="button"
             className="text-sm text-slate-400 hover:text-slate-600"
             onClick={onClose}
-            aria-label="关闭诊断"
+            aria-label={t("servers.oauthDiagnostics.closeAria")}
           >
             ×
           </button>
         </div>
 
         {diagnostics.isPending ? (
-          <p className="text-sm text-slate-500">正在读取元数据…</p>
+          <p className="text-sm text-slate-500">{t("servers.oauthDiagnostics.reading")}</p>
         ) : null}
 
         {diagnostics.isError ? (
@@ -133,15 +143,21 @@ export function OAuthDiagnosticsDialog({
           <>
             {diagnostics.data.discovery_error ? (
               <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-                元数据发现失败：{diagnostics.data.discovery_error}
+                {t("servers.oauthDiagnostics.discoveryFailed", {
+                  error: diagnostics.data.discovery_error,
+                })}
               </p>
             ) : null}
             <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-xs md:grid-cols-2">
-              <Row label="状态">
-                {diagnostics.data.authorized ? "已授权" : "未授权"}
-                {diagnostics.data.refreshable ? " · 可刷新" : " · 无 refresh"}
+              <Row label={t("servers.oauthDiagnostics.status")}>
+                {diagnostics.data.authorized
+                  ? t("servers.oauthDiagnostics.authorized")
+                  : t("servers.oauthDiagnostics.unauthorized")}
+                {diagnostics.data.refreshable
+                  ? t("servers.oauthDiagnostics.refreshable")
+                  : t("servers.oauthDiagnostics.noRefresh")}
               </Row>
-              <Row label="注册方式">
+              <Row label={t("servers.oauthDiagnostics.registration")}>
                 {valueOrDash(diagnostics.data.registration)}
               </Row>
               <Row label="client_id">
@@ -183,7 +199,7 @@ export function OAuthDiagnosticsDialog({
               <Row label="granted scopes">
                 {listOrDash(diagnostics.data.granted_scopes)}
               </Row>
-              <Row label="过期时间">
+              <Row label={t("servers.oauthDiagnostics.expiresAt")}>
                 {valueOrDash(diagnostics.data.expires_at)}
               </Row>
             </div>
@@ -195,7 +211,9 @@ export function OAuthDiagnosticsDialog({
                 onClick={() => refresh.mutate()}
                 disabled={refresh.isPending}
               >
-                {refresh.isPending ? "刷新中…" : "强制刷新 token"}
+                {refresh.isPending
+                  ? t("servers.oauthDiagnostics.refreshing")
+                  : t("servers.oauthDiagnostics.refreshToken")}
               </button>
               <button
                 type="button"
@@ -203,25 +221,35 @@ export function OAuthDiagnosticsDialog({
                 onClick={() => revealToken.mutate()}
                 disabled={revealToken.isPending}
               >
-                {revealToken.isPending ? "读取中…" : "查看 access token"}
+                {revealToken.isPending
+                  ? t("servers.oauthDiagnostics.readingToken")
+                  : t("servers.oauthDiagnostics.viewToken")}
               </button>
               <button
                 type="button"
                 className="rounded border border-slate-200 px-3 py-1.5 text-xs hover:bg-slate-50"
                 onClick={() => void copyJson()}
               >
-                复制诊断摘要
+                {t("servers.oauthDiagnostics.copySummary")}
               </button>
             </div>
 
             {token ? (
               <div className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3">
                 <p className="text-xs font-medium text-amber-800">
-                  access token（{token.token_type}
-                  {token.expires_at ? `，过期 ${token.expires_at}` : ""}）
+                  {t("servers.oauthDiagnostics.tokenTitle", {
+                    type: token.token_type,
+                    expires: token.expires_at
+                      ? t("servers.oauthDiagnostics.tokenExpires", {
+                          time: token.expires_at,
+                        })
+                      : "",
+                  })}
                 </p>
                 <div className="break-all rounded bg-white/80 p-2 font-mono text-[11px] text-slate-700">
-                  {revealed ? token.access_token : "••••••••（点击显示）"}
+                  {revealed
+                    ? token.access_token
+                    : t("servers.oauthDiagnostics.hidden")}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -229,18 +257,20 @@ export function OAuthDiagnosticsDialog({
                     className="rounded border border-amber-300 bg-white px-2 py-1 text-xs text-amber-800 hover:bg-amber-100"
                     onClick={() => setRevealed((value) => !value)}
                   >
-                    {revealed ? "隐藏" : "显示"}
+                    {revealed
+                      ? t("servers.oauthDiagnostics.hide")
+                      : t("servers.oauthDiagnostics.show")}
                   </button>
                   <button
                     type="button"
                     className="rounded border border-amber-300 bg-white px-2 py-1 text-xs text-amber-800 hover:bg-amber-100"
                     onClick={() => void copyToken()}
                   >
-                    复制
+                    {t("servers.oauthDiagnostics.copy")}
                   </button>
                 </div>
                 <p className="text-[11px] text-amber-700">
-                  token 仅用于本地对照测试，不要粘贴到公开渠道。
+                  {t("servers.oauthDiagnostics.tokenWarning")}
                 </p>
               </div>
             ) : null}
@@ -248,7 +278,7 @@ export function OAuthDiagnosticsDialog({
             {diagnostics.data.metadata ? (
               <div className="space-y-1">
                 <p className="text-xs font-medium text-slate-600">
-                  授权服务器元数据（原始 JSON）
+                  {t("servers.oauthDiagnostics.metadataTitle")}
                 </p>
                 <JsonViewer
                   value={diagnostics.data.metadata}

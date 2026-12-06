@@ -18,13 +18,14 @@ import {
 import { toast } from "../stores/toast";
 import {
   CASE_STATUS_CLASS,
-  CASE_STATUS_FILTERS,
-  CASE_STATUS_LABEL,
-  FAILURE_KIND_LABEL,
+  CASE_STATUS_VALUES,
+  caseStatusLabel,
+  failureKindLabel,
   RUN_STATUS_CLASS,
-  RUN_STATUS_LABEL,
+  runStatusLabel,
   skipReasonLabel,
 } from "../components/testing/labels";
+import { useT } from "../i18n";
 import type {
   RunComparison,
   TestRunCaseStatus,
@@ -32,6 +33,7 @@ import type {
 } from "../types/testing";
 
 export function Reports() {
+  const { t, formatDate, formatPercent } = useT();
   const queryClient = useQueryClient();
   const [runStatus, setRunStatus] = useState<"" | TestRunStatus>("");
   const [searchParams, setSearchParams] = useSearchParams();
@@ -90,10 +92,10 @@ export function Reports() {
   const baseline = useMutation({
     mutationFn: (runId: string) => setTestBaseline(runId),
     onSuccess: () => {
-      toast.success("已设为基线");
+      toast.success(t("reports.baselineSet"));
       void queryClient.invalidateQueries({ queryKey: ["test-runs"] });
     },
-    onError: (error) => toast.fromError(error, "设置基线失败"),
+    onError: (error) => toast.fromError(error, t("reports.baselineFailed")),
   });
 
   const rerun = useMutation({
@@ -108,23 +110,23 @@ export function Reports() {
         seed: 20261021,
       }),
     onSuccess: () => {
-      toast.success("已启动失败用例重跑");
+      toast.success(t("reports.rerunStarted"));
       void queryClient.invalidateQueries({ queryKey: ["test-runs"] });
     },
-    onError: (error) => toast.fromError(error, "重跑失败"),
+    onError: (error) => toast.fromError(error, t("reports.rerunFailedToast")),
   });
 
   const compare = useMutation({
     mutationFn: () => compareTestRuns(baseRunId, activeRun?.id ?? ""),
     onSuccess: (result) => setComparison(result),
-    onError: (error) => toast.fromError(error, "对比失败"),
+    onError: (error) => toast.fromError(error, t("reports.compareFailed")),
   });
 
   async function exportReport(format: "html" | "json" | "junit" | "md") {
     if (!activeRun) return;
     const extension = format === "junit" ? "xml" : format === "md" ? "md" : format;
     const path = await save({
-      title: "导出测试报告",
+      title: t("reports.exportTitle"),
       defaultPath: `mcptester-report-${activeRun.id.slice(0, 8)}.${extension}`,
       filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
     });
@@ -137,9 +139,9 @@ export function Reports() {
         false,
         includeSensitive,
       );
-      toast.success("报告已导出", { message: path });
+      toast.success(t("reports.exported"), { message: path });
     } catch (error) {
-      toast.fromError(error, "导出报告失败");
+      toast.fromError(error, t("reports.exportFailed"));
     }
   }
 
@@ -152,7 +154,9 @@ export function Reports() {
   return (
     <section className="flex h-full flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-xl font-semibold text-slate-800">测试报告</h2>
+        <h2 className="text-xl font-semibold text-slate-800">
+          {t("reports.title")}
+        </h2>
         <select
           className="rounded border border-slate-200 px-2 py-1 text-xs"
           value={runStatus}
@@ -162,12 +166,12 @@ export function Reports() {
             setCaseFilter({ runId: "", status: "" });
           }}
         >
-          <option value="">全部状态</option>
-          <option value="completed">完成</option>
-          <option value="failed">失败</option>
-          <option value="canceled">取消</option>
-          <option value="running">运行中</option>
-          <option value="interrupted">中断</option>
+          <option value="">{t("reports.allStatuses")}</option>
+          <option value="completed">{t("labels.run.completed")}</option>
+          <option value="failed">{t("labels.run.failed")}</option>
+          <option value="canceled">{t("labels.run.canceled")}</option>
+          <option value="running">{t("labels.run.running")}</option>
+          <option value="interrupted">{t("labels.run.interrupted")}</option>
         </select>
         <label className="ml-auto flex items-center gap-1 text-[11px] text-slate-500">
           <input
@@ -175,7 +179,7 @@ export function Reports() {
             checked={includeSensitive}
             onChange={(event) => setIncludeSensitive(event.target.checked)}
           />
-          导出包含敏感原文
+          {t("reports.includeSensitive")}
         </label>
         {activeRun ? (
           <>
@@ -184,7 +188,7 @@ export function Reports() {
               className="rounded border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50"
               onClick={() => baseline.mutate(activeRun.id)}
             >
-              设为基线
+              {t("reports.setBaseline")}
             </button>
             <button
               type="button"
@@ -192,7 +196,7 @@ export function Reports() {
               disabled={failedCount === 0 || rerun.isPending}
               onClick={() => rerun.mutate(activeRun.id)}
             >
-              重跑失败（{failedCount}）
+              {t("reports.rerunFailed", { count: failedCount })}
             </button>
             <button
               type="button"
@@ -203,7 +207,7 @@ export function Reports() {
                 setCompareOpen(true);
               }}
             >
-              对比基线
+              {t("reports.compareBaseline")}
             </button>
             <div className="flex items-center gap-1">
               {(["html", "json", "junit", "md"] as const).map((format) => (
@@ -222,11 +226,13 @@ export function Reports() {
       </div>
 
       {runs.isLoading ? (
-        <div className="p-3 text-xs text-slate-400">加载运行记录…</div>
+        <div className="p-3 text-xs text-slate-400">
+          {t("reports.loadingRuns")}
+        </div>
       ) : runList.length === 0 ? (
         <EmptyState
-          title="还没有测试运行"
-          description="在“测试”页运行套件后，这里会出现报告。"
+          title={t("reports.noRunsTitle")}
+          description={t("reports.noRunsDescription")}
         />
       ) : (
         <div className="flex min-h-0 flex-1 gap-3">
@@ -246,21 +252,24 @@ export function Reports() {
               >
                 <div className="flex items-center gap-2">
                   <span className={`font-medium ${RUN_STATUS_CLASS[run.status]}`}>
-                    {RUN_STATUS_LABEL[run.status] ?? run.status}
+                    {runStatusLabel(run.status)}
                   </span>
                   <span className="truncate text-slate-800">
                     {run.suite_name}
                   </span>
                   {run.baseline ? (
                     <span className="ml-auto rounded bg-emerald-100 px-1 text-[10px] text-emerald-700">
-                      基线
+                      {t("reports.baselineBadge")}
                     </span>
                   ) : null}
                 </div>
                 <div className="mt-0.5 text-slate-400">
-                  {run.server_name} · {run.total} 条 · 通过{" "}
-                  {(run.effective_pass_rate * 100).toFixed(1)}% ·{" "}
-                  {new Date(run.started_at).toLocaleString()}
+                  {t("reports.runMeta", {
+                    server: run.server_name,
+                    count: run.total,
+                    rate: formatPercent(run.effective_pass_rate),
+                    time: formatDate(run.started_at),
+                  })}
                 </div>
               </button>
             ))}
@@ -268,43 +277,54 @@ export function Reports() {
 
           <div className="min-w-0 flex-1 overflow-y-auto">
             {!activeRun || detail.isLoading ? (
-              <div className="text-xs text-slate-400">加载报告…</div>
+              <div className="text-xs text-slate-400">
+                {t("reports.loadingReport")}
+              </div>
             ) : detail.data && totals ? (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
                   <SummaryCard
-                    label="全部"
+                    label={t("reports.all")}
                     value={totals.total}
                     active={!effectiveCaseStatus}
-                    ariaLabel={`显示全部用例（${totals.total}）`}
+                    ariaLabel={t("reports.showAllCases", {
+                      count: totals.total,
+                    })}
                     onClick={() => setCaseFilter({ runId: "", status: "" })}
                   />
-                  {CASE_STATUS_FILTERS.map(({ value, label }) => (
-                    <SummaryCard
-                      key={value}
-                      label={label}
-                      value={totals[value]}
-                      className={CASE_STATUS_CLASS[value]}
-                      active={effectiveCaseStatus === value}
-                      ariaLabel={`筛选：${label}（${totals[value]}）`}
-                      onClick={() =>
-                        setCaseFilter({
-                          runId: activeRun?.id ?? "",
-                          status: effectiveCaseStatus === value ? "" : value,
-                        })
-                      }
-                    />
-                  ))}
+                  {CASE_STATUS_VALUES.map((value) => {
+                    const label = caseStatusLabel(value);
+                    return (
+                      <SummaryCard
+                        key={value}
+                        label={label}
+                        value={totals[value]}
+                        className={CASE_STATUS_CLASS[value]}
+                        active={effectiveCaseStatus === value}
+                        ariaLabel={t("reports.filterAria", {
+                          label,
+                          count: totals[value],
+                        })}
+                        onClick={() =>
+                          setCaseFilter({
+                            runId: activeRun?.id ?? "",
+                            status:
+                              effectiveCaseStatus === value ? "" : value,
+                          })
+                        }
+                      />
+                    );
+                  })}
                   <SummaryCard
-                    label="有效通过率"
-                    value={`${(totals.effective_pass_rate * 100).toFixed(1)}%`}
+                    label={t("reports.effectivePassRate")}
+                    value={formatPercent(totals.effective_pass_rate)}
                     className="text-emerald-600"
                   />
                 </div>
 
                 <div className="rounded-lg border border-slate-200 bg-white p-3">
                   <h3 className="mb-2 text-xs font-medium text-slate-500">
-                    覆盖率
+                    {t("reports.coverage")}
                   </h3>
                   <div className="grid grid-cols-2 gap-2 text-xs md:grid-cols-4">
                     <CoverageItem
@@ -323,7 +343,7 @@ export function Reports() {
                       total={coverage?.prompts_total ?? 0}
                     />
                     <CoverageItem
-                      label="必填参数"
+                      label={t("reports.requiredParams")}
                       covered={coverage?.required_params_covered ?? 0}
                       total={coverage?.required_params_total ?? 0}
                     />
@@ -333,15 +353,20 @@ export function Reports() {
                 <div className="rounded-lg border border-slate-200 bg-white">
                   <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-2">
                     <span className="text-xs font-medium text-slate-600">
-                      用例结果
+                      {t("reports.caseResults")}
                     </span>
                     {effectiveCaseStatus ? (
                       <span className="text-[11px] text-slate-500">
-                        筛选：{CASE_STATUS_LABEL[effectiveCaseStatus]}
+                        {t("reports.filter", {
+                          label: caseStatusLabel(effectiveCaseStatus),
+                        })}
                       </span>
                     ) : null}
                     <span className="text-[11px] text-slate-400">
-                      {caseTotal}/{totals.total} 条
+                      {t("reports.caseCount", {
+                        shown: caseTotal,
+                        total: totals.total,
+                      })}
                     </span>
                     <div className="ml-auto flex items-center gap-2">
                       {effectiveCaseStatus ? (
@@ -352,7 +377,7 @@ export function Reports() {
                             setCaseFilter({ runId: "", status: "" })
                           }
                         >
-                          清除筛选
+                          {t("reports.clearFilter")}
                         </button>
                       ) : null}
                     </div>
@@ -360,11 +385,17 @@ export function Reports() {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-slate-500">
                       <tr>
-                        <th className="px-2 py-2">状态</th>
-                        <th className="px-2 py-2">用例</th>
-                        <th className="px-2 py-2">方法/目标</th>
-                        <th className="px-2 py-2">耗时</th>
-                        <th className="px-2 py-2">失败分类</th>
+                        <th className="px-2 py-2">{t("reports.colStatus")}</th>
+                        <th className="px-2 py-2">{t("reports.colCase")}</th>
+                        <th className="px-2 py-2">
+                          {t("reports.colMethodTarget")}
+                        </th>
+                        <th className="px-2 py-2">
+                          {t("reports.colDuration")}
+                        </th>
+                        <th className="px-2 py-2">
+                          {t("reports.colFailureKind")}
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -374,19 +405,21 @@ export function Reports() {
                             colSpan={5}
                             className="px-2 py-6 text-center text-slate-400"
                           >
-                            加载用例结果…
+                            {t("reports.loadingCaseResults")}
                           </td>
                         </tr>
                       ) : cases.isError ? (
                         <tr>
                           <td colSpan={5} className="px-2 py-6 text-center">
-                            <span className="text-red-500">用例结果加载失败。</span>
+                            <span className="text-red-500">
+                              {t("reports.caseResultsFailed")}
+                            </span>
                             <button
                               type="button"
                               className="ml-2 rounded border border-slate-200 px-2 py-0.5 text-slate-600 hover:bg-slate-50"
                               onClick={() => void cases.refetch()}
                             >
-                              重试
+                              {t("reports.retry")}
                             </button>
                           </td>
                         </tr>
@@ -397,8 +430,8 @@ export function Reports() {
                             className="px-2 py-6 text-center text-slate-400"
                           >
                             {totals.total === 0
-                              ? "本次运行没有用例。"
-                              : "没有符合筛选的用例。"}
+                              ? t("reports.noCasesRun")
+                              : t("reports.noMatchingCases")}
                             {effectiveCaseStatus ? (
                               <button
                                 type="button"
@@ -407,7 +440,7 @@ export function Reports() {
                                   setCaseFilter({ runId: "", status: "" })
                                 }
                               >
-                                清除筛选
+                                {t("reports.clearFilter")}
                               </button>
                             ) : null}
                           </td>
@@ -422,7 +455,7 @@ export function Reports() {
                             <td
                               className={`px-2 py-2 ${CASE_STATUS_CLASS[item.status]}`}
                             >
-                              {CASE_STATUS_LABEL[item.status] ?? item.status}
+                              {caseStatusLabel(item.status)}
                             </td>
                             <td className="max-w-64 px-2 py-2">
                               <div className="truncate text-slate-800">
@@ -430,7 +463,9 @@ export function Reports() {
                               </div>
                               {item.status === "skipped" ? (
                                 <div className="truncate text-[10px] text-slate-400">
-                                  跳过原因：{skipReasonLabel(item.skip_reason)}
+                                  {t("reports.skipReasonShort", {
+                                    reason: skipReasonLabel(item.skip_reason),
+                                  })}
                                 </div>
                               ) : item.message ? (
                                 <div className="truncate text-[10px] text-slate-400">
@@ -446,8 +481,7 @@ export function Reports() {
                             </td>
                             <td className="px-2 py-2 text-slate-500">
                               {item.failure_kind
-                                ? (FAILURE_KIND_LABEL[item.failure_kind] ??
-                                  item.failure_kind)
+                                ? failureKindLabel(item.failure_kind)
                                 : "-"}
                             </td>
                           </tr>
@@ -458,18 +492,22 @@ export function Reports() {
                 </div>
 
                 <div className="rounded-lg border border-slate-200 bg-white p-3 text-[11px] text-slate-500">
-                  运行清单：{detail.data.run.manifest.app_version} ·{" "}
-                  {detail.data.run.manifest.protocol_version} ·{" "}
-                  {detail.data.run.manifest.transport} · 能力指纹{" "}
-                  <code>{detail.data.run.manifest.capability_hash}</code> · 种子{" "}
-                  {detail.data.run.manifest.seed}
+                  {t("reports.manifest", {
+                    app: detail.data.run.manifest.app_version,
+                    protocol: detail.data.run.manifest.protocol_version,
+                    transport: detail.data.run.manifest.transport,
+                    hash: detail.data.run.manifest.capability_hash,
+                    seed: detail.data.run.manifest.seed,
+                  })}
                   {detail.data.run.manifest.capability_stale
-                    ? " · 能力快照可能过期"
+                    ? t("reports.capabilityStale")
                     : ""}
                 </div>
               </div>
             ) : (
-              <div className="text-sm text-red-500">报告加载失败</div>
+              <div className="text-sm text-red-500">
+                {t("reports.reportFailed")}
+              </div>
             )}
           </div>
         </div>
@@ -477,39 +515,43 @@ export function Reports() {
 
       {selectedCaseId ? (
         <Modal
-          title="用例详情"
+          title={t("reports.caseDetailTitle")}
           xwide
           onClose={() => setSelectedCaseId(null)}
         >
           {caseDetail.isLoading ? (
-            <div className="text-xs text-slate-400">加载中…</div>
+            <div className="text-xs text-slate-400">
+              {t("reports.loading")}
+            </div>
           ) : caseDetail.data ? (
             <RunCaseDetail detail={caseDetail.data} />
           ) : (
-            <div className="text-xs text-red-500">用例详情加载失败</div>
+            <div className="text-xs text-red-500">
+              {t("reports.caseDetailFailed")}
+            </div>
           )}
         </Modal>
       ) : null}
 
       {compareOpen ? (
         <Modal
-          title="与基线对比"
+          title={t("reports.compareTitle")}
           onClose={() => setCompareOpen(false)}
         >
           <div className="space-y-3 text-sm">
-            <Field label="基线运行">
+            <Field label={t("reports.baselineRun")}>
               <select
                 className="w-full rounded border border-slate-200 px-2 py-1.5"
                 value={baseRunId}
                 onChange={(event) => setBaseRunId(event.target.value)}
               >
-                <option value="">请选择</option>
+                <option value="">{t("reports.selectPlaceholder")}</option>
                 {runList
                   .filter((run) => run.id !== activeRun?.id)
                   .map((run) => (
                     <option key={run.id} value={run.id}>
-                      {new Date(run.started_at).toLocaleString()} ·{" "}
-                      {run.suite_name} · {run.status}
+                      {formatDate(run.started_at)} · {run.suite_name} ·{" "}
+                      {runStatusLabel(run.status)}
                     </option>
                   ))}
               </select>
@@ -520,7 +562,9 @@ export function Reports() {
               disabled={!baseRunId || compare.isPending}
               onClick={() => compare.mutate()}
             >
-              {compare.isPending ? "对比中…" : "开始对比"}
+              {compare.isPending
+                ? t("reports.comparing")
+                : t("reports.startCompare")}
             </button>
             {comparison ? <ComparisonView value={comparison} /> : null}
           </div>
@@ -600,27 +644,49 @@ function CoverageItem({
 }
 
 function ComparisonView({ value }: { value: RunComparison }) {
+  const { t } = useT();
   const rows: { label: string; items: typeof value.new_failures }[] = [
-    { label: "新增失败", items: value.new_failures },
-    { label: "修复", items: value.fixed },
-    { label: "持续失败", items: value.still_failing },
-    { label: "警告变化", items: value.warning_changes },
-    { label: "错误", items: value.error_cases },
-    { label: "新增用例", items: value.new_cases },
-    { label: "删除用例", items: value.removed_cases },
+    { label: t("reports.comparison.newFailures"), items: value.new_failures },
+    { label: t("reports.comparison.fixed"), items: value.fixed },
+    {
+      label: t("reports.comparison.stillFailing"),
+      items: value.still_failing,
+    },
+    {
+      label: t("reports.comparison.warningChanges"),
+      items: value.warning_changes,
+    },
+    { label: t("reports.comparison.errors"), items: value.error_cases },
+    { label: t("reports.comparison.newCases"), items: value.new_cases },
+    {
+      label: t("reports.comparison.removedCases"),
+      items: value.removed_cases,
+    },
   ];
   return (
     <div className="space-y-2 text-xs">
       <div className="grid grid-cols-3 gap-2">
-        <SummaryCard label="新增失败" value={value.new_failures.length} />
-        <SummaryCard label="修复" value={value.fixed.length} />
-        <SummaryCard label="持续失败" value={value.still_failing.length} />
+        <SummaryCard
+          label={t("reports.comparison.newFailures")}
+          value={value.new_failures.length}
+        />
+        <SummaryCard
+          label={t("reports.comparison.fixed")}
+          value={value.fixed.length}
+        />
+        <SummaryCard
+          label={t("reports.comparison.stillFailing")}
+          value={value.still_failing.length}
+        />
       </div>
       {rows.map((row) =>
         row.items.length > 0 ? (
           <details key={row.label} open>
             <summary className="cursor-pointer text-slate-600">
-              {row.label}（{row.items.length}）
+              {t("reports.comparisonCount", {
+                label: row.label,
+                count: row.items.length,
+              })}
             </summary>
             <ul className="mt-1 list-disc pl-5 text-slate-500">
               {row.items.map((item) => (
@@ -631,9 +697,15 @@ function ComparisonView({ value }: { value: RunComparison }) {
         ) : null,
       )}
       <div className="text-slate-400">
-        有效通过率变化 {(value.effective_pass_rate_delta * 100).toFixed(1)}% ·
-        耗时 {value.duration_delta_ms}ms
-        {value.contract_changed ? " · 接口定义已变化" : ""}
+        {t("reports.delta", {
+          rate: (
+            Number.isFinite(value.effective_pass_rate_delta)
+              ? value.effective_pass_rate_delta * 100
+              : 0
+          ).toFixed(1),
+          duration: value.duration_delta_ms,
+        })}
+        {value.contract_changed ? t("reports.contractChanged") : ""}
       </div>
     </div>
   );

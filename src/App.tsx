@@ -13,7 +13,7 @@ import { LoadTest } from "./pages/LoadTest";
 import { Reports } from "./pages/Reports";
 import { ToastContainer } from "./components/Toast";
 import { InputRequestHost } from "./components/InputRequestHost";
-import { zh } from "./i18n/zh";
+import { useT } from "./i18n";
 
 /** 监听 Rust 侧事件：连接状态变化驱动服务器列表刷新 */
 function TauriEvents() {
@@ -56,23 +56,24 @@ function NavItem({ to, label }: { to: string; label: string }) {
 }
 
 function Layout() {
+  const { t } = useT();
   return (
     <div className="flex h-full">
       <aside className="flex w-44 shrink-0 flex-col border-r border-slate-200 bg-white p-4">
         <div className="mb-6 px-1">
           <h1 className="text-lg font-semibold text-slate-800">
-            {zh.appName}
+            {t("app.name")}
           </h1>
-          <p className="text-xs text-slate-400">{zh.appSlogan}</p>
+          <p className="text-xs text-slate-400">{t("app.slogan")}</p>
         </div>
         <nav className="space-y-1">
-          <NavItem to="/" label={zh.nav.servers} />
-          <NavItem to="/explorer" label={zh.nav.explorer} />
-          <NavItem to="/tests" label={zh.nav.tests} />
-          <NavItem to="/loadtest" label={zh.nav.loadtest} />
-          <NavItem to="/reports" label={zh.nav.reports} />
-          <NavItem to="/history" label={zh.nav.history} />
-          <NavItem to="/settings" label={zh.nav.settings} />
+          <NavItem to="/" label={t("nav.servers")} />
+          <NavItem to="/explorer" label={t("nav.explorer")} />
+          <NavItem to="/tests" label={t("nav.tests")} />
+          <NavItem to="/loadtest" label={t("nav.loadtest")} />
+          <NavItem to="/reports" label={t("nav.reports")} />
+          <NavItem to="/history" label={t("nav.history")} />
+          <NavItem to="/settings" label={t("nav.settings")} />
         </nav>
         <div className="mt-auto pt-4">
           <VersionBadge />

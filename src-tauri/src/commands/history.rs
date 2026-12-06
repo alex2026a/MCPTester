@@ -8,6 +8,7 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::commands::AppState;
+use crate::i18n;
 use crate::storage::call_repo::{self, CallFilter};
 use crate::mcp::models::{
     CallMethod, CallOrigin, CallRecord, CallRecordSummary, CallStatus,
@@ -141,7 +142,7 @@ pub async fn get_call_params(
         .db
         .with_read_blocking(move |conn| call_repo::get_params(conn, &record_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "记录不存在".to_string())
+        .ok_or_else(|| i18n::t("history.record_missing"))
 }
 
 /// 详情（含完整参数与结果）
@@ -154,7 +155,7 @@ pub async fn get_call_record(
         .db
         .with_read_blocking(|conn| call_repo::get(conn, &record_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "记录不存在".to_string())
+        .ok_or_else(|| i18n::t("history.record_missing"))
 }
 
 /// 删除指定记录（同步清理落盘文件）
@@ -256,7 +257,9 @@ pub async fn read_full_result(
     record_id: String,
 ) -> Result<String, String> {
     let path = result_file_path(&results_dir(&state), &record_id)?;
-    std::fs::read_to_string(&path).map_err(|e| format!("读取完整结果失败：{e}"))
+    std::fs::read_to_string(&path).map_err(|e| {
+        i18n::ta("history.read_full_failed", &[("error", e.to_string())])
+    })
 }
 
 /// 结果文件路径（校验记录 ID 形态，防目录穿越）
@@ -267,7 +270,7 @@ fn result_file_path(dir: &Path, record_id: &str) -> Result<PathBuf, String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-');
     if !valid {
-        return Err("非法的记录 ID".to_string());
+        return Err(i18n::t("history.invalid_record_id"));
     }
     Ok(dir.join(format!("{record_id}.json")))
 }

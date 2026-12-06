@@ -7,6 +7,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::{AppState, RunKind, RunSlotGuard, clear_run_slot};
+use crate::i18n;
 use crate::loadtest::engine::{LoadContext, LoadEventSink, run as run_engine};
 use crate::loadtest::models::{
     ActiveLoadRun, LoadCaseSnapshot, LoadManifest, LoadPreview, LoadPreviewOperation, LoadProfile,
@@ -50,7 +51,7 @@ pub async fn preview_load_test(
 ) -> Result<LoadPreview, String> {
     let prepared = prepare_load(&state, &server_id, &suite_id, &profile, false).await?;
     let warnings = if prepared.production {
-        vec!["服务器带生产标签；write/unknown 操作需要启动确认".to_string()]
+        vec![i18n::t("loadtest.production_warning")]
     } else {
         Vec::new()
     };
@@ -84,8 +85,16 @@ pub async fn start_load_test(
             .preview
             .iter()
             .find(|item| !item.allowed)
-            .map(|item| format!("{}：{}", item.name, reason_text(item.reason.as_deref())))
-            .unwrap_or_else(|| "压测操作未通过风险校验".to_string());
+            .map(|item| {
+                i18n::ta(
+                    "loadtest.operation_not_allowed",
+                    &[
+                        ("name", item.name.clone()),
+                        ("reason", reason_text(item.reason.as_deref())),
+                    ],
+                )
+            })
+            .unwrap_or_else(|| i18n::t("loadtest.operation_not_allowed_fallback"));
         return Err(first);
     }
     if prepared.production
@@ -95,10 +104,10 @@ pub async fn start_load_test(
             .iter()
             .any(|item| matches!(item.effective_risk, crate::testing::models::TestRisk::Write | crate::testing::models::TestRisk::Unknown))
     {
-        return Err("生产标签服务器执行 write/unknown 压测需要二次确认".to_string());
+        return Err(i18n::t("loadtest.production_confirm_required"));
     }
     if state.test_run.lock().await.is_some() {
-        return Err("已有测试正在运行，请先取消".to_string());
+        return Err(i18n::t("loadtest.test_running_cancel"));
     }
 
     let run_id = uuid::Uuid::new_v4().to_string();
@@ -142,7 +151,7 @@ pub async fn start_load_test(
     state
         .db
         .with_write_blocking(move |conn| load_repo::insert_run(conn, &run_for_db))
-        .map_err(|e| format!("创建压测运行失败：{e}"))?;
+        .map_err(|e| i18n::ta("loadtest.create_run_failed", &[("error", e.to_string())]))?;
 
     {
         let mut guard = state.load_run.lock().await;
@@ -162,7 +171,7 @@ pub async fn start_load_test(
                     )
                 });
             slot.release();
-            return Err("已有压测正在运行，请先停止".to_string());
+            return Err(i18n::t("loadtest.already_running"));
         }
         *guard = Some(LoadRunControl::new(run_id.clone(), server_id.clone()));
     }
@@ -173,7 +182,7 @@ pub async fn start_load_test(
         guard
             .as_ref()
             .cloned()
-            .ok_or_else(|| "压测运行锁丢失".to_string())?
+            .ok_or_else(|| i18n::t("loadtest.run_lock_lost"))?
     };
     let db = state.db.clone();
     let app_for_task = app.clone();
@@ -189,6 +198,7 @@ pub async fn start_load_test(
         operations: prepared.operations,
         config: prepared.config,
         oauth: Some(state.oauth.clone()),
+        locale: i18n::current(),
         event_sink: Some(event_sink),
     };
     let run_id_for_task = run_id.clone();
@@ -281,6 +291,7 @@ pub async fn get_active_load_test(state: State<'_, AppState>) -> Result<Option<A
         suite_name: run.suite_name,
         profile_name: run.profile_name,
         started_at: run.started_at,
+        stages: run.profile.stages,
         latest: control.latest().clone(),
     }))
 }
@@ -311,7 +322,7 @@ pub async fn get_load_run(state: State<'_, AppState>, run_id: String) -> Result<
         .db
         .with_read_blocking(|conn| load_repo::get_run(conn, &run_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "压测运行不存在".to_string())
+        .ok_or_else(|| i18n::t("loadtest.run_missing"))
 }
 
 #[tauri::command]
@@ -324,7 +335,7 @@ pub async fn export_load_run(
         .db
         .with_read_blocking(|conn| load_repo::get_run(conn, &run_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "压测运行不存在".to_string())?;
+        .ok_or_else(|| i18n::t("loadtest.run_missing"))?;
     let json = load_repo::export_json(&run).map_err(|e| e.to_string())?;
     let target = match path {
         Some(path) => std::path::PathBuf::from(path),
@@ -348,13 +359,13 @@ async fn prepare_load(
         .manager
         .handle(server_id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("loadtest.server_not_connected"))?;
     let (protocol_version, lifecycle) = match handle.state().await {
         ConnectionState::Ready { handshake } => (
             handshake.protocol_version,
             format!("{:?}", handshake.lifecycle).to_lowercase(),
         ),
-        _ => return Err("服务器未就绪，请先连接".to_string()),
+        _ => return Err(i18n::t("loadtest.server_not_ready")),
     };
     let capabilities = match handle.capabilities(refresh_capabilities).await {
         Ok(snapshot) => snapshot,
@@ -370,11 +381,16 @@ async fn prepare_load(
         .db
         .with_read_blocking(|conn| test_repo::get_suite(conn, suite_id))
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "套件不存在".to_string())?;
+        .ok_or_else(|| i18n::t("loadtest.suite_missing"))?;
     if suite.server_id != server_id {
-        return Err("套件不属于所选服务器".to_string());
+        return Err(i18n::t("loadtest.suite_server_mismatch"));
     }
-    validate_profile(profile, &config.transport, config.http.as_ref().is_some_and(|http| http.oauth.is_some()))?;
+    validate_profile(
+        profile,
+        &config.transport,
+        config.http.as_ref().is_some_and(|http| http.oauth.is_some()),
+        i18n::current(),
+    )?;
 
     let mut operations = Vec::new();
     let mut preview = Vec::new();
@@ -383,14 +399,19 @@ async fn prepare_load(
             .db
             .with_read_blocking(|conn| test_repo::get_case(conn, &operation.case_id))
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("用例不存在：{}", operation.case_id))?;
+            .ok_or_else(|| {
+                i18n::ta("loadtest.case_missing", &[("id", operation.case_id.clone())])
+            })?;
         if case.suite_id != suite.id {
-            return Err(format!("用例不属于该套件：{}", operation.case_id));
+            return Err(i18n::ta(
+                "loadtest.case_suite_mismatch",
+                &[("id", operation.case_id.clone())],
+            ));
         }
         if !case.enabled {
-            return Err(format!("用例已禁用：{}", case.name));
+            return Err(i18n::ta("loadtest.case_disabled", &[("name", case.name.clone())]));
         }
-        let risk = effective_risk(&case, &capabilities);
+        let risk = effective_risk(&case, &capabilities, i18n::current());
         let mut snapshot = snapshot_operation(&case, operation.weight);
         snapshot.risk = risk.clone();
         let mut preview_item = preview_operation(
@@ -436,11 +457,13 @@ async fn prepare_load(
 
 fn reason_text(reason: Option<&str>) -> String {
     match reason {
-        Some("write_not_allowed") => "未授权写操作".to_string(),
-        Some("unknown_not_allowed") => "未授权未知风险".to_string(),
-        Some("destructive_not_allowed") => "破坏性操作禁止压测".to_string(),
-        Some("target_missing") => "当前服务器缺少该接口".to_string(),
+        Some("write_not_allowed") => i18n::t("loadtest.reason.write_not_allowed"),
+        Some("unknown_not_allowed") => i18n::t("loadtest.reason.unknown_not_allowed"),
+        Some("destructive_not_allowed") => {
+            i18n::t("loadtest.reason.destructive_not_allowed")
+        }
+        Some("target_missing") => i18n::t("loadtest.reason.target_missing"),
         Some(other) => other.to_string(),
-        None => "未知原因".to_string(),
+        None => i18n::t("loadtest.reason.unknown"),
     }
 }

@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Tests } from "./Tests";
+import { applyLocale } from "../stores/locale";
 import type { ServerSummary } from "../types/models";
 import type { TestCase, TestSuiteSummary } from "../types/testing";
 
@@ -95,6 +96,21 @@ beforeEach(() => {
 });
 
 describe("Tests 页面", () => {
+  it("英文界面渲染测试页", async () => {
+    applyLocale("en-US");
+    renderTests();
+
+    expect(
+      await screen.findByRole("heading", { name: "Test cases" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "New suite" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Generate cases" }),
+    ).toBeInTheDocument();
+  });
+
   it("展示套件与用例，并可打开编辑器", async () => {
     renderTests();
 

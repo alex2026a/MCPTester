@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +15,8 @@ import {
   RecentParamsButton,
   type RecentParamsContext,
 } from "../components/RecentParamsButton";
+import { InterfaceListItem } from "../components/InterfaceListItem";
+import { PinButton } from "../components/PinButton";
 import { ResultViewer } from "../components/ResultViewer";
 import {
   SchemaForm,
@@ -35,6 +36,12 @@ import {
 import { getAppInfo } from "../api/app";
 import { callTool, cancelCall, getPrompt, readResource } from "../api/calls";
 import {
+  listInterfaceUsage,
+  recordInterfaceUsage,
+  setInterfacePinned,
+} from "../api/interfaceUsage";
+import { getSettings } from "../api/settings";
+import {
   CALL_METHOD_LABEL,
   extractTemplateVariables,
   matchUriTemplate,
@@ -42,21 +49,30 @@ import {
   replayTab,
 } from "../lib/replay";
 import { supportsHeaderParams, toolHeaderParams } from "../lib/headerParams";
+import { translate, useT } from "../i18n";
+import type { MessageKey } from "../i18n/types";
 import {
   buildInterfaceEntries,
   searchInterfaceEntries,
-  type InterfaceSearchHit,
   type SearchScope,
 } from "../lib/interfaceSearch";
+import {
+  buildInterfaceGroups,
+  setUsagePinned,
+  upsertUsageUsed,
+} from "../lib/interfaceUsage";
 import { filterKnownTopLevel } from "../lib/schema";
 import { pickDefaultServerId } from "../lib/serverOrder";
-import { draftKey, useDraftStore } from "../stores/drafts";
+import { draftKey, useDraftStore, type DraftPatch } from "../stores/drafts";
+import { useInterfaceSelectionStore } from "../stores/interfaceSelection";
 import { useReplayStore } from "../stores/replay";
 import { toast } from "../stores/toast";
 import { formatDateTime } from "../components/json/format";
 import type {
   CallRecord,
   CapabilitySnapshot,
+  InterfaceCategory,
+  InterfaceUsage,
   RecentCallParam,
 } from "../types/models";
 
@@ -92,37 +108,12 @@ type HistoryNotice =
       empty: boolean;
     };
 
-const TABS: { key: Tab; label: string }[] = [
-  { key: "tools", label: "Tools" },
-  { key: "resources", label: "Resources" },
-  { key: "templates", label: "资源模板" },
-  { key: "prompts", label: "Prompts" },
+const TABS: { key: Tab; labelKey: MessageKey }[] = [
+  { key: "tools", labelKey: "explorer.tabTools" },
+  { key: "resources", labelKey: "explorer.tabResources" },
+  { key: "templates", labelKey: "explorer.tabTemplates" },
+  { key: "prompts", labelKey: "explorer.tabPrompts" },
 ];
-
-/** 在文本中高亮所有大小写不敏感的关键词命中 */
-function HighlightText({ text, keyword }: { text: string; keyword: string }) {
-  const needle = keyword.trim();
-  if (!needle) return <>{text}</>;
-
-  const lowerText = text.toLowerCase();
-  const lowerNeedle = needle.toLowerCase();
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  let index = lowerText.indexOf(lowerNeedle);
-
-  while (index >= 0) {
-    if (index > cursor) parts.push(text.slice(cursor, index));
-    parts.push(
-      <mark key={index} className="rounded-sm bg-amber-100 px-0.5 text-inherit">
-        {text.slice(index, index + needle.length)}
-      </mark>,
-    );
-    cursor = index + needle.length;
-    index = lowerText.indexOf(lowerNeedle, Math.max(cursor, index + 1));
-  }
-  if (cursor < text.length) parts.push(text.slice(cursor));
-  return <>{parts}</>;
-}
 
 function SearchGroupHeader({ label }: { label: string }) {
   return (
@@ -132,21 +123,55 @@ function SearchGroupHeader({ label }: { label: string }) {
   );
 }
 
+function InterfaceGroupHeader({
+  label,
+  count,
+  collapsed,
+  onToggle,
+}: {
+  label: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={!collapsed}
+      className="sticky top-0 z-10 flex w-full items-center gap-1 border-b border-slate-100 bg-slate-50 px-3 py-1 text-left text-[11px] font-medium text-slate-500 hover:bg-slate-100"
+      onClick={onToggle}
+    >
+      <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+      <span>{label}</span>
+      <span className="ml-auto tabular-nums text-slate-400">{count}</span>
+    </button>
+  );
+}
+
 /** 参数是否为空（用于模板变量必填提示） */
 function isBlank(value: string | undefined): boolean {
   return !(value ?? "").trim();
 }
 
-function viewLabel(view: Tab): string {
+/** 分类对应的调用方法；draftKey 的中间参数是 CallMethod，不是分类 */
+function draftMethodForTab(
+  tab: Tab,
+): "tools_call" | "prompts_get" | "resources_read" {
+  if (tab === "tools") return "tools_call";
+  if (tab === "prompts") return "prompts_get";
+  return "resources_read";
+}
+
+function viewLabelKey(view: Tab): MessageKey {
   switch (view) {
     case "tools":
-      return "工具";
+      return "explorer.viewTools";
     case "prompts":
-      return "提示词";
+      return "explorer.viewPrompts";
     case "templates":
-      return "资源模板";
+      return "explorer.viewTemplates";
     default:
-      return "资源";
+      return "explorer.viewResources";
   }
 }
 
@@ -169,6 +194,7 @@ function exportTimestamp(): string {
 
 /** 接口页：枚举 + 调用台（Tools / Resources / 模板 / Prompts） */
 export function Explorer() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const servers = useQuery({ queryKey: ["servers"], queryFn: listServers });
@@ -207,14 +233,17 @@ export function Explorer() {
   const [toolArgs, setToolArgs] = useState<Record<string, unknown>>(() =>
     replay?.method === "tools_call" ? replayArguments(replay.params) : {},
   );
+  const [toolJsonText, setToolJsonText] = useState<string | null>(null);
+  const [toolJsonMode, setToolJsonMode] = useState(false);
   const [formNonce, setFormNonce] = useState(0);
   const [toolForceSend, setToolForceSend] = useState(false);
   const [promptSubmitted, setPromptSubmitted] = useState(false);
   const [promptForceSend, setPromptForceSend] = useState(false);
-  const [replayBanner, setReplayBanner] = useState<string | null>(() =>
-    replay
-      ? `已载入历史重放：${CALL_METHOD_LABEL[replay.method]} · ${replay.target}`
-      : null,
+  const [replayBanner, setReplayBanner] = useState<{
+    method: CallRecord["method"];
+    target: string;
+  } | null>(() =>
+    replay ? { method: replay.method, target: replay.target } : null,
   );
   const [historyNotice, setHistoryNotice] = useState<HistoryNotice | null>(
     null,
@@ -256,6 +285,15 @@ export function Explorer() {
     queryFn: () => getCapabilities(currentServer?.id ?? ""),
     enabled: Boolean(currentServer?.id) && ready,
   });
+  const settings = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const usage = useQuery({
+    queryKey: ["interface-usage", currentServerId],
+    queryFn: () => listInterfaceUsage(currentServerId ?? ""),
+    enabled: Boolean(currentServerId),
+  });
+  const recentLimit = settings.data?.explorer_recent_limit ?? 10;
+  const usageReady =
+    usage.isSuccess && (settings.isSuccess || settings.isError);
 
   // 重放值已在首帧由 store 初始化；这里清空一次性标记，并把工具/提示词重放写入草稿。
   useEffect(() => {
@@ -263,10 +301,9 @@ export function Explorer() {
     if (replay.method === "tools_call" || replay.method === "prompts_get") {
       useDraftStore
         .getState()
-        .save(
-          draftKey(replay.serverId, replay.method, replay.target),
-          replayArguments(replay.params),
-        );
+        .save(draftKey(replay.serverId, replay.method, replay.target), {
+          args: replayArguments(replay.params),
+        });
     }
     setReplay(null);
   }, [replay, setReplay]);
@@ -342,12 +379,50 @@ export function Explorer() {
     void queryClient.invalidateQueries({ queryKey: ["recent-params"] });
   }
 
+  /** 手工调用发起时立即更新最近使用缓存；失败/取消也要计入 */
+  async function markInterfaceUsed(context: ResultContext) {
+    const at = new Date().toISOString();
+    const usageKey = ["interface-usage", context.serverId] as const;
+    try {
+      // 防止挂载时发出的 list_interface_usage 用旧结果覆盖乐观写入
+      await queryClient.cancelQueries({ queryKey: usageKey });
+      queryClient.setQueryData<InterfaceUsage[]>(usageKey, (current) =>
+        upsertUsageUsed(
+          current ?? [],
+          context.serverId,
+          context.view,
+          context.target,
+          at,
+        ),
+      );
+
+      void recordInterfaceUsage({
+        serverId: context.serverId,
+        category: context.view,
+        key: context.target,
+        event: "used",
+      })
+        .then(() => {
+          // 以 DB 为准重新拉取；不要再本地累加，避免 use_count 双计数
+          void queryClient
+            .invalidateQueries({ queryKey: usageKey })
+            .catch(() => {});
+        })
+        .catch((error) => {
+          console.warn("record interface usage failed", error);
+        });
+    } catch (error) {
+      console.warn("cancel interface usage query failed", error);
+    }
+  }
+
   const refresh = useMutation({
     mutationFn: () => refreshCapabilities(currentServer?.id ?? ""),
     onSuccess: (snapshot) => {
       queryClient.setQueryData(["capabilities", currentServer?.id], snapshot);
     },
-    onError: (error) => toast.fromError(error, "刷新接口失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("explorer.refreshFailed")),
   });
 
   const sendTool = useMutation({
@@ -356,6 +431,7 @@ export function Explorer() {
       args: Record<string, unknown>;
       context: ResultContext;
     }) => {
+      await markInterfaceUsed(payload.context);
       const callId = crypto.randomUUID();
       setInFlightId(callId);
       try {
@@ -370,25 +446,91 @@ export function Explorer() {
       }
     },
     onSuccess: (record, payload) => acceptResult(record, payload.context),
-    onError: (error) => toast.fromError(error, "调用失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("explorer.callFailed")),
   });
 
   const readRes = useMutation({
-    mutationFn: (payload: { uri: string; context: ResultContext }) =>
-      readResource(payload.context.serverId, payload.uri),
+    mutationFn: async (payload: { uri: string; context: ResultContext }) => {
+      await markInterfaceUsed(payload.context);
+      return readResource(payload.context.serverId, payload.uri);
+    },
     onSuccess: (record, payload) => acceptResult(record, payload.context),
-    onError: (error) => toast.fromError(error, "读取资源失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("explorer.readResourceFailed")),
   });
 
   const fetchPrompt = useMutation({
-    mutationFn: (payload: {
+    mutationFn: async (payload: {
       name: string;
       args: Record<string, unknown>;
       context: ResultContext;
-    }) => getPrompt(payload.context.serverId, payload.name, payload.args),
+    }) => {
+      await markInterfaceUsed(payload.context);
+      return getPrompt(payload.context.serverId, payload.name, payload.args);
+    },
     onSuccess: (record, payload) => acceptResult(record, payload.context),
-    onError: (error) => toast.fromError(error, "获取提示词失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("explorer.fetchPromptFailed")),
   });
+
+  const pin = useMutation({
+    mutationFn: (payload: {
+      serverId: string;
+      category: InterfaceCategory;
+      key: string;
+      pinned: boolean;
+    }) => setInterfacePinned(payload),
+    onMutate: async (payload) => {
+      const usageKey = ["interface-usage", payload.serverId] as const;
+      await queryClient.cancelQueries({ queryKey: usageKey });
+      const previous = queryClient.getQueryData<InterfaceUsage[]>(usageKey);
+      const at = new Date().toISOString();
+      queryClient.setQueryData<InterfaceUsage[]>(usageKey, (current) =>
+        setUsagePinned(
+          current ?? [],
+          payload.serverId,
+          payload.category,
+          payload.key,
+          payload.pinned,
+          at,
+        ),
+      );
+      return { previous };
+    },
+    onError: (error, payload, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(
+          ["interface-usage", payload.serverId],
+          context.previous,
+        );
+      } else {
+        queryClient.removeQueries({
+          queryKey: ["interface-usage", payload.serverId],
+        });
+      }
+      toast.fromError(error, translate("explorer.pinFailed"));
+    },
+    onSettled: (_data, _error, payload) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["interface-usage", payload.serverId],
+      });
+    },
+  });
+
+  function togglePin(
+    category: InterfaceCategory,
+    key: string,
+    pinned: boolean,
+  ) {
+    if (!currentServer) return;
+    pin.mutate({
+      serverId: currentServer.id,
+      category,
+      key,
+      pinned,
+    });
+  }
 
   const interfaceEntries = useMemo(
     () =>
@@ -401,7 +543,53 @@ export function Explorer() {
     () => searchInterfaceEntries(interfaceEntries, filter, searchScope),
     [interfaceEntries, filter, searchScope],
   );
+  const groups = useMemo(
+    () =>
+      buildInterfaceGroups(
+        interfaceEntries,
+        usage.data ?? [],
+        viewTab,
+        recentLimit,
+      ),
+    [interfaceEntries, usage.data, viewTab, recentLimit],
+  );
+  const usageByKey = useMemo(() => {
+    const map = new Map<string, InterfaceUsage>();
+    for (const item of usage.data ?? []) {
+      if (item.category === viewTab) {
+        map.set(item.interface_key, item);
+      }
+    }
+    return map;
+  }, [usage.data, viewTab]);
+  const pinDisabled = usage.isPending || usage.isError || pin.isPending;
+  const selectedPinned = Boolean(
+    viewSelected && usageByKey.get(viewSelected)?.pinned_at,
+  );
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<string, boolean>
+  >({});
+  const selectedGroup = groups.pinned.some(
+    (entry) => entry.key === viewSelected,
+  )
+    ? "pinned"
+    : groups.recent.some((entry) => entry.key === viewSelected)
+      ? "recent"
+      : groups.others.some((entry) => entry.key === viewSelected)
+        ? "others"
+        : null;
+  const groupExpanded = (key: string) =>
+    !collapsedGroups[key] || selectedGroup === key;
+  const toggleGroup = (key: string) =>
+    setCollapsedGroups((current) => ({
+      ...current,
+      [key]: !current[key],
+    }));
   const hasKeyword = Boolean(filter.trim());
+  const showGroups =
+    !hasKeyword &&
+    usageReady &&
+    (groups.pinned.length > 0 || groups.recent.length > 0);
   const selectedFilteredOut = Boolean(
     viewSelected &&
     hasKeyword &&
@@ -474,6 +662,8 @@ export function Explorer() {
   function clearSelectionState() {
     setSelected("");
     setToolArgs({});
+    setToolJsonText(null);
+    setToolJsonMode(false);
     setPromptArgs({});
     setTemplateVars({});
     setPendingResource(null);
@@ -503,10 +693,9 @@ export function Explorer() {
     if (currentServer && currentPrompt) {
       useDraftStore
         .getState()
-        .save(
-          draftKey(currentServer.id, "prompts_get", currentPrompt.name),
-          next,
-        );
+        .save(draftKey(currentServer.id, "prompts_get", currentPrompt.name), {
+          args: next,
+        });
     }
   }
 
@@ -521,7 +710,7 @@ export function Explorer() {
             "resources_read",
             currentTemplate.uri_template,
           ),
-          next,
+          { args: next },
         );
     }
   }
@@ -530,33 +719,49 @@ export function Explorer() {
     setToolArgs(next);
     setToolForceSend(false);
     setHistoryNotice(null);
+  }
+
+  function handleToolDraftChange(draft: DraftPatch) {
+    setToolJsonText(draft.jsonText ?? null);
+    setToolJsonMode(draft.jsonMode ?? false);
     if (currentServer && currentTool) {
       useDraftStore
         .getState()
-        .save(draftKey(currentServer.id, "tools_call", currentTool.name), next);
+        .save(
+          draftKey(currentServer.id, "tools_call", currentTool.name),
+          draft,
+        );
     }
   }
 
-  function selectItem(key: string) {
-    setTab(viewTab);
+  function selectItem(key: string, targetTab: Tab = viewTab) {
+    setTab(targetTab);
     clearSelectionState();
     setSelected(key);
     if (!currentServer) return;
 
-    if (viewTab === "tools") {
+    useInterfaceSelectionStore
+      .getState()
+      .remember(currentServer.id, targetTab, key);
+
+    if (targetTab === "tools") {
       const nextTool = capabilities.data?.tools.find(
         (tool) => tool.name === key,
       );
       const draft = useDraftStore
         .getState()
-        .get(draftKey(currentServer.id, "tools_call", key));
+        .get(draftKey(currentServer.id, draftMethodForTab(targetTab), key));
       setToolArgs(
-        draft ? filterKnownTopLevel(nextTool?.input_schema, draft).value : {},
+        draft
+          ? filterKnownTopLevel(nextTool?.input_schema, draft.args).value
+          : {},
       );
+      setToolJsonText(draft?.jsonText ?? null);
+      setToolJsonMode(draft?.jsonMode ?? false);
       return;
     }
 
-    if (viewTab === "prompts") {
+    if (targetTab === "prompts") {
       const nextPrompt = capabilities.data?.prompts.find(
         (prompt) => prompt.name === key,
       );
@@ -565,34 +770,49 @@ export function Explorer() {
       );
       const draft = useDraftStore
         .getState()
-        .get(draftKey(currentServer.id, "prompts_get", key));
+        .get(draftKey(currentServer.id, draftMethodForTab(targetTab), key));
+      const draftArgs = draft?.args ?? {};
       setPromptArgs(
-        draft
-          ? Object.fromEntries(
-              Object.entries(draft)
-                .filter(([name]) => names.has(name))
-                .map(([name, value]) => [name, String(value ?? "")]),
-            )
-          : {},
+        Object.fromEntries(
+          Object.entries(draftArgs)
+            .filter(([name]) => names.has(name))
+            .map(([name, value]) => [name, String(value ?? "")]),
+        ),
       );
       return;
     }
 
-    if (viewTab === "templates") {
+    if (targetTab === "templates") {
       const draft = useDraftStore
         .getState()
-        .get(draftKey(currentServer.id, "resources_read", key));
+        .get(draftKey(currentServer.id, draftMethodForTab(targetTab), key));
+      const draftArgs = draft?.args ?? {};
       setTemplateVars(
-        draft
-          ? Object.fromEntries(
-              Object.entries(draft).map(([name, value]) => [
-                name,
-                String(value ?? ""),
-              ]),
-            )
-          : {},
+        Object.fromEntries(
+          Object.entries(draftArgs).map(([name, value]) => [
+            name,
+            String(value ?? ""),
+          ]),
+        ),
       );
     }
+  }
+
+  function changeTab(next: Tab) {
+    if (next === viewTab) return;
+    setTab(next);
+    clearSelectionState();
+    if (!currentServer || !capabilities.data) return;
+    if (capabilities.data.server_id !== currentServer.id) return;
+
+    const lastKey = useInterfaceSelectionStore
+      .getState()
+      .get(currentServer.id, next);
+    if (!lastKey) return;
+
+    const targetEntries = buildInterfaceEntries(capabilities.data, next);
+    if (!targetEntries.some((entry) => entry.key === lastKey)) return;
+    selectItem(lastKey, next);
   }
 
   function submitTool(force: boolean) {
@@ -614,7 +834,7 @@ export function Explorer() {
         setToolForceSend(false);
         return;
       }
-      if (result.errors.length > 0) {
+      if (result.errors.length > 0 || result.emptyOptionalKeys.length > 0) {
         setToolForceSend(true);
         return;
       }
@@ -761,56 +981,31 @@ export function Explorer() {
   }
 
   function historyNoticeDetail(notice: HistoryNotice): string | null {
-    if (notice.empty) return "该历史记录没有参数";
+    if (notice.empty) return t("explorer.historyNotice.empty");
     if (notice.dropped > 0) {
-      return `已忽略 ${notice.dropped} 个当前 Schema 不允许的字段`;
+      return t("explorer.historyNotice.dropped", {
+        count: notice.dropped,
+      });
     }
     if (notice.disallowsAdditional && notice.unknown > 0) {
-      return `当前 Schema 不允许额外字段，已保留 ${notice.unknown} 个，发送可能被拒`;
+      return t("explorer.historyNotice.additional", {
+        count: notice.unknown,
+      });
     }
     if (notice.unknown > 0) {
-      return `有 ${notice.unknown} 个字段未在当前 Schema 声明，已按历史原样保留；可切换 JSON 模式查看`;
+      return t("explorer.historyNotice.unknown", {
+        count: notice.unknown,
+      });
     }
     return null;
-  }
-
-  function renderSearchItem(item: InterfaceSearchHit) {
-    const isContent = item.matchedIn === "content";
-    return (
-      <button
-        key={item.key}
-        type="button"
-        ref={viewSelected === item.key ? selectedItemRef : undefined}
-        className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm last:border-b-0 ${
-          viewSelected === item.key ? "bg-slate-100" : "hover:bg-slate-50"
-        }`}
-        onClick={() => selectItem(item.key)}
-      >
-        <div className="truncate text-slate-800">
-          <HighlightText text={item.title} keyword={filter} />
-        </div>
-        {isContent && item.snippet ? (
-          <div className="mt-0.5 flex items-start gap-1 text-xs text-slate-400">
-            <span className="mt-px shrink-0 rounded bg-slate-100 px-1 text-[10px] leading-4 text-slate-500">
-              {item.contentLabel ?? "内容"}
-            </span>
-            <span className="line-clamp-2 min-w-0 break-words">
-              <HighlightText text={item.snippet} keyword={filter} />
-            </span>
-          </div>
-        ) : item.subtitle ? (
-          <div className="truncate text-xs text-slate-400">
-            <HighlightText text={item.subtitle} keyword={filter} />
-          </div>
-        ) : null}
-      </button>
-    );
   }
 
   return (
     <section className="flex h-full flex-col">
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <h2 className="text-xl font-semibold text-slate-800">接口</h2>
+        <h2 className="text-xl font-semibold text-slate-800">
+          {t("explorer.title")}
+        </h2>
         <ServerSelect
           servers={serverList}
           value={currentServer?.id ?? ""}
@@ -819,7 +1014,7 @@ export function Explorer() {
             resetCallState();
           }}
           className="rounded border border-slate-200 px-2 py-1 text-sm"
-          ariaLabel="选择服务器"
+          ariaLabel={t("explorer.selectServer")}
         />
         <ServerStatusActions key={currentServer?.id} server={currentServer} />
         <button
@@ -828,7 +1023,7 @@ export function Explorer() {
           disabled={!ready}
           onClick={() => refresh.mutate()}
         >
-          {refresh.isPending ? "刷新中…" : "刷新接口"}
+          {refresh.isPending ? t("explorer.refreshing") : t("explorer.refresh")}
         </button>
         <button
           type="button"
@@ -836,18 +1031,16 @@ export function Explorer() {
           disabled={!ready || !capabilities.data || !currentServerId}
           onClick={() => setExportOpen(true)}
         >
-          导出接口
+          {t("explorer.export")}
         </button>
         {capabilities.data?.stale ? (
-          <span className="text-xs text-amber-600">
-            数据可能过期（上次刷新失败）
-          </span>
+          <span className="text-xs text-amber-600">{t("explorer.stale")}</span>
         ) : null}
       </div>
 
       {capabilities.data?.warnings.length ? (
         <div className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-          <div className="font-medium">部分能力未启用或枚举失败：</div>
+          <div className="font-medium">{t("explorer.warningsTitle")}</div>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
             {capabilities.data.warnings.map((warning, index) => (
               <li key={`${index}:${warning}`}>{warning}</li>
@@ -858,13 +1051,18 @@ export function Explorer() {
 
       {replayBanner ? (
         <div className="mb-3 flex items-center gap-2 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-700">
-          <span className="truncate">{replayBanner}</span>
+          <span className="truncate">
+            {t("explorer.replayBanner", {
+              method: CALL_METHOD_LABEL[replayBanner.method],
+              target: replayBanner.target,
+            })}
+          </span>
           <button
             type="button"
             className="ml-auto rounded border border-sky-200 px-2 py-0.5 text-[11px] hover:bg-sky-100"
             onClick={() => setReplayBanner(null)}
           >
-            关闭
+            {t("explorer.close")}
           </button>
         </div>
       ) : null}
@@ -879,13 +1077,9 @@ export function Explorer() {
                 ? "bg-slate-800 text-white"
                 : "border border-slate-200 text-slate-600 hover:bg-slate-50"
             }`}
-            onClick={() => {
-              if (item.key === viewTab) return;
-              setTab(item.key);
-              clearSelectionState();
-            }}
+            onClick={() => changeTab(item.key)}
           >
-            {item.label}
+            {t(item.labelKey)}
             <span className="ml-1 text-[10px] opacity-70">
               {item.key === "tools"
                 ? (capabilities.data?.tools.length ?? 0)
@@ -900,52 +1094,58 @@ export function Explorer() {
       </div>
 
       {servers.isLoading ? (
-        <div className="text-sm text-slate-400">加载服务器中…</div>
+        <div className="text-sm text-slate-400">
+          {t("explorer.loadingServers")}
+        </div>
       ) : servers.isError ? (
         <div className="text-sm text-red-500">
-          服务器列表加载失败：{String(servers.error)}
+          {t("explorer.serversLoadFailed", { error: String(servers.error) })}
         </div>
       ) : missingServer ? (
         <EmptyState
-          title="服务器不存在"
-          description="历史记录所属服务器可能已被删除，无法继续重放。"
+          title={t("explorer.missingServerTitle")}
+          description={t("explorer.missingServerDescription")}
         />
       ) : !currentServer ? (
         <EmptyState
-          title="还没有服务器"
-          description="请先在「服务器」页添加并连接一个服务器。"
+          title={t("explorer.noServerTitle")}
+          description={t("explorer.noServerDescription")}
         />
       ) : !ready ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <EmptyState
             title={
               currentServer.state.state === "connecting"
-                ? "服务器连接中"
+                ? t("explorer.connectingTitle")
                 : currentServer.state.state === "degraded"
-                  ? "服务器连接降级"
+                  ? t("explorer.degradedTitle")
                   : currentServer.state.state === "lost" ||
                       currentServer.state.state === "error"
-                    ? "服务器连接不可用"
-                    : "服务器未连接"
+                    ? t("explorer.unavailableTitle")
+                    : t("explorer.disconnectedTitle")
             }
             description={
               currentServer.state.state === "connecting"
-                ? "正在连接服务器，请稍候…"
+                ? t("explorer.connectingDescription")
                 : currentServer.state.state === "degraded"
-                  ? "连接已降级，请点击顶部「重连」恢复后继续。"
+                  ? t("explorer.degradedDescription")
                   : currentServer.state.state === "lost"
-                    ? "连接已掉线，请点击顶部「重连」恢复后继续。"
+                    ? t("explorer.lostDescription")
                     : currentServer.state.state === "error"
-                      ? "连接出错，请点击顶部「重连」或前往「服务器」页查看详情。"
-                      : "请点击顶部「连接」，或前往「服务器」页连接后继续。"
+                      ? t("explorer.errorDescription")
+                      : t("explorer.disconnectedDescription")
             }
           />
         </div>
       ) : capabilities.isLoading ? (
-        <div className="text-sm text-slate-400">枚举接口中…</div>
+        <div className="text-sm text-slate-400">
+          {t("explorer.enumerating")}
+        </div>
       ) : capabilities.isError ? (
         <div className="text-sm text-red-500">
-          枚举失败：{String(capabilities.error)}
+          {t("explorer.enumerateFailed", {
+            error: String(capabilities.error),
+          })}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 gap-4">
@@ -954,12 +1154,12 @@ export function Explorer() {
               <div className="relative">
                 <input
                   ref={searchInputRef}
-                  aria-label="搜索接口"
+                  aria-label={t("explorer.searchAria")}
                   className="w-full rounded border border-slate-200 px-2 py-1 pr-7 text-xs"
                   placeholder={
                     searchScope === "name"
-                      ? "搜索接口名称或 URI…"
-                      : "搜索名称、描述、参数…"
+                      ? t("explorer.searchPlaceholderName")
+                      : t("explorer.searchPlaceholderAll")
                   }
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
@@ -972,7 +1172,7 @@ export function Explorer() {
                 {filter ? (
                   <button
                     type="button"
-                    aria-label="清除搜索"
+                    aria-label={t("explorer.clearSearchAria")}
                     className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1 text-sm leading-none text-slate-400 hover:text-slate-600"
                     onClick={() => {
                       setFilter("");
@@ -995,12 +1195,12 @@ export function Explorer() {
                     }`}
                     onClick={() => setSearchScope("name")}
                   >
-                    名称
+                    {t("explorer.scopeName")}
                   </button>
                   <button
                     type="button"
                     aria-pressed={searchScope === "all"}
-                    title="同时搜索描述、参数和字段名"
+                    title={t("explorer.scopeAllTitle")}
                     className={`border-l border-slate-200 px-2 py-0.5 ${
                       searchScope === "all"
                         ? "bg-slate-800 text-white"
@@ -1008,7 +1208,7 @@ export function Explorer() {
                     }`}
                     onClick={() => setSearchScope("all")}
                   >
-                    名称+内容
+                    {t("explorer.scopeAll")}
                   </button>
                 </div>
                 <span
@@ -1017,23 +1217,27 @@ export function Explorer() {
                 >
                   {hasKeyword
                     ? `${search.total} / ${interfaceEntries.length}`
-                    : `${interfaceEntries.length} 个`}
+                    : t("explorer.count", {
+                        count: interfaceEntries.length,
+                      })}
                 </span>
               </div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {interfaceEntries.length === 0 ? (
-                <div className="p-3 text-xs text-slate-400">该分类为空</div>
+                <div className="p-3 text-xs text-slate-400">
+                  {t("explorer.categoryEmpty")}
+                </div>
               ) : search.total === 0 ? (
                 <div className="space-y-2 p-3 text-xs text-slate-400">
-                  <div>没有匹配的接口</div>
+                  <div>{t("explorer.noMatch")}</div>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
                       onClick={() => setFilter("")}
                     >
-                      清空搜索
+                      {t("explorer.clearSearch")}
                     </button>
                     {searchScope === "name" ? (
                       <button
@@ -1041,28 +1245,193 @@ export function Explorer() {
                         className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
                         onClick={() => setSearchScope("all")}
                       >
-                        搜索全部内容
+                        {t("explorer.searchAllContent")}
                       </button>
                     ) : null}
                   </div>
                 </div>
+              ) : showGroups ? (
+                <>
+                  {groups.pinned.length > 0 ? (
+                    <>
+                      <InterfaceGroupHeader
+                        label={t("explorer.pinned")}
+                        count={groups.pinned.length}
+                        collapsed={!groupExpanded("pinned")}
+                        onToggle={() => toggleGroup("pinned")}
+                      />
+                      {groupExpanded("pinned")
+                        ? groups.pinned.map((item) => (
+                            <InterfaceListItem
+                              key={item.key}
+                              item={item}
+                              selected={viewSelected === item.key}
+                              keyword=""
+                              showPin
+                              pinned={
+                                usageByKey.get(item.key)?.pinned_at != null
+                              }
+                              pinDisabled={pinDisabled}
+                              onTogglePin={() =>
+                                togglePin(
+                                  viewTab,
+                                  item.key,
+                                  !(
+                                    usageByKey.get(item.key)?.pinned_at != null
+                                  ),
+                                )
+                              }
+                              itemRef={
+                                viewSelected === item.key
+                                  ? selectedItemRef
+                                  : undefined
+                              }
+                              onSelect={() => selectItem(item.key)}
+                            />
+                          ))
+                        : null}
+                    </>
+                  ) : null}
+                  {groups.recent.length > 0 ? (
+                    <>
+                      <InterfaceGroupHeader
+                        label={t("explorer.recentUsed")}
+                        count={groups.recent.length}
+                        collapsed={!groupExpanded("recent")}
+                        onToggle={() => toggleGroup("recent")}
+                      />
+                      {groupExpanded("recent")
+                        ? groups.recent.map((item) => (
+                            <InterfaceListItem
+                              key={item.key}
+                              item={item}
+                              selected={viewSelected === item.key}
+                              keyword=""
+                              showPin
+                              pinned={
+                                usageByKey.get(item.key)?.pinned_at != null
+                              }
+                              pinDisabled={pinDisabled}
+                              onTogglePin={() =>
+                                togglePin(
+                                  viewTab,
+                                  item.key,
+                                  !(
+                                    usageByKey.get(item.key)?.pinned_at != null
+                                  ),
+                                )
+                              }
+                              itemRef={
+                                viewSelected === item.key
+                                  ? selectedItemRef
+                                  : undefined
+                              }
+                              onSelect={() => selectItem(item.key)}
+                            />
+                          ))
+                        : null}
+                    </>
+                  ) : null}
+                  {groups.others.length > 0 ? (
+                    <>
+                      <InterfaceGroupHeader
+                        label={t("explorer.others")}
+                        count={groups.others.length}
+                        collapsed={!groupExpanded("others")}
+                        onToggle={() => toggleGroup("others")}
+                      />
+                      {groupExpanded("others")
+                        ? groups.others.map((item) => (
+                            <InterfaceListItem
+                              key={item.key}
+                              item={item}
+                              selected={viewSelected === item.key}
+                              keyword=""
+                              showPin
+                              pinned={
+                                usageByKey.get(item.key)?.pinned_at != null
+                              }
+                              pinDisabled={pinDisabled}
+                              onTogglePin={() =>
+                                togglePin(
+                                  viewTab,
+                                  item.key,
+                                  !(
+                                    usageByKey.get(item.key)?.pinned_at != null
+                                  ),
+                                )
+                              }
+                              itemRef={
+                                viewSelected === item.key
+                                  ? selectedItemRef
+                                  : undefined
+                              }
+                              onSelect={() => selectItem(item.key)}
+                            />
+                          ))
+                        : null}
+                    </>
+                  ) : null}
+                </>
               ) : (
                 <>
                   {hasKeyword &&
                   search.nameHits.length > 0 &&
                   search.contentHits.length > 0 ? (
-                    <SearchGroupHeader label="名称匹配" />
+                    <SearchGroupHeader label={t("explorer.nameMatches")} />
                   ) : null}
-                  {search.nameHits.map(renderSearchItem)}
+                  {search.nameHits.map((item) => (
+                    <InterfaceListItem
+                      key={item.key}
+                      item={item}
+                      selected={viewSelected === item.key}
+                      keyword={filter}
+                      showPin
+                      pinned={usageByKey.get(item.key)?.pinned_at != null}
+                      pinDisabled={pinDisabled}
+                      onTogglePin={() =>
+                        togglePin(
+                          viewTab,
+                          item.key,
+                          !(usageByKey.get(item.key)?.pinned_at != null),
+                        )
+                      }
+                      itemRef={
+                        viewSelected === item.key ? selectedItemRef : undefined
+                      }
+                      onSelect={() => selectItem(item.key)}
+                    />
+                  ))}
                   {search.contentHits.length > 0 ? (
-                    <SearchGroupHeader label="内容匹配" />
+                    <SearchGroupHeader label={t("explorer.contentMatches")} />
                   ) : null}
-                  {search.contentHits.map(renderSearchItem)}
+                  {search.contentHits.map((item) => (
+                    <InterfaceListItem
+                      key={item.key}
+                      item={item}
+                      selected={viewSelected === item.key}
+                      keyword={filter}
+                      showPin
+                      pinned={usageByKey.get(item.key)?.pinned_at != null}
+                      pinDisabled={pinDisabled}
+                      onTogglePin={() =>
+                        togglePin(
+                          viewTab,
+                          item.key,
+                          !(usageByKey.get(item.key)?.pinned_at != null),
+                        )
+                      }
+                      itemRef={
+                        viewSelected === item.key ? selectedItemRef : undefined
+                      }
+                      onSelect={() => selectItem(item.key)}
+                    />
+                  ))}
                 </>
               )}
               {selectedFilteredOut ? (
                 <div className="sticky bottom-0 border-t border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
-                  当前选中项不在筛选结果中
+                  {t("explorer.selectedFilteredOut")}
                 </div>
               ) : null}
             </div>
@@ -1078,8 +1447,8 @@ export function Explorer() {
             >
               {!viewSelected ? (
                 <EmptyState
-                  title="选择一个接口"
-                  description="左侧列表选择后在此发起调用。"
+                  title={t("explorer.selectTitle")}
+                  description={t("explorer.selectDescription")}
                 />
               ) : viewTab === "tools" && currentTool ? (
                 <div
@@ -1093,6 +1462,14 @@ export function Explorer() {
                       <div className="text-sm font-medium text-slate-800">
                         {currentTool.name}
                       </div>
+                      <PinButton
+                        pinned={selectedPinned}
+                        disabled={pinDisabled}
+                        title={viewSelected}
+                        onToggle={() =>
+                          togglePin(viewTab, viewSelected, !selectedPinned)
+                        }
+                      />
                       <button
                         type="button"
                         className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
@@ -1102,7 +1479,7 @@ export function Explorer() {
                           )
                         }
                       >
-                        生成用例
+                        {t("explorer.generateCases")}
                       </button>
                     </div>
                     {currentTool.description ? (
@@ -1112,17 +1489,18 @@ export function Explorer() {
                     ) : null}
                     {toolHeaderParamList.length > 0 ? (
                       <div className="mt-1 text-[11px] text-sky-700">
-                        该工具会将 {toolHeaderParamList.length} 个参数作为
-                        Mcp-Param-* 请求头发送：
-                        {toolHeaderParamList
-                          .map((item) => `${item.argument} -> ${item.header}`)
-                          .join("；")}
+                        {t("explorer.headerParams", {
+                          count: toolHeaderParamList.length,
+                          items: toolHeaderParamList
+                            .map((item) => `${item.argument} -> ${item.header}`)
+                            .join(t("common.listSeparator")),
+                        })}
                       </div>
                     ) : null}
                   </div>
                   <details>
                     <summary className="cursor-pointer text-xs text-slate-400">
-                      原始 JSON Schema
+                      {t("explorer.rawSchema")}
                     </summary>
                     <div className="mt-2">
                       <JsonViewer
@@ -1137,17 +1515,25 @@ export function Explorer() {
                     ref={toolFormRef}
                     schema={currentTool.input_schema}
                     initial={toolArgs}
+                    initialJsonText={toolJsonText ?? undefined}
+                    initialJsonMode={toolJsonMode}
                     onChange={handleToolArgsChange}
+                    onDraftChange={handleToolDraftChange}
                     onDirty={() => setHistoryNotice(null)}
                     showHeaderParams={headerParamsEnabled}
                   />
                   {historyNoticeMatches() && historyNotice ? (
                     <div className="flex flex-wrap items-center gap-2 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-700">
                       <span>
-                        已载入 {historyNotice.label} 的参数
-                        {historyNoticeDetail(historyNotice)
-                          ? `（${historyNoticeDetail(historyNotice)}）`
-                          : ""}
+                        {t("explorer.historyLoaded", {
+                          label: historyNotice.label,
+                          detail: historyNoticeDetail(historyNotice)
+                            ? t("explorer.historyDetail", {
+                                detail:
+                                  historyNoticeDetail(historyNotice) ?? "",
+                              })
+                            : "",
+                        })}
                       </span>
                       <button
                         type="button"
@@ -1158,7 +1544,7 @@ export function Explorer() {
                         }
                         onClick={undoHistory}
                       >
-                        撤销
+                        {t("explorer.undo")}
                       </button>
                     </div>
                   ) : null}
@@ -1168,10 +1554,12 @@ export function Explorer() {
                       className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
                       disabled={sendTool.isPending}
                       aria-keyshortcuts="Control+Enter Meta+Enter"
-                      title="发送调用（Ctrl+Enter）"
+                      title={t("explorer.sendCallTitle")}
                       onClick={() => submitTool(false)}
                     >
-                      {sendTool.isPending ? "调用中…" : "发送调用"}
+                      {sendTool.isPending
+                        ? t("explorer.sending")
+                        : t("explorer.sendCall")}
                     </button>
                     <RecentParamsButton
                       key={`${currentServer.id}:tools_call:${currentTool.name}`}
@@ -1187,10 +1575,10 @@ export function Explorer() {
                         type="button"
                         className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                         disabled={sendTool.isPending}
-                        title="跳过前端校验直接发送，服务端可能返回参数错误"
+                        title={t("explorer.forceSendTitle")}
                         onClick={() => submitTool(true)}
                       >
-                        仍要发送
+                        {t("explorer.forceSend")}
                       </button>
                     ) : null}
                     {inFlightId ? (
@@ -1199,23 +1587,37 @@ export function Explorer() {
                         className="rounded border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50"
                         onClick={() => {
                           void cancelCall(currentServer.id, inFlightId).catch(
-                            (error) => toast.fromError(error, "取消失败"),
+                            (error) =>
+                              toast.fromError(
+                                error,
+                                translate("explorer.cancelFailed"),
+                              ),
                           );
                         }}
                       >
-                        取消
+                        {t("explorer.cancel")}
                       </button>
                     ) : null}
                   </div>
                 </div>
               ) : viewTab === "resources" ? (
                 <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-                  <div className="break-all font-mono text-xs text-slate-600">
-                    {viewSelected}
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1 break-all font-mono text-xs text-slate-600">
+                      {viewSelected}
+                    </div>
+                    <PinButton
+                      pinned={selectedPinned}
+                      disabled={pinDisabled}
+                      title={viewSelected}
+                      onToggle={() =>
+                        togglePin(viewTab, viewSelected, !selectedPinned)
+                      }
+                    />
                   </div>
                   {!resourceKnown ? (
                     <div className="text-[11px] text-amber-600">
-                      该资源不在当前枚举列表中，可直接按 URI 读取。
+                      {t("explorer.resourceUnknown")}
                     </div>
                   ) : null}
                   <button
@@ -1234,13 +1636,25 @@ export function Explorer() {
                       })
                     }
                   >
-                    {readRes.isPending ? "读取中…" : "读取资源"}
+                    {readRes.isPending
+                      ? t("explorer.reading")
+                      : t("explorer.readResource")}
                   </button>
                 </div>
               ) : viewTab === "templates" && currentTemplate ? (
                 <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-                  <div className="break-all font-mono text-xs text-slate-600">
-                    {currentTemplate.uri_template}
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1 break-all font-mono text-xs text-slate-600">
+                      {currentTemplate.uri_template}
+                    </div>
+                    <PinButton
+                      pinned={selectedPinned}
+                      disabled={pinDisabled}
+                      title={viewSelected}
+                      onToggle={() =>
+                        togglePin(viewTab, viewSelected, !selectedPinned)
+                      }
+                    />
                   </div>
                   {templateNames.map((name) => {
                     const missing = isBlank(viewTemplateVars[name]);
@@ -1255,7 +1669,7 @@ export function Explorer() {
                           </span>
                           {name}
                           <span className="rounded bg-red-50 px-1 py-0.5 text-[10px] font-medium text-red-600">
-                            必填
+                            {t("explorer.required")}
                           </span>
                         </span>
                         <input
@@ -1280,7 +1694,11 @@ export function Explorer() {
                   })}
                   {missingTemplateVars.length > 0 ? (
                     <div className="text-[11px] text-red-500">
-                      请填写全部模板变量：{missingTemplateVars.join("、")}
+                      {t("explorer.missingTemplateVars", {
+                        names: missingTemplateVars.join(
+                          t("common.listSeparator"),
+                        ),
+                      })}
                     </div>
                   ) : null}
                   <button
@@ -1291,11 +1709,15 @@ export function Explorer() {
                     }
                     onClick={readTemplate}
                   >
-                    {readRes.isPending ? "读取中…" : "生成 URI 并读取"}
+                    {readRes.isPending
+                      ? t("explorer.reading")
+                      : t("explorer.generateAndRead")}
                   </button>
                   {resolvedTemplateUri ? (
                     <div className="break-all text-[11px] text-slate-400">
-                      即将读取：{resolvedTemplateUri}
+                      {t("explorer.upcomingRead", {
+                        uri: resolvedTemplateUri,
+                      })}
                     </div>
                   ) : null}
                 </div>
@@ -1306,8 +1728,18 @@ export function Explorer() {
                     handleShortcut(event, () => submitPrompt(false))
                   }
                 >
-                  <div className="text-sm font-medium text-slate-800">
-                    {currentPrompt.name}
+                  <div className="flex items-center gap-2">
+                    <div className="text-sm font-medium text-slate-800">
+                      {currentPrompt.name}
+                    </div>
+                    <PinButton
+                      pinned={selectedPinned}
+                      disabled={pinDisabled}
+                      title={viewSelected}
+                      onToggle={() =>
+                        togglePin(viewTab, viewSelected, !selectedPinned)
+                      }
+                    />
                   </div>
                   {currentPrompt.arguments.map((arg) => {
                     const missing =
@@ -1328,7 +1760,7 @@ export function Explorer() {
                           {arg.name}
                           {arg.required ? (
                             <span className="rounded bg-red-50 px-1 py-0.5 text-[10px] font-medium text-red-600">
-                              必填
+                              {t("explorer.required")}
                             </span>
                           ) : null}
                         </span>
@@ -1354,23 +1786,32 @@ export function Explorer() {
                   })}
                   {promptSubmitted && missingPromptArgs.length > 0 ? (
                     <div className="text-[11px] text-red-500">
-                      缺少必填参数：{missingPromptArgs.join("、")}
+                      {t("explorer.missingPromptArgs", {
+                        names: missingPromptArgs.join(
+                          t("common.listSeparator"),
+                        ),
+                      })}
                     </div>
                   ) : null}
                   {historyNoticeMatches() && historyNotice ? (
                     <div className="flex flex-wrap items-center gap-2 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-700">
                       <span>
-                        已载入 {historyNotice.label} 的参数
-                        {historyNoticeDetail(historyNotice)
-                          ? `（${historyNoticeDetail(historyNotice)}）`
-                          : ""}
+                        {t("explorer.historyLoaded", {
+                          label: historyNotice.label,
+                          detail: historyNoticeDetail(historyNotice)
+                            ? t("explorer.historyDetail", {
+                                detail:
+                                  historyNoticeDetail(historyNotice) ?? "",
+                              })
+                            : "",
+                        })}
                       </span>
                       <button
                         type="button"
                         className="rounded border border-sky-200 bg-white px-2 py-0.5 text-[11px] hover:bg-sky-100"
                         onClick={undoHistory}
                       >
-                        撤销
+                        {t("explorer.undo")}
                       </button>
                     </div>
                   ) : null}
@@ -1380,10 +1821,12 @@ export function Explorer() {
                       className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
                       disabled={fetchPrompt.isPending}
                       aria-keyshortcuts="Control+Enter Meta+Enter"
-                      title="获取提示词（Ctrl+Enter）"
+                      title={t("explorer.fetchPromptTitle")}
                       onClick={() => submitPrompt(false)}
                     >
-                      {fetchPrompt.isPending ? "获取中…" : "获取提示词"}
+                      {fetchPrompt.isPending
+                        ? t("explorer.fetching")
+                        : t("explorer.fetchPrompt")}
                     </button>
                     <RecentParamsButton
                       key={`${currentServer.id}:prompts_get:${currentPrompt.name}`}
@@ -1399,10 +1842,10 @@ export function Explorer() {
                         type="button"
                         className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                         disabled={fetchPrompt.isPending}
-                        title="跳过前端校验直接发送，服务端可能返回参数错误"
+                        title={t("explorer.forceSendTitle")}
                         onClick={() => submitPrompt(true)}
                       >
-                        仍要发送
+                        {t("explorer.forceSend")}
                       </button>
                     ) : null}
                   </div>
@@ -1410,10 +1853,10 @@ export function Explorer() {
               ) : (
                 <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
                   <div className="break-all text-sm font-medium text-amber-800">
-                    未在当前接口列表中找到「{viewSelected}」
+                    {t("explorer.missingInterface", { name: viewSelected })}
                   </div>
                   <div className="text-xs text-amber-700">
-                    该接口可能已被服务端移除，或当前枚举结果已过期。参数仍可查看，可刷新接口后重试。
+                    {t("explorer.missingInterfaceDescription")}
                   </div>
                   <button
                     type="button"
@@ -1421,11 +1864,13 @@ export function Explorer() {
                     disabled={!ready || refresh.isPending}
                     onClick={() => refresh.mutate()}
                   >
-                    {refresh.isPending ? "刷新中…" : "刷新接口"}
+                    {refresh.isPending
+                      ? t("explorer.refreshing")
+                      : t("explorer.refresh")}
                   </button>
                   {viewTab === "templates" ? (
                     <div className="break-all font-mono text-xs text-slate-600">
-                      URI：{viewSelected}
+                      {t("explorer.uriLabel", { uri: viewSelected })}
                     </div>
                   ) : (
                     <JsonViewer
@@ -1441,19 +1886,20 @@ export function Explorer() {
             {result && !resultMatches ? (
               <div className="shrink-0 flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
                 <span>
-                  上一次调用结果属于 {viewLabel(resultContext?.view ?? "tools")}
-                  「
-                  {resultContext?.resolvedTarget ??
-                    resultContext?.target ??
-                    result.target}
-                  」，已切换接口，未在此处展示。
+                  {t("explorer.previousResult", {
+                    view: t(viewLabelKey(resultContext?.view ?? "tools")),
+                    target:
+                      resultContext?.resolvedTarget ??
+                      resultContext?.target ??
+                      result.target,
+                  })}
                 </span>
                 <button
                   type="button"
                   className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[11px] hover:bg-amber-100"
                   onClick={clearResultState}
                 >
-                  清除
+                  {t("explorer.clearResult")}
                 </button>
               </div>
             ) : null}
@@ -1473,28 +1919,28 @@ export function Explorer() {
                   disabled={eventPanelOpen}
                   title={
                     eventPanelOpen
-                      ? "关闭事件面板后查看结果"
+                      ? t("explorer.resultEventPanel")
                       : resultCollapsed
-                        ? "展开结果"
-                        : "收起结果"
+                        ? t("explorer.resultExpand")
+                        : t("explorer.resultCollapse")
                   }
                   onClick={() => setResultCollapsed((current) => !current)}
                 >
                   <span>
-                    结果 ·{" "}
+                    {t("explorer.resultTitle")} ·{" "}
                     {result.status === "ok"
-                      ? "成功"
+                      ? t("explorer.statusOk")
                       : result.status === "error"
-                        ? "失败"
-                        : "取消"}{" "}
+                        ? t("explorer.statusError")
+                        : t("explorer.statusCanceled")}{" "}
                     · {result.duration_ms}ms
                   </span>
                   <span className="ml-auto text-slate-400">
                     {eventPanelOpen
-                      ? "关闭事件面板后查看"
+                      ? t("explorer.resultEventPanelShort")
                       : resultCollapsed
-                        ? "展开"
-                        : "收起"}
+                        ? t("explorer.resultExpandShort")
+                        : t("explorer.resultCollapseShort")}
                   </span>
                 </button>
                 {resultCollapsed || eventPanelOpen ? null : (
@@ -1520,7 +1966,7 @@ export function Explorer() {
       {exportOpen && currentServerId ? (
         <ExportPreviewDialog
           key={`${currentServerId}:${exportFormat}:${includeSchema}`}
-          title="导出接口清单"
+          title={t("explorer.exportTitle")}
           defaultFilename={`${
             exportFormat === "csv"
               ? "mcptester-interfaces"
@@ -1539,7 +1985,9 @@ export function Explorer() {
           }
           onSave={(path) => {
             if (!currentServerId) {
-              return Promise.reject(new Error("服务器未连接"));
+              return Promise.reject(
+                new Error(translate("explorer.serverNotConnected")),
+              );
             }
             return exportCapabilityExport(
               currentServerId,
@@ -1557,16 +2005,18 @@ export function Explorer() {
           extra={
             <div className="flex items-center gap-2 text-xs text-slate-600">
               <select
-                aria-label="导出格式"
+                aria-label={t("explorer.exportFormatAria")}
                 className="rounded border border-slate-200 px-2 py-1 text-xs"
                 value={exportFormat}
                 onChange={(event) =>
                   setExportFormat(event.target.value as CapabilityExportFormat)
                 }
               >
-                <option value="csv">接口清单（CSV）</option>
-                <option value="csv_params">参数明细（CSV）</option>
-                <option value="json">能力快照（JSON）</option>
+                <option value="csv">{t("explorer.exportCsv")}</option>
+                <option value="csv_params">
+                  {t("explorer.exportCsvParams")}
+                </option>
+                <option value="json">{t("explorer.exportJson")}</option>
               </select>
               {exportFormat === "csv" ? (
                 <label className="flex items-center gap-1">
@@ -1575,7 +2025,7 @@ export function Explorer() {
                     checked={includeSchema}
                     onChange={(event) => setIncludeSchema(event.target.checked)}
                   />
-                  包含完整 Schema
+                  {t("explorer.includeSchema")}
                 </label>
               ) : null}
             </div>

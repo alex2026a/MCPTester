@@ -3,6 +3,7 @@
 use tauri::State;
 
 use crate::commands::AppState;
+use crate::i18n;
 use crate::mcp::models::CapabilitySnapshot;
 
 /// 获取能力快照（缓存优先；无缓存时拉取）
@@ -15,7 +16,7 @@ pub async fn get_capabilities(
         .manager
         .handle(&id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("call.not_connected"))?;
     handle.capabilities(false).await.map_err(|e| e.message())
 }
 
@@ -29,6 +30,6 @@ pub async fn refresh_capabilities(
         .manager
         .handle(&id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("call.not_connected"))?;
     handle.capabilities(true).await.map_err(|e| e.message())
 }

@@ -1,8 +1,9 @@
-import type { CapabilitySnapshot } from "../types/models";
+import type { CapabilitySnapshot, InterfaceCategory } from "../types/models";
 
-export type InterfaceCategory = "tools" | "resources" | "templates" | "prompts";
+export type { InterfaceCategory } from "../types/models";
 export type SearchScope = "name" | "all";
-export type ContentLabel = "描述" | "参数" | "字段";
+/** 内容命中类型：稳定 code，显示时由 i18n 映射（v0.8.0）。 */
+export type ContentLabel = "description" | "argument" | "field";
 
 export interface ContentSegment {
   label: ContentLabel;
@@ -75,7 +76,7 @@ function segment(label: ContentLabel, text: string): ContentSegment {
 }
 
 function descriptionSegments(description: string | null): ContentSegment[] {
-  return description ? [segment("描述", description)] : [];
+  return description ? [segment("description", description)] : [];
 }
 
 function collectSchemaSegments(
@@ -104,7 +105,7 @@ function collectSchemaSegments(
       const text = description ? `${name} — ${description}` : name;
       if (!seen.has(text)) {
         seen.add(text);
-        out.push(segment("字段", text));
+        out.push(segment("field", text));
       }
       collectSchemaSegments(value, depth + 1, out, seen);
     }
@@ -164,7 +165,7 @@ export function buildInterfaceEntries(
           ...descriptionSegments(prompt.description),
           ...prompt.arguments.map((argument) =>
             segment(
-              "参数",
+              "argument",
               argument.description
                 ? `${argument.name} — ${argument.description}`
                 : argument.name,

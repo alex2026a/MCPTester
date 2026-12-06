@@ -4,6 +4,7 @@ import {
   createTestSuite,
   updateTestSuite,
 } from "../../api/tests";
+import { translate, useT } from "../../i18n";
 import { toast } from "../../stores/toast";
 import type { ServerSummary } from "../../types/models";
 import type { TestSuiteSummary } from "../../types/testing";
@@ -24,6 +25,7 @@ export function SuiteDialog({
   onClose,
   onSaved,
 }: Props) {
+  const { t } = useT();
   const editing = Boolean(suite);
   const [name, setName] = useState(suite?.name ?? "");
   const [description, setDescription] = useState("");
@@ -43,40 +45,50 @@ export function SuiteDialog({
       });
     },
     onSuccess: (saved) => {
-      toast.success(editing ? "套件已更新" : "套件已创建");
+      toast.success(
+        translate(
+          editing ? "suiteDialog.updated" : "suiteDialog.created",
+        ),
+      );
       onSaved(saved.id);
       onClose();
     },
-    onError: (error) => toast.fromError(error, "保存套件失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("suiteDialog.saveFailed")),
   });
 
   return (
-    <Modal title={editing ? "编辑套件" : "新建套件"} onClose={onClose}>
+    <Modal
+      title={
+        editing ? t("suiteDialog.editTitle") : t("suiteDialog.newTitle")
+      }
+      onClose={onClose}
+    >
       <div className="space-y-3 text-sm">
-        <Field label="名称">
+        <Field label={t("suiteDialog.name")}>
           <input
             className="w-full rounded border border-slate-200 px-2 py-1.5"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="例如：文件系统工具回归"
+            placeholder={t("suiteDialog.namePlaceholder")}
           />
         </Field>
-        <Field label="描述">
+        <Field label={t("suiteDialog.description")}>
           <textarea
             className="h-20 w-full rounded border border-slate-200 px-2 py-1.5"
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            placeholder="可选"
+            placeholder={t("suiteDialog.optional")}
           />
         </Field>
-        <Field label="服务器">
+        <Field label={t("suiteDialog.server")}>
           <select
             className="w-full rounded border border-slate-200 px-2 py-1.5 disabled:bg-slate-50"
             value={serverId}
             disabled={editing}
             onChange={(event) => setServerId(event.target.value)}
           >
-            <option value="">请选择服务器</option>
+            <option value="">{t("suiteDialog.selectServer")}</option>
             {servers.map((server) => (
               <option key={server.id} value={server.id}>
                 {server.name}
@@ -85,11 +97,11 @@ export function SuiteDialog({
           </select>
           {editing ? (
             <p className="mt-1 text-[11px] text-slate-400">
-              套件已绑定服务器；如需更换，请新建套件（已有用例时不允许直接重绑）。
+              {t("suiteDialog.boundHint")}
             </p>
           ) : null}
         </Field>
-        <Field label="标签（逗号分隔）">
+        <Field label={t("suiteDialog.tags")}>
           <input
             className="w-full rounded border border-slate-200 px-2 py-1.5"
             value={tags}
@@ -103,7 +115,7 @@ export function SuiteDialog({
             className="rounded border border-slate-200 px-3 py-1.5 text-xs hover:bg-slate-50"
             onClick={onClose}
           >
-            取消
+            {t("suiteDialog.cancel")}
           </button>
           <button
             type="button"
@@ -111,7 +123,9 @@ export function SuiteDialog({
             disabled={save.isPending || !name.trim() || (!editing && !serverId)}
             onClick={() => save.mutate()}
           >
-            {save.isPending ? "保存中…" : "保存"}
+            {save.isPending
+              ? t("suiteDialog.saving")
+              : t("suiteDialog.save")}
           </button>
         </div>
       </div>

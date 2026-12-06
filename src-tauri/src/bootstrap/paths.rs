@@ -59,7 +59,10 @@ pub fn resolve(
             exe_dir.join(env_dir)
         };
         std::fs::create_dir_all(&data_dir).map_err(|e| {
-            anyhow::anyhow!("MCPTESTER_DATA_DIR 不可用（{}）：{e}", data_dir.display())
+            anyhow::anyhow!(crate::i18n::ta(
+                "startup.data_dir_unavailable",
+                &[("path", data_dir.display().to_string()), ("error", e.to_string())],
+            ))
         })?;
         let log_dir = data_dir.join("logs");
         std::fs::create_dir_all(&log_dir)?;
@@ -93,10 +96,12 @@ pub fn resolve(
             log_dir,
             portable: false,
             source: DataDirSource::Fallback,
-            warning: Some(format!(
-                "便携数据目录不可写（{}），已回退到 {}；本次运行不启用便携凭据策略",
-                data_dir.display(),
-                app_data_dir.display()
+            warning: Some(crate::i18n::ta(
+                "startup.portable_dir_fallback",
+                &[
+                    ("path", data_dir.display().to_string()),
+                    ("fallback", app_data_dir.display().to_string()),
+                ],
             )),
         });
     }

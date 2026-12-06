@@ -5,6 +5,7 @@
  * 只解析常见形式，不承诺覆盖所有 shell 转义；Header 名按 RFC 9110 token 校验。
  */
 
+import { translate } from "../i18n";
 import type { KeyValue } from "../types/models";
 import { isSensitiveKey, looksLikeSecret } from "./sensitive";
 
@@ -130,16 +131,20 @@ export function parseHeaderLines(text: string): ParseHeaderResult {
       return;
     }
     if (!parsed.key) {
-      result.errors.push(`请求头名称不能为空：${raw.trim()}`);
+      result.errors.push(
+        translate("servers.headers.emptyName", { line: raw.trim() }),
+      );
       return;
     }
     if (!isValidHeaderName(parsed.key)) {
-      result.errors.push(`请求头名称非法：${parsed.key}`);
+      result.errors.push(
+        translate("servers.headers.invalidName", { key: parsed.key }),
+      );
       return;
     }
     if (isReservedHeader(parsed.key)) {
       result.warnings.push(
-        `请求头「${parsed.key}」可能由 HTTP 客户端管理，发送结果可能被覆盖`,
+        translate("servers.headers.managed", { key: parsed.key }),
       );
     }
     const item: ParsedHeader = {
@@ -151,7 +156,9 @@ export function parseHeaderLines(text: string): ParseHeaderResult {
     const existing = byKey.get(lower);
     if (existing !== undefined) {
       result.items[existing] = item;
-      result.warnings.push(`请求头「${parsed.key}」重复，已保留最后一条`);
+      result.warnings.push(
+        translate("servers.headers.duplicate", { key: parsed.key }),
+      );
       return;
     }
     byKey.set(lower, result.items.length);
@@ -167,7 +174,9 @@ export function parseHeaderLines(text: string): ParseHeaderResult {
     if (/^curl(?:\s|$)/i.test(trimmed)) {
       const args = extractCurlHeaderArgs(trimmed);
       if (args.length === 0) {
-        result.warnings.push(`未在 cURL 行中找到 -H/--header：${trimmed}`);
+        result.warnings.push(
+          translate("servers.headers.curlMissing", { line: trimmed }),
+        );
         result.ignored += 1;
         continue;
       }

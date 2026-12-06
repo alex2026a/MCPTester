@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
+use crate::i18n;
 
 use crate::loadtest::models::{
     LoadErrorSample, LoadRun, LoadRunStatus, LoadRunSummary, LoadSeriesPoint, LoadSummary,
@@ -63,7 +64,7 @@ pub fn finish_run(
         ],
     )?;
     if changed == 0 {
-        anyhow::bail!("压测运行不存在");
+        anyhow::bail!(i18n::t("load_repo.run_missing"));
     }
     Ok(())
 }
@@ -127,14 +128,17 @@ pub fn get_run(conn: &Connection, id: &str) -> anyhow::Result<Option<LoadRun>> {
         suite_name,
         profile_name,
         status: LoadRunStatus::parse(&status)
-            .ok_or_else(|| anyhow::anyhow!("未知压测状态：{status}"))?,
+            .ok_or_else(|| anyhow::anyhow!(i18n::ta(
+                "load_repo.unknown_status",
+                &[("status", status.clone())],
+            )))?,
         stop_reason,
-        profile: parse_json(&profile_json, "压测 profile")?,
-        operations: parse_json(&operations_json, "压测操作快照")?,
-        manifest: parse_json(&manifest_json, "压测 manifest")?,
-        summary: parse_json(&summary_json, "压测 summary")?,
-        series: parse_json(&series_json, "压测 series")?,
-        errors: parse_json(&errors_json, "压测 errors")?,
+        profile: parse_json(&profile_json, &i18n::t("load_repo.profile_label"))?,
+        operations: parse_json(&operations_json, &i18n::t("load_repo.operations_label"))?,
+        manifest: parse_json(&manifest_json, &i18n::t("load_repo.manifest_label"))?,
+        summary: parse_json(&summary_json, &i18n::t("load_repo.summary_label"))?,
+        series: parse_json(&series_json, &i18n::t("load_repo.series_label"))?,
+        errors: parse_json(&errors_json, &i18n::t("load_repo.errors_label"))?,
         started_at: parse_time(&started_at)?,
         finished_at: finished_at.map(|value| parse_time(&value)).transpose()?,
     }))
@@ -201,7 +205,10 @@ pub fn list_runs(
             suite_name,
             profile_name,
             status: LoadRunStatus::parse(&status)
-                .ok_or_else(|| anyhow::anyhow!("未知压测状态：{status}"))?,
+                .ok_or_else(|| anyhow::anyhow!(i18n::ta(
+                "load_repo.unknown_status",
+                &[("status", status.clone())],
+            )))?,
             stop_reason,
             total: summary.total,
             success_rate: summary.success_rate,
@@ -261,12 +268,22 @@ pub fn export_json(run: &LoadRun) -> anyhow::Result<String> {
 }
 
 fn parse_json<T: serde::de::DeserializeOwned>(text: &str, label: &str) -> anyhow::Result<T> {
-    serde_json::from_str(text).map_err(|error| anyhow::anyhow!("{label} JSON 解析失败：{error}"))
+    serde_json::from_str(text).map_err(|error| {
+        anyhow::anyhow!(i18n::ta(
+            "load_repo.json_invalid",
+            &[("label", label.to_string()), ("error", error.to_string())],
+        ))
+    })
 }
 
 fn parse_time(value: &str) -> anyhow::Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(value)
-        .map_err(|error| anyhow::anyhow!("时间解析失败：{error}"))?
+        .map_err(|error| {
+        anyhow::anyhow!(i18n::ta(
+            "load_repo.time_invalid",
+            &[("error", error.to_string())],
+        ))
+    })?
         .with_timezone(&Utc))
 }
 
@@ -305,6 +322,7 @@ mod tests {
                 stages: vec![LoadStage {
                     duration_secs: 5,
                     target_vus: 2,
+                    ramp_secs: 0,
                 }],
                 think_time_min_ms: 0,
                 think_time_max_ms: 0,

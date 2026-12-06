@@ -1,4 +1,7 @@
-/** 展示格式化工具（v0.1.3） */
+/** 展示格式化工具（v0.1.3）；日期委托 i18n 语言化格式（v0.8.0） */
+
+import { formatDateTime as formatDateTimeAt } from "../../i18n/format";
+import { getLocale } from "../../stores/locale";
 
 /** 字节数 → 人类可读（B / KB / MB / GB） */
 export function formatBytes(bytes: number | null | undefined): string {
@@ -29,8 +32,7 @@ export function formatClock(iso: string): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 }
 
-/** 时间 → 本地日期时间 */
+/** 时间 → 当前语言的本地日期时间 */
 export function formatDateTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+  return formatDateTimeAt(iso, getLocale());
 }

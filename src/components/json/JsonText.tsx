@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useT } from "../../i18n";
 
 const LINE_HEIGHT = 20;
 const OVERSCAN = 12;
@@ -176,6 +177,7 @@ export function JsonText({
   wrap = false,
   className = "",
 }: JsonTextProps) {
+  const { t } = useT();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(320);
@@ -307,7 +309,7 @@ export function JsonText({
       </div>
       {wrap && !wrapEnabled ? (
         <div className="sticky bottom-0 bg-amber-50 px-2 py-1 text-[10px] text-amber-700">
-          内容超过 {MAX_WRAP_LINES} 行，已自动关闭换行以保证滚动流畅。
+          {t("jsonView.wrapTooMany", { count: MAX_WRAP_LINES })}
         </div>
       ) : null}
     </div>

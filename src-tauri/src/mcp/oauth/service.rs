@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use crate::i18n;
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use oauth2::TokenResponse;
@@ -198,7 +199,7 @@ impl OAuthService {
             .with_read(move |conn| oauth_repo::get(conn, &server_id))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: format!("读取 OAuth 凭据失败：{e}"),
+                message: i18n::ta("oauth_service.read_credentials_failed", &[("error", e.to_string())]),
             })
     }
 
@@ -207,7 +208,7 @@ impl OAuthService {
             .with_write(move |conn| oauth_repo::upsert(conn, &row))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: format!("写入 OAuth 凭据失败：{e}"),
+                message: i18n::ta("oauth_service.write_credentials_failed", &[("error", e.to_string())]),
             })
     }
 
@@ -217,7 +218,7 @@ impl OAuthService {
             .with_write(move |conn| oauth_repo::clear_token(conn, &server_id))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: format!("清理 OAuth token 失败：{e}"),
+                message: i18n::ta("oauth_service.clear_token_failed", &[("error", e.to_string())]),
             })
     }
 
@@ -251,7 +252,7 @@ impl OAuthService {
         challenge: Option<&str>,
     ) -> Result<AuthorizationManager, OAuthError> {
         let oauth = cfg.oauth.as_ref().ok_or_else(|| OAuthError::Config {
-            message: "缺少 OAuth 配置".to_string(),
+            message: i18n::t("oauth_service.missing_config"),
         })?;
         let row = if mode == OAuthStoreMode::Persistent {
             self.load_row(server_id).await?
@@ -296,13 +297,13 @@ impl OAuthService {
         }
 
         let http = McpOAuthHttpClient::new(cfg).map_err(|e| OAuthError::Config {
-            message: format!("OAuth HTTP 客户端创建失败：{e}"),
+            message: i18n::ta("oauth_service.http_client_failed", &[("error", e.to_string())]),
         })?;
         let mut manager =
             AuthorizationManager::new_with_oauth_http_client(cfg.url.as_str(), Arc::new(http))
                 .await
                 .map_err(|e| OAuthError::Config {
-                    message: format!("OAuth 管理器创建失败：{e}"),
+                    message: i18n::ta("oauth_service.manager_failed", &[("error", e.to_string())]),
                 })?;
         manager.set_allow_missing_issuer(oauth.allow_missing_issuer);
         manager.set_credential_store(PersistentCredentialStore::new(
@@ -351,16 +352,16 @@ impl OAuthService {
         cfg: &HttpConfig,
     ) -> Result<AuthorizationManager, OAuthError> {
         let oauth = cfg.oauth.as_ref().ok_or_else(|| OAuthError::Config {
-            message: "缺少 OAuth 配置".to_string(),
+            message: i18n::t("oauth_service.missing_config"),
         })?;
         let http = McpOAuthHttpClient::new(cfg).map_err(|e| OAuthError::Config {
-            message: format!("OAuth HTTP 客户端创建失败：{e}"),
+            message: i18n::ta("oauth_service.http_client_failed", &[("error", e.to_string())]),
         })?;
         let mut manager =
             AuthorizationManager::new_with_oauth_http_client(cfg.url.as_str(), Arc::new(http))
                 .await
                 .map_err(|e| OAuthError::Config {
-                    message: format!("OAuth 管理器创建失败：{e}"),
+                    message: i18n::ta("oauth_service.manager_failed", &[("error", e.to_string())]),
                 })?;
         manager.set_allow_missing_issuer(oauth.allow_missing_issuer);
         Ok(manager)
@@ -374,7 +375,7 @@ impl OAuthService {
         row: Option<&OAuthCredentialRow>,
     ) -> Result<(), OAuthError> {
         let oauth = cfg.oauth.as_ref().ok_or_else(|| OAuthError::Config {
-            message: "缺少 OAuth 配置".to_string(),
+            message: i18n::t("oauth_service.missing_config"),
         })?;
         if identity.kind == Some(RegistrationKind::Cimd) {
             let Some(client_id) = identity.client_id.clone() else {
@@ -531,7 +532,7 @@ impl OAuthService {
             Ok(value) => Ok(Some(value)),
             Err(crate::core::errors::AppError::CredentialNotFound) => Ok(None),
             Err(e) => Err(OAuthError::Storage {
-                message: format!("读取 client_secret 失败：{e}"),
+                message: i18n::ta("oauth_service.read_client_secret_failed", &[("error", e.to_string())]),
             }),
         }
     }
@@ -545,7 +546,7 @@ impl OAuthService {
     ) -> Result<OAuthLoginStart, OAuthError> {
         self.cancel_server_flow(server_id).await;
         let oauth = cfg.oauth.as_ref().ok_or_else(|| OAuthError::Config {
-            message: "缺少 OAuth 配置".to_string(),
+            message: i18n::t("oauth_service.missing_config"),
         })?;
         let requested_redirect = redirect_uri(oauth);
         let allow_fallback = oauth.client_id.is_none();
@@ -564,9 +565,7 @@ impl OAuthService {
                     manual_metadata(oauth)
                 } else {
                     let mut message = sanitize_detail(&discover_error.to_string());
-                    message.push_str(
-                        "；若授权服务器使用私有地址，自动发现可能被安全策略拦截，请在「高级」手工填写 authorization/token 端点与 issuer",
-                    );
+                    message.push_str(&i18n::t("oauth_service.private_ip_hint"));
                     return Err(OAuthError::Metadata { message });
                 }
             }
@@ -769,7 +768,7 @@ impl OAuthService {
         match secret {
             Some(secret) if !self.portable => {
                 credentials::set_secret(&base, secret).map_err(|e| OAuthError::Storage {
-                    message: format!("写入 client_secret 失败：{e}"),
+                    message: i18n::ta("oauth_service.write_client_secret_failed", &[("error", e.to_string())]),
                 })?;
                 Ok((Some(base), None))
             }
@@ -1005,7 +1004,7 @@ impl OAuthService {
         cfg: &HttpConfig,
     ) -> Result<OAuthStatus, OAuthError> {
         let oauth = cfg.oauth.as_ref().ok_or_else(|| OAuthError::Config {
-            message: "缺少 OAuth 配置".to_string(),
+            message: i18n::t("oauth_service.missing_config"),
         })?;
         let row = self.load_row(server_id).await?;
         let identity = StoredIdentity::for_config(oauth, row.as_ref());
@@ -1056,7 +1055,7 @@ impl OAuthService {
         challenge: Option<&str>,
     ) -> Result<OAuthDiagnostics, OAuthError> {
         let oauth = cfg.oauth.as_ref().ok_or_else(|| OAuthError::Config {
-            message: "缺少 OAuth 配置".to_string(),
+            message: i18n::t("oauth_service.missing_config"),
         })?;
         let row = self.load_row(server_id).await?;
         let identity = StoredIdentity::for_config(oauth, row.as_ref());
@@ -1203,7 +1202,7 @@ impl OAuthService {
             .with_write(move |conn| oauth_repo::clear_registration(conn, &server_id_owned))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: format!("清除 OAuth 注册失败：{e}"),
+                message: i18n::ta("oauth_service.clear_registration_failed", &[("error", e.to_string())]),
             })?;
         Ok(OAuthRegistrationClearResult {
             cleared: true,
@@ -1245,10 +1244,10 @@ impl OAuthService {
                     Err(message) => detail = Some(message),
                 }
             } else {
-                detail = Some("没有可撤销的 token".to_string());
+                detail = Some(i18n::t("oauth_service.no_token_to_revoke"));
             }
         } else if cfg.is_none() {
-            detail = Some("缺少 OAuth 配置，仅清理本地凭据".to_string());
+            detail = Some(i18n::t("oauth_service.config_missing_local_cleanup"));
         }
 
         self.clear_cache(server_id).await;
@@ -1270,7 +1269,7 @@ impl OAuthService {
             Ok(value) => Ok(Some(value)),
             Err(crate::core::errors::AppError::CredentialNotFound) => Ok(None),
             Err(e) => Err(OAuthError::Storage {
-                message: format!("读取 refresh token 失败：{e}"),
+                message: i18n::ta("oauth_service.read_refresh_token_failed", &[("error", e.to_string())]),
             }),
         }
     }
@@ -1316,12 +1315,12 @@ impl OAuthService {
             auth_methods = auth_methods_from_metadata(&metadata, true);
         }
         let Some(endpoint) = endpoint else {
-            return Err("授权服务器未提供 revocation_endpoint".to_string());
+            return Err(i18n::t("oauth_service.revocation_endpoint_missing"));
         };
         ensure_secure_url(&endpoint, oauth.allow_insecure_http).map_err(|e| e.to_string())?;
         let identity = StoredIdentity::resolve(oauth, Some(row));
         let Some(client_id) = identity.client_id.clone() else {
-            return Err("缺少 client_id，无法撤销".to_string());
+            return Err(i18n::t("oauth_service.client_id_missing_for_revoke"));
         };
         let secret = self
             .client_secret_for(Some(row), &client_id, identity.kind)
@@ -1333,7 +1332,7 @@ impl OAuthService {
             .timeout(Duration::from_secs(5))
             .danger_accept_invalid_certs(cfg.allow_insecure_tls)
             .build()
-            .map_err(|e| format!("撤销客户端创建失败：{e}"))?;
+            .map_err(|e| i18n::ta("oauth_service.revoke_client_failed", &[("error", e.to_string())]))?;
         let mut form: Vec<(String, String)> = vec![
             ("token".to_string(), token.to_string()),
             ("token_type_hint".to_string(), hint.to_string()),
@@ -1371,11 +1370,11 @@ impl OAuthService {
             .body(body)
             .send()
             .await
-            .map_err(|e| format!("撤销请求失败：{e}"))?;
+            .map_err(|e| i18n::ta("oauth_service.revoke_request_failed", &[("error", e.to_string())]))?;
         if response.status().is_success() {
             Ok(())
         } else {
-            Err(format!("撤销端点返回 HTTP {}", response.status()))
+            Err(i18n::ta("oauth_service.revoke_http_status", &[("status", response.status().to_string())]))
         }
     }
 
@@ -1397,7 +1396,7 @@ impl OAuthService {
             .with_write(move |conn| oauth_repo::delete(conn, &server_id_owned))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: format!("删除 OAuth 凭据失败：{e}"),
+                message: i18n::ta("oauth_service.delete_credentials_failed", &[("error", e.to_string())]),
             })?;
         self.token_caches.lock().await.remove(server_id);
         // 不删除 refresh lock：避免 clear 后新锁绕过与旧 refresh 的串行化
@@ -1577,7 +1576,7 @@ async fn run_callback_flow(
         })
         .await
         .map_err(|e| OAuthError::Storage {
-            message: format!("清理取消的 OAuth token 失败：{e}"),
+            message: i18n::ta("oauth_service.clear_canceled_token_failed", &[("error", e.to_string())]),
         })?;
         return Err(OAuthError::Canceled);
     }
@@ -1609,7 +1608,7 @@ async fn run_callback_flow(
     })
     .await
     .map_err(|e| OAuthError::Storage {
-        message: format!("更新 OAuth 登录状态失败：{e}"),
+        message: i18n::ta("oauth_service.update_login_state_failed", &[("error", e.to_string())]),
     })?;
     Ok(())
 }
@@ -1653,7 +1652,7 @@ fn append_authorize_params(url: &str, params: &[OAuthParam]) -> Result<String, O
         return Ok(url.to_string());
     }
     let mut parsed = Url::parse(url).map_err(|e| OAuthError::Config {
-        message: format!("授权 URL 解析失败：{e}"),
+        message: i18n::ta("oauth_service.authorize_url_parse_failed", &[("error", e.to_string())]),
     })?;
     let existing: std::collections::HashSet<String> = parsed
         .query_pairs()
@@ -1663,17 +1662,17 @@ fn append_authorize_params(url: &str, params: &[OAuthParam]) -> Result<String, O
         let key = param.key.trim();
         if key.is_empty() {
             return Err(OAuthError::Config {
-                message: "授权请求参数 key 不能为空".to_string(),
+                message: i18n::t("oauth_service.authorize_key_empty"),
             });
         }
         if is_reserved_authorize_key(key) {
             return Err(OAuthError::Config {
-                message: format!("授权请求参数「{key}」是保留参数"),
+                message: i18n::ta("oauth_service.authorize_key_reserved", &[("key", key.to_string())]),
             });
         }
         if existing.contains(&key.to_ascii_lowercase()) {
             return Err(OAuthError::Config {
-                message: format!("授权请求参数「{key}」与现有参数冲突"),
+                message: i18n::ta("oauth_service.authorize_key_conflict", &[("key", key.to_string())]),
             });
         }
     }
@@ -1867,7 +1866,7 @@ fn validate_metadata(
 ) -> Result<(), OAuthError> {
     if metadata.authorization_endpoint.is_empty() || metadata.token_endpoint.is_empty() {
         return Err(OAuthError::Metadata {
-            message: "授权端点或 token 端点缺失".to_string(),
+            message: i18n::t("oauth_service.endpoints_missing"),
         });
     }
     ensure_secure_url(&metadata.authorization_endpoint, allow_insecure_http)?;
@@ -1880,7 +1879,7 @@ fn validate_metadata(
 
 fn ensure_secure_url(value: &str, allow_insecure_http: bool) -> Result<(), OAuthError> {
     let url = Url::parse(value).map_err(|e| OAuthError::Metadata {
-        message: format!("端点 URL 非法：{e}"),
+        message: i18n::ta("oauth_service.endpoint_invalid", &[("error", e.to_string())]),
     })?;
     let loopback = url
         .host_str()
@@ -1895,8 +1894,9 @@ fn ensure_secure_url(value: &str, allow_insecure_http: bool) -> Result<(), OAuth
         && !(url.scheme() == "http" && (loopback || allow_insecure_http))
     {
         return Err(OAuthError::Metadata {
-            message: format!(
-                "OAuth 端点必须是 https（loopback 或显式允许明文 HTTP 除外）：{value}"
+            message: i18n::ta(
+                "oauth_service.endpoint_https",
+                &[("value", value.to_string())],
             ),
         });
     }

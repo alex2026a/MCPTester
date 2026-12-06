@@ -1,10 +1,38 @@
 import { createRef } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SchemaForm, type SchemaFormHandle } from "./SchemaForm";
 import { validateAgainstSchema } from "../lib/schema";
 import { usePreferenceStore } from "../stores/preferences";
+
+// 真实 CodeMirror 由 JsonEditor.test.tsx 覆盖；这里用 textarea 保持交互测试稳定。
+vi.mock("./JsonEditor", async () => {
+  const { createElement } = await import("react");
+  return {
+    JsonEditor: (props: {
+      value: string;
+      onChange: (value: string) => void;
+      onBlur?: () => void;
+      ariaLabel: string;
+      invalid?: boolean;
+    }) =>
+      createElement("textarea", {
+        "aria-label": props.ariaLabel,
+        value: props.value,
+        onChange: (event: { target: { value: string } }) =>
+          props.onChange(event.target.value),
+        onBlur: props.onBlur,
+        "aria-invalid": props.invalid ? true : undefined,
+      }),
+  };
+});
 
 const schema = {
   type: "object",
@@ -299,5 +327,334 @@ describe("SchemaForm", () => {
     expect(validateAgainstSchema(schema, { text: "x", mode: "other" })).toEqual(
       ["参数「mode」必须是以下值之一：fast / slow"],
     );
+  });
+
+  it("进入 JSON 模式生成必填骨架且不触发 onChange", async () => {
+    const onChange = vi.fn();
+    render(<SchemaForm schema={schema} onChange={onChange} />);
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    expect(screen.getByLabelText("参数 JSON")).toHaveValue(
+      JSON.stringify({ text: "" }, null, 2),
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText(/已按 Schema 补全必填字段/)).toBeInTheDocument();
+  });
+
+  it("已有值只补缺失必填，不覆盖已有值", async () => {
+    const onChange = vi.fn();
+    render(
+      <SchemaForm
+        schema={schema}
+        initial={{ flag: true, count: 2 }}
+        onChange={onChange}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    expect(screen.getByLabelText("参数 JSON")).toHaveValue(
+      JSON.stringify({ flag: true, count: 2, text: "" }, null, 2),
+    );
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("未编辑骨架切回表单不提交占位值", async () => {
+    const onChange = vi.fn();
+    render(<SchemaForm schema={schema} onChange={onChange} />);
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    onChange.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "表单模式" }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("text")).toHaveValue("");
+  });
+
+  it("补全必填 / 插入可选 / 格式化", async () => {
+    const onChange = vi.fn();
+    render(<SchemaForm schema={schema} onChange={onChange} />);
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const textarea = screen.getByLabelText("参数 JSON");
+    fireEvent.change(textarea, { target: { value: "{}" } });
+    onChange.mockClear();
+
+    await userEvent.click(screen.getByRole("button", { name: "补全必填" }));
+    expect(textarea).toHaveValue(JSON.stringify({ text: "" }, null, 2));
+    expect(onChange).toHaveBeenLastCalledWith({ text: "" });
+
+    await userEvent.click(screen.getByRole("button", { name: "插入可选" }));
+    expect(JSON.parse((textarea as HTMLTextAreaElement).value)).toEqual({
+      text: "",
+      count: null,
+      flag: null,
+      mode: "",
+    });
+
+    onChange.mockClear();
+    fireEvent.change(textarea, { target: { value: '{"text":"x"}' } });
+    onChange.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "格式化" }));
+    expect(textarea).toHaveValue(JSON.stringify({ text: "x" }, null, 2));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("插入可选后 validate 返回空可选参数并显示提示", async () => {
+    const ref = createRef<SchemaFormHandle>();
+    render(<SchemaForm ref={ref} schema={schema} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const textarea = screen.getByLabelText("参数 JSON");
+    fireEvent.change(textarea, {
+      target: { value: '{"text":"x","count":null}' },
+    });
+
+    let result: ReturnType<SchemaFormHandle["validate"]> | undefined;
+    act(() => {
+      result = ref.current?.validate();
+    });
+    expect(result?.errors).toEqual([]);
+    expect(result?.emptyOptionalKeys).toEqual(["count"]);
+    expect(screen.getByText(/可选参数「count」为空/)).toBeInTheDocument();
+  });
+
+  it("必填 number 清空后切 JSON 仍补回 null", async () => {
+    render(
+      <SchemaForm
+        schema={{
+          type: "object",
+          properties: { count: { type: "number" } },
+          required: ["count"],
+        }}
+        initial={{ count: undefined }}
+        onChange={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    expect(screen.getByLabelText("参数 JSON")).toHaveValue(
+      JSON.stringify({ count: null }, null, 2),
+    );
+  });
+
+  it("必填 array/object 骨架为 null，校验报缺失", async () => {
+    const ref = createRef<SchemaFormHandle>();
+    render(
+      <SchemaForm
+        ref={ref}
+        schema={{
+          type: "object",
+          properties: {
+            tags: { type: "array", items: { type: "string" } },
+            filter: { type: "object", properties: {} },
+          },
+          required: ["tags", "filter"],
+        }}
+        onChange={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    expect(screen.getByLabelText("参数 JSON")).toHaveValue(
+      JSON.stringify({ tags: null, filter: null }, null, 2),
+    );
+    const result = ref.current?.readValue();
+    expect(result?.errors).toEqual([
+      "缺少必填参数「tags」",
+      "缺少必填参数「filter」",
+    ]);
+  });
+
+  it("解析错误显示行列", async () => {
+    const ref = createRef<SchemaFormHandle>();
+    render(<SchemaForm ref={ref} schema={schema} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const textarea = screen.getByLabelText("参数 JSON");
+    fireEvent.change(textarea, { target: { value: '{"text":}' } });
+    let result: ReturnType<SchemaFormHandle["validate"]> | undefined;
+    act(() => {
+      result = ref.current?.validate();
+    });
+    expect(result?.parseError).toMatch(/第 1 行/);
+    expect(screen.getByText(/第 1 行/)).toBeInTheDocument();
+  });
+
+  it("参数速查展示类型、必填、枚举与描述", async () => {
+    render(<SchemaForm schema={schema} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    await userEvent.click(screen.getByText(/参数速查/));
+
+    expect(screen.getByText("要回显的文本")).toBeInTheDocument();
+    expect(screen.getByText("可选值：fast / slow")).toBeInTheDocument();
+    expect(screen.getAllByText("可选").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("必填").length).toBeGreaterThan(0);
+  });
+
+  it("速查插入缺失字段，已存在字段禁用", async () => {
+    render(<SchemaForm schema={schema} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    await userEvent.click(screen.getByText(/参数速查/));
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "插入参数 count" }),
+    );
+    expect(
+      JSON.parse(
+        (screen.getByLabelText("参数 JSON") as HTMLTextAreaElement).value,
+      ),
+    ).toEqual({ text: "", count: null });
+
+    const existing = screen.getByRole("button", { name: "text 已存在" });
+    expect(existing).toBeDisabled();
+  });
+
+  it("JSON 非法时速查插入禁用并提示", async () => {
+    render(<SchemaForm schema={schema} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.change(screen.getByLabelText("参数 JSON"), {
+      target: { value: "{" },
+    });
+    await userEvent.click(screen.getByText(/参数速查/));
+
+    expect(screen.getByText("先修复 JSON 解析错误再插入")).toBeInTheDocument();
+    const insertButtons = screen.getAllByRole("button", {
+      name: "先修复 JSON 解析错误再插入",
+    });
+    expect(insertButtons.length).toBeGreaterThan(0);
+    for (const button of insertButtons) {
+      expect(button).toBeDisabled();
+    }
+  });
+
+  it("复制参数名成功与失败", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      render(<SchemaForm schema={schema} onChange={() => {}} />);
+      await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+      await userEvent.click(screen.getByText(/参数速查/));
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "复制参数名 count" }),
+      );
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("count"));
+      expect(await screen.findByText("已复制")).toBeInTheDocument();
+
+      writeText.mockRejectedValueOnce(new Error("denied"));
+      await userEvent.click(
+        screen.getByRole("button", { name: "复制参数名 text" }),
+      );
+      expect(await screen.findByText("复制失败")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: undefined,
+      });
+    }
+  });
+
+  it("展示默认值、示例与固定值", async () => {
+    render(
+      <SchemaForm
+        schema={{
+          type: "object",
+          properties: {
+            text: { type: "string", default: "hello", examples: ["world"] },
+            fixed: { const: "only" },
+            obj: { type: "object", default: { a: 1 } },
+          },
+          required: ["text", "fixed"],
+        }}
+        onChange={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    await userEvent.click(screen.getByText(/参数速查/));
+
+    expect(screen.getByText("默认值：hello")).toBeInTheDocument();
+    expect(screen.getByText("示例：world")).toBeInTheDocument();
+    expect(screen.getByText("固定值：only")).toBeInTheDocument();
+    expect(screen.getByText('默认值：{"a":1}')).toBeInTheDocument();
+  });
+
+  it("onDraftChange 上报表单/JSON/清空", async () => {
+    const onDraftChange = vi.fn();
+    render(
+      <SchemaForm
+        schema={schema}
+        onChange={() => {}}
+        onDraftChange={onDraftChange}
+      />,
+    );
+
+    await userEvent.type(screen.getByLabelText("text"), "hi");
+    expect(onDraftChange).toHaveBeenLastCalledWith({
+      args: { text: "hi" },
+      jsonText: undefined,
+      jsonMode: false,
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    expect(onDraftChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        args: { text: "hi" },
+        jsonMode: true,
+        jsonText: expect.any(String),
+      }),
+    );
+
+    fireEvent.change(screen.getByLabelText("参数 JSON"), {
+      target: { value: '{"text":"x"}' },
+    });
+    expect(onDraftChange).toHaveBeenLastCalledWith({
+      args: { text: "x" },
+      jsonText: '{"text":"x"}',
+      jsonMode: true,
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "表单模式" }));
+    expect(onDraftChange).toHaveBeenLastCalledWith({
+      args: { text: "x" },
+      jsonText: undefined,
+      jsonMode: false,
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "清空" }));
+    expect(onDraftChange).toHaveBeenLastCalledWith({
+      args: {},
+      jsonText: undefined,
+      jsonMode: false,
+    });
+  });
+
+  it("恢复 initialJsonText / initialJsonMode", async () => {
+    const text = JSON.stringify({ text: "x" }, null, 2);
+    render(
+      <SchemaForm
+        schema={schema}
+        onChange={() => {}}
+        initial={{ text: "x" }}
+        initialJsonText={text}
+        initialJsonMode
+      />,
+    );
+    expect(screen.getByLabelText("参数 JSON")).toHaveValue(text);
+    await userEvent.click(screen.getByRole("button", { name: "表单模式" }));
+    expect(screen.getByLabelText("text")).toHaveValue("x");
+  });
+
+  it("恢复非法原文后立即显示错误并可 validate", async () => {
+    const ref = createRef<SchemaFormHandle>();
+    render(
+      <SchemaForm
+        ref={ref}
+        schema={schema}
+        onChange={() => {}}
+        initialJsonText='{"text":}'
+        initialJsonMode
+      />,
+    );
+    expect(screen.getByText(/第 1 行/)).toBeInTheDocument();
+
+    let result: ReturnType<SchemaFormHandle["validate"]> | undefined;
+    act(() => {
+      result = ref.current?.validate();
+    });
+    expect(result?.parseError).toMatch(/第 1 行/);
   });
 });

@@ -1,24 +1,18 @@
 /**
- * 测试报告文案（v0.2.2）
+ * 测试报告文案（v0.2.2 / v0.8.0 i18n）
  *
  * 运行状态与用例状态分开维护；状态名、颜色、失败分类、跳过原因与错误标签
- * 由 Reports / RunCaseDetail 共用，避免两套不一致的文案。
+ * 由 Reports / RunCaseDetail 共用。所有 label 均为函数，避免语言切换后不刷新。
  */
 
+import { translate } from "../../i18n";
+import type { MessageKey } from "../../i18n/types";
 import type { CallError } from "../../types/models";
 import type {
   FailureKind,
   TestRunCaseStatus,
   TestRunStatus,
 } from "../../types/testing";
-
-export const RUN_STATUS_LABEL: Record<TestRunStatus, string> = {
-  running: "运行中",
-  completed: "完成",
-  failed: "失败",
-  canceled: "取消",
-  interrupted: "中断",
-};
 
 export const RUN_STATUS_CLASS: Record<TestRunStatus, string> = {
   running: "text-sky-600",
@@ -28,14 +22,17 @@ export const RUN_STATUS_CLASS: Record<TestRunStatus, string> = {
   interrupted: "text-amber-600",
 };
 
-export const CASE_STATUS_LABEL: Record<TestRunCaseStatus, string> = {
-  passed: "通过",
-  failed: "失败",
-  warning: "警告",
-  skipped: "跳过",
-  error: "错误",
-  canceled: "取消",
+const RUN_STATUS_KEY: Record<TestRunStatus, MessageKey> = {
+  running: "labels.run.running",
+  completed: "labels.run.completed",
+  failed: "labels.run.failed",
+  canceled: "labels.run.canceled",
+  interrupted: "labels.run.interrupted",
 };
+
+export function runStatusLabel(status: TestRunStatus): string {
+  return translate(RUN_STATUS_KEY[status] ?? "labels.run.failed");
+}
 
 export const CASE_STATUS_CLASS: Record<TestRunCaseStatus, string> = {
   passed: "text-emerald-600",
@@ -46,75 +43,91 @@ export const CASE_STATUS_CLASS: Record<TestRunCaseStatus, string> = {
   canceled: "text-slate-500",
 };
 
-export const CASE_STATUS_FILTERS: {
-  value: TestRunCaseStatus;
-  label: string;
-}[] = [
-  { value: "passed", label: CASE_STATUS_LABEL.passed },
-  { value: "failed", label: CASE_STATUS_LABEL.failed },
-  { value: "warning", label: CASE_STATUS_LABEL.warning },
-  { value: "skipped", label: CASE_STATUS_LABEL.skipped },
-  { value: "error", label: CASE_STATUS_LABEL.error },
-  { value: "canceled", label: CASE_STATUS_LABEL.canceled },
-];
-
-export const FAILURE_KIND_LABEL: Record<FailureKind, string> = {
-  assertion_failed: "断言失败",
-  invalid_input_accepted: "非法输入被接受",
-  protocol_error: "协议错误",
-  tool_error_unexpected: "非预期工具错误",
-  transport_error: "传输错误",
-  timeout: "超时",
-  server_unhealthy: "服务不健康",
-  case_invalid: "用例无效",
-  input_required: "需要交互输入",
-  unknown: "未知",
+const CASE_STATUS_KEY: Record<TestRunCaseStatus, MessageKey> = {
+  passed: "labels.case.passed",
+  failed: "labels.case.failed",
+  warning: "labels.case.warning",
+  skipped: "labels.case.skipped",
+  error: "labels.case.error",
+  canceled: "labels.case.canceled",
 };
 
-export const SKIP_REASON_LABEL: Record<string, string> = {
-  disabled: "用例已禁用",
-  write_not_allowed: "未允许写入",
-  unknown_not_allowed: "未允许未知风险",
-  destructive_not_allowed: "未允许破坏性操作",
-  target_missing: "目标不存在",
-  after_cancel: "运行取消后跳过",
-  after_failure: "失败后跳过",
-  skipped: "已跳过",
+export function caseStatusLabel(status: TestRunCaseStatus): string {
+  return translate(CASE_STATUS_KEY[status] ?? "labels.case.error");
+}
+
+export const CASE_STATUS_VALUES: TestRunCaseStatus[] = [
+  "passed",
+  "failed",
+  "warning",
+  "skipped",
+  "error",
+  "canceled",
+];
+
+const FAILURE_KIND_KEY: Record<FailureKind, MessageKey> = {
+  assertion_failed: "labels.failure.assertionFailed",
+  invalid_input_accepted: "labels.failure.invalidInputAccepted",
+  protocol_error: "labels.failure.protocolError",
+  tool_error_unexpected: "labels.failure.toolErrorUnexpected",
+  transport_error: "labels.failure.transportError",
+  timeout: "labels.failure.timeout",
+  server_unhealthy: "labels.failure.serverUnhealthy",
+  case_invalid: "labels.failure.caseInvalid",
+  input_required: "labels.failure.inputRequired",
+  unknown: "labels.failure.unknown",
+};
+
+export function failureKindLabel(kind: FailureKind | string): string {
+  return translate(
+    FAILURE_KIND_KEY[kind as FailureKind] ?? "labels.failure.unknown",
+  );
+}
+
+const SKIP_REASON_KEY: Record<string, MessageKey> = {
+  disabled: "labels.skip.disabled",
+  write_not_allowed: "labels.skip.writeNotAllowed",
+  unknown_not_allowed: "labels.skip.unknownNotAllowed",
+  destructive_not_allowed: "labels.skip.destructiveNotAllowed",
+  target_missing: "labels.skip.targetMissing",
+  after_cancel: "labels.skip.afterCancel",
+  after_failure: "labels.skip.afterFailure",
+  skipped: "labels.skip.skipped",
 };
 
 export function skipReasonLabel(reason?: string | null): string {
-  if (!reason) return "已跳过";
-  return SKIP_REASON_LABEL[reason] ?? "已跳过（未知原因）";
+  if (!reason) return translate("labels.skip.skipped");
+  return translate(SKIP_REASON_KEY[reason] ?? "labels.skip.unknownReason");
 }
 
 export function callErrorLabel(error: CallError): string {
   switch (error.kind) {
     case "timeout":
-      return "调用超时";
+      return translate("labels.callError.timeout");
     case "rpc_error":
       return error.code !== undefined && error.code !== null
-        ? `服务端返回错误（${error.code}）`
-        : "服务端返回错误";
+        ? translate("labels.callError.rpcWithCode", { code: error.code })
+        : translate("labels.callError.rpc");
     case "transport_closed":
-      return "传输已关闭";
+      return translate("labels.callError.transportClosed");
     case "validation":
-      return "参数校验失败";
+      return translate("labels.callError.validation");
     case "capability_missing":
-      return "服务器未声明该能力";
+      return translate("labels.callError.capabilityMissing");
     case "input_required":
-      return "需要交互式输入";
+      return translate("labels.callError.inputRequired");
     case "input_timeout":
-      return "等待交互输入超时";
+      return translate("labels.callError.inputTimeout");
     case "input_unsupported":
-      return "不支持的交互输入";
+      return translate("labels.callError.inputUnsupported");
     case "input_invalid":
-      return "交互输入不符合协议";
+      return translate("labels.callError.inputInvalid");
     case "input_rounds_exceeded":
-      return "交互输入超过 10 轮";
+      return translate("labels.callError.inputRoundsExceeded");
     case "task_unsupported":
-      return "服务器返回了任务（本版不支持）";
+      return translate("labels.callError.taskUnsupported");
     case "internal":
-      return "内部错误";
+      return translate("labels.callError.internal");
     default:
       return error.kind;
   }

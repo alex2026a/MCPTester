@@ -6,6 +6,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::commands::AppState;
+use crate::i18n;
 use crate::mcp::models::{CallRecord, CallRecordSummary, ProbeResult};
 use crate::storage::call_repo;
 
@@ -23,7 +24,7 @@ pub async fn call_tool(
         .manager
         .handle(&id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("call.not_connected"))?;
     let record = handle.call_tool_with_id(call_id, &name, arguments).await;
     Ok(persist_call(&state, &app, &record))
 }
@@ -40,7 +41,7 @@ pub async fn read_resource(
         .manager
         .handle(&id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("call.not_connected"))?;
     let record = handle.read_resource(&uri).await;
     Ok(persist_call(&state, &app, &record))
 }
@@ -58,7 +59,7 @@ pub async fn get_prompt(
         .manager
         .handle(&id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("call.not_connected"))?;
     let record = handle.get_prompt(&name, arguments).await;
     Ok(persist_call(&state, &app, &record))
 }
@@ -74,7 +75,7 @@ pub async fn cancel_call(
         .manager
         .handle(&id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("call.not_connected"))?;
     Ok(handle.cancel_call(&call_id).await)
 }
 
@@ -89,7 +90,7 @@ pub async fn probe_server(
         .manager
         .handle(&id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("call.not_connected"))?;
     let result = handle.probe().await.map_err(|e| e.message())?;
     let record = handle.record_probe(&result).await;
     persist_call(&state, &app, &record);

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::i18n::{self, Locale};
 use crate::mcp::connection::ConnectionHandle;
 use crate::mcp::models::{
     HttpConfig, RuntimeSettings, ServerConfig, StdioConfig, TransportKind,
@@ -17,6 +18,7 @@ pub struct LoadSessionFactory {
     config: ServerConfig,
     settings: RuntimeSettings,
     oauth: Option<Arc<OAuthService>>,
+    locale: Locale,
 }
 
 impl LoadSessionFactory {
@@ -24,6 +26,7 @@ impl LoadSessionFactory {
         config: ServerConfig,
         profile: &LoadProfile,
         oauth: Option<Arc<OAuthService>>,
+        locale: Locale,
     ) -> Self {
         let settings = RuntimeSettings {
             request_timeout_secs: profile.timeout_secs.max(1),
@@ -38,6 +41,7 @@ impl LoadSessionFactory {
             config,
             settings,
             oauth,
+            locale,
         }
     }
 
@@ -57,7 +61,11 @@ impl LoadSessionFactory {
     pub async fn connect(&self, index: u32) -> Result<Arc<ConnectionHandle>, String> {
         let handle = ConnectionHandle::new(
             format!("{}#lt-{index}", self.config.id),
-            format!("{}（压测）", self.config.name),
+            i18n::translate_at(
+                self.locale,
+                "loadtest.session_name",
+                &[("name", self.config.name.clone())],
+            ),
             self.config.protocol_version_pin.clone(),
             self.config.transport.clone(),
             self.settings.clone(),
@@ -68,7 +76,9 @@ impl LoadSessionFactory {
                     .config
                     .stdio
                     .as_ref()
-                    .ok_or_else(|| "缺少 stdio 配置".to_string())?;
+                    .ok_or_else(|| {
+                    i18n::translate_at(self.locale, "loadtest.session_missing_stdio", &[])
+                })?;
                 handle.connect_stdio(cfg).await.map_err(|e| e.message())
             }
             TransportKind::StreamableHttp => {
@@ -76,12 +86,16 @@ impl LoadSessionFactory {
                     .config
                     .http
                     .as_ref()
-                    .ok_or_else(|| "缺少 HTTP 配置".to_string())?;
+                    .ok_or_else(|| {
+                    i18n::translate_at(self.locale, "loadtest.session_missing_http", &[])
+                })?;
                 let auth_manager = if cfg.oauth.is_some() {
                     let oauth = self
                         .oauth
                         .as_ref()
-                        .ok_or_else(|| "OAuth 连接缺少认证服务".to_string())?;
+                        .ok_or_else(|| {
+                        i18n::translate_at(self.locale, "loadtest.session_oauth_missing", &[])
+                    })?;
                     Some(
                         oauth
                             .manager_for(&self.config.id, cfg, OAuthStoreMode::Persistent)
@@ -101,7 +115,9 @@ impl LoadSessionFactory {
                     .config
                     .http
                     .as_ref()
-                    .ok_or_else(|| "缺少 HTTP 配置".to_string())?;
+                    .ok_or_else(|| {
+                    i18n::translate_at(self.locale, "loadtest.session_missing_http", &[])
+                })?;
                 handle.connect_sse(cfg).await.map_err(|e| e.message())
             }
         };
@@ -109,7 +125,11 @@ impl LoadSessionFactory {
             Ok(()) => Ok(handle),
             Err(error) => {
                 handle.disconnect().await;
-                Err(format!("压测会话 {index} 连接失败：{error}"))
+                Err(i18n::translate_at(
+                    self.locale,
+                    "loadtest.session_connect_failed",
+                    &[("index", index.to_string()), ("error", error)],
+                ))
             }
         }
     }
@@ -150,7 +170,7 @@ mod tests {
             timeout_secs: 12,
             ..Default::default()
         };
-        let factory = LoadSessionFactory::new(config(TransportKind::Stdio), &profile, None);
+        let factory = LoadSessionFactory::new(config(TransportKind::Stdio), &profile, None, Locale::ZhCn);
         let settings = factory.settings();
         assert!(!settings.wire_enabled);
         assert!(!settings.capture_enabled);

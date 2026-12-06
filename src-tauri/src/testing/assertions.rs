@@ -3,6 +3,7 @@
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
+use crate::i18n::{self, Locale};
 use crate::mcp::error::CallError;
 use crate::mcp::models::{CallMethod, CallRecord, CallStatus};
 
@@ -39,6 +40,7 @@ pub fn evaluate(
     assertions: &[TestAssertion],
     record: &CallRecord,
     output_schema: Option<&Value>,
+    locale: Locale,
 ) -> Evaluation {
     let actual = classify(record);
     if matches!(actual, ActualOutcome::Timeout) {
@@ -46,7 +48,7 @@ pub fn evaluate(
             status: TestRunCaseStatus::Error,
             failure_kind: Some(FailureKind::Timeout),
             assertions: Vec::new(),
-            message: Some("调用超时".to_string()),
+            message: Some(i18n::translate_at(locale, "assertions.call_timeout", &[])),
         };
     }
     if matches!(actual, ActualOutcome::TransportError) {
@@ -54,7 +56,7 @@ pub fn evaluate(
             status: TestRunCaseStatus::Error,
             failure_kind: Some(FailureKind::TransportError),
             assertions: Vec::new(),
-            message: Some("传输关闭或服务器断线".to_string()),
+            message: Some(i18n::translate_at(locale, "assertions.transport_closed", &[])),
         };
     }
     if matches!(actual, ActualOutcome::Canceled) {
@@ -62,7 +64,7 @@ pub fn evaluate(
             status: TestRunCaseStatus::Canceled,
             failure_kind: None,
             assertions: Vec::new(),
-            message: Some("用例已取消".to_string()),
+            message: Some(i18n::translate_at(locale, "assertions.canceled", &[])),
         };
     }
     if matches!(actual, ActualOutcome::InputRequired) {
@@ -70,11 +72,11 @@ pub fn evaluate(
             status: TestRunCaseStatus::Error,
             failure_kind: Some(FailureKind::InputRequired),
             assertions: Vec::new(),
-            message: Some("测试运行不支持交互式输入".to_string()),
+            message: Some(i18n::translate_at(locale, "assertions.input_unsupported", &[])),
         };
     }
 
-    let mut expectation_failure = expectation_failure(expect, &actual, record);
+    let mut expectation_failure = expectation_failure(expect, &actual, record, locale);
     let mut results = Vec::new();
     let mut has_error_failure = false;
     let mut has_warning = false;
@@ -84,7 +86,7 @@ pub fn evaluate(
         && matches!(actual, ActualOutcome::Success);
 
     for assertion in assertions.iter().filter(|item| item.enabled) {
-        let result = evaluate_assertion(assertion, record, &actual, output_schema, skip_shape);
+        let result = evaluate_assertion(assertion, record, &actual, output_schema, skip_shape, locale);
         if !result.passed {
             match result.severity {
                 AssertionSeverity::Error => has_error_failure = true,
@@ -99,13 +101,13 @@ pub fn evaluate(
             expectation_failure = Some((
                 TestRunCaseStatus::Failed,
                 FailureKind::AssertionFailed,
-                "断言未通过".to_string(),
+                i18n::translate_at(locale, "assertions.assertion_failed", &[]),
             ));
         } else if has_warning {
             expectation_failure = Some((
                 TestRunCaseStatus::Warning,
                 FailureKind::AssertionFailed,
-                "警告级断言未通过".to_string(),
+                i18n::translate_at(locale, "assertions.warning_assertion_failed", &[]),
             ));
         } else if expect.outcome == TestOutcome::Any
             && !assertions.iter().any(|item| item.enabled)
@@ -113,7 +115,7 @@ pub fn evaluate(
             expectation_failure = Some((
                 TestRunCaseStatus::Warning,
                 FailureKind::AssertionFailed,
-                "用例没有启用断言".to_string(),
+                i18n::translate_at(locale, "assertions.no_assertions", &[]),
             ));
         }
     }
@@ -138,6 +140,7 @@ fn expectation_failure(
     expect: &TestExpect,
     actual: &ActualOutcome,
     record: &CallRecord,
+    locale: Locale,
 ) -> Option<(TestRunCaseStatus, FailureKind, String)> {
     match expect.outcome {
         TestOutcome::Any => None,
@@ -146,17 +149,17 @@ fn expectation_failure(
             ActualOutcome::ToolError => Some((
                 TestRunCaseStatus::Failed,
                 FailureKind::ToolErrorUnexpected,
-                "期望成功，实际返回工具错误".to_string(),
+                i18n::translate_at(locale, "assertions.expected_success_tool_error", &[]),
             )),
             ActualOutcome::RpcError => Some((
                 TestRunCaseStatus::Failed,
                 FailureKind::ProtocolError,
-                "期望成功，实际返回 JSON-RPC 错误".to_string(),
+                i18n::translate_at(locale, "assertions.expected_success_rpc", &[]),
             )),
             _ => Some((
                 TestRunCaseStatus::Error,
                 FailureKind::Unknown,
-                "非预期执行状态".to_string(),
+                i18n::translate_at(locale, "assertions.unexpected_state", &[]),
             )),
         },
         TestOutcome::ToolError => match actual {
@@ -164,17 +167,17 @@ fn expectation_failure(
             ActualOutcome::Success => Some((
                 TestRunCaseStatus::Failed,
                 FailureKind::AssertionFailed,
-                "期望工具错误，实际成功".to_string(),
+                i18n::translate_at(locale, "assertions.expected_tool_error_success", &[]),
             )),
             ActualOutcome::RpcError => Some((
                 TestRunCaseStatus::Failed,
                 FailureKind::ProtocolError,
-                "期望工具错误，实际为 JSON-RPC 错误".to_string(),
+                i18n::translate_at(locale, "assertions.expected_tool_error_rpc", &[]),
             )),
             _ => Some((
                 TestRunCaseStatus::Error,
                 FailureKind::Unknown,
-                "非预期执行状态".to_string(),
+                i18n::translate_at(locale, "assertions.unexpected_state", &[]),
             )),
         },
         TestOutcome::RpcError => match actual {
@@ -185,24 +188,24 @@ fn expectation_failure(
                     Some((
                         TestRunCaseStatus::Failed,
                         FailureKind::AssertionFailed,
-                        "JSON-RPC 错误码/消息不符合期望".to_string(),
+                        i18n::translate_at(locale, "assertions.rpc_mismatch", &[]),
                     ))
                 }
             }
             ActualOutcome::ToolError => Some((
                 TestRunCaseStatus::Failed,
                 FailureKind::ToolErrorUnexpected,
-                "期望 JSON-RPC 错误，实际为工具错误".to_string(),
+                i18n::translate_at(locale, "assertions.expected_rpc_tool_error", &[]),
             )),
             ActualOutcome::Success => Some((
                 TestRunCaseStatus::Failed,
                 FailureKind::AssertionFailed,
-                "期望 JSON-RPC 错误，实际成功".to_string(),
+                i18n::translate_at(locale, "assertions.expected_rpc_success", &[]),
             )),
             _ => Some((
                 TestRunCaseStatus::Error,
                 FailureKind::Unknown,
-                "非预期执行状态".to_string(),
+                i18n::translate_at(locale, "assertions.unexpected_state", &[]),
             )),
         },
         TestOutcome::Rejected => match actual {
@@ -212,20 +215,20 @@ fn expectation_failure(
                     Some((
                         TestRunCaseStatus::Warning,
                         FailureKind::InvalidInputAccepted,
-                        "负向用例被服务端接受（警告）".to_string(),
+                        i18n::translate_at(locale, "assertions.rejected_warning", &[]),
                     ))
                 } else {
                     Some((
                         TestRunCaseStatus::Failed,
                         FailureKind::InvalidInputAccepted,
-                        "负向用例被服务端接受".to_string(),
+                        i18n::translate_at(locale, "assertions.rejected_failed", &[]),
                     ))
                 }
             }
             _ => Some((
                 TestRunCaseStatus::Error,
                 FailureKind::Unknown,
-                "非预期执行状态".to_string(),
+                i18n::translate_at(locale, "assertions.unexpected_state", &[]),
             )),
         },
     }
@@ -306,6 +309,7 @@ fn evaluate_assertion(
     actual: &ActualOutcome,
     output_schema: Option<&Value>,
     skip_shape: bool,
+    locale: Locale,
 ) -> AssertionResult {
     let mut result = AssertionResult {
         assertion_id: assertion.id.clone(),
@@ -320,10 +324,10 @@ fn evaluate_assertion(
     match assertion.kind {
         AssertionKind::McpShape => {
             if skip_shape {
-                result.message = Some("负向用例被接受，跳过结果形状断言".to_string());
+                result.message = Some(i18n::translate_at(locale, "assertions.skip_shape", &[]));
                 return result;
             }
-            match mcp_shape(record, actual) {
+            match mcp_shape(record, actual, locale) {
                 Ok(actual_value) => {
                     result.actual = actual_value;
                 }
@@ -335,12 +339,12 @@ fn evaluate_assertion(
         }
         AssertionKind::OutputSchema => {
             if matches!(actual, ActualOutcome::ToolError | ActualOutcome::RpcError) {
-                result.message = Some("非成功结果，跳过 outputSchema".to_string());
+                result.message = Some(i18n::translate_at(locale, "assertions.skip_schema", &[]));
                 return result;
             }
             let Some(structured) = structured_content(record.result.as_ref()) else {
                 result.passed = assertion.severity == AssertionSeverity::Warning;
-                result.message = Some("结果没有 structuredContent".to_string());
+                result.message = Some(i18n::translate_at(locale, "assertions.no_structured", &[]));
                 return result;
             };
             let schema = assertion
@@ -348,10 +352,10 @@ fn evaluate_assertion(
                 .as_ref()
                 .or(output_schema);
             let Some(schema) = schema else {
-                result.message = Some("工具未声明 outputSchema，跳过".to_string());
+                result.message = Some(i18n::translate_at(locale, "assertions.no_output_schema", &[]));
                 return result;
             };
-            let report = schema::validate(schema, structured);
+            let report = schema::validate(schema, structured, locale);
             result.actual = Some(structured.clone());
             if !report.valid {
                 result.passed = false;
@@ -362,10 +366,10 @@ fn evaluate_assertion(
             let root = target_value(record, assertion.target.as_deref());
             let Some(root) = root else {
                 result.passed = false;
-                result.message = Some("没有可断言的结果".to_string());
+                result.message = Some(i18n::translate_at(locale, "assertions.no_result", &[]));
                 return result;
             };
-            match eval_json_path(root, assertion) {
+            match eval_json_path(root, assertion, locale) {
                 Ok((actual_value, passed, message)) => {
                     result.actual = Some(actual_value);
                     result.passed = passed;
@@ -401,7 +405,7 @@ fn evaluate_assertion(
             result.actual = Some(Value::String(text));
             if !passed {
                 result.passed = false;
-                result.message = Some("文本内容不匹配".to_string());
+                result.message = Some(i18n::translate_at(locale, "assertions.content_mismatch", &[]));
             }
         }
         AssertionKind::Duration => {
@@ -409,24 +413,21 @@ fn evaluate_assertion(
             result.actual = Some(json!(record.duration_ms));
             if record.duration_ms > limit {
                 result.passed = false;
-                result.message = Some(format!(
-                    "耗时 {}ms 超过 {}ms",
-                    record.duration_ms, limit
-                ));
+                result.message = Some(i18n::translate_at(locale, "assertions.duration_exceeded", &[("actual", record.duration_ms.to_string()), ("limit", limit.to_string())]));
             }
         }
         AssertionKind::Snapshot => {
             let Some(expected) = &assertion.expected else {
                 result.passed = false;
-                result.message = Some("快照断言缺少 expected".to_string());
+                result.message = Some(i18n::translate_at(locale, "assertions.snapshot_missing_expected", &[]));
                 return result;
             };
             let Some(actual_value) = record.result.as_ref() else {
                 result.passed = false;
-                result.message = Some("没有可比较的结果".to_string());
+                result.message = Some(i18n::translate_at(locale, "assertions.no_comparable", &[]));
                 return result;
             };
-            let diffs = diff_values(expected, actual_value, "$", &assertion.ignore_paths, 200);
+            let diffs = diff_values(expected, actual_value, "$", &assertion.ignore_paths, 200, locale);
             result.actual = Some(actual_value.clone());
             if !diffs.is_empty() {
                 result.passed = false;
@@ -437,73 +438,77 @@ fn evaluate_assertion(
     result
 }
 
-fn mcp_shape(record: &CallRecord, actual: &ActualOutcome) -> Result<Option<Value>, String> {
+fn mcp_shape(
+    record: &CallRecord,
+    actual: &ActualOutcome,
+    locale: Locale,
+) -> Result<Option<Value>, String> {
     if matches!(actual, ActualOutcome::RpcError) {
         let Some(CallError::RpcError { code, message, .. }) = &record.error else {
-            return Err("缺少 JSON-RPC 错误包络".to_string());
+            return Err(i18n::translate_at(locale, "assertions.missing_envelope", &[]));
         };
         if *code == 0 {
-            return Err("工具错误被误判为协议错误".to_string());
+            return Err(i18n::translate_at(locale, "assertions.tool_error_as_protocol", &[]));
         }
         return Ok(Some(json!({ "rpc_error": { "code": code, "message": message } })));
     }
     let Some(result) = record.result.as_ref() else {
-        return Err("结果为空".to_string());
+        return Err(i18n::translate_at(locale, "assertions.empty_result", &[]));
     };
     let Some(object) = result.as_object() else {
-        return Err("结果不是 JSON 对象".to_string());
+        return Err(i18n::translate_at(locale, "assertions.result_not_object", &[]));
     };
     match record.method {
         CallMethod::ToolsCall => {
             if let Some(is_error) = object.get("isError").or_else(|| object.get("is_error"))
                 && !is_error.is_boolean()
             {
-                return Err("isError 不是布尔值".to_string());
+                return Err(i18n::translate_at(locale, "assertions.is_error_not_bool", &[]));
             }
             let Some(content) = object.get("content") else {
                 if matches!(actual, ActualOutcome::ToolError) {
                     return Ok(Some(json!({"tool_error": true})));
                 }
-                return Err("缺少 content 数组".to_string());
+                return Err(i18n::translate_at(locale, "assertions.missing_content", &[]));
             };
             let Some(items) = content.as_array() else {
-                return Err("content 不是数组".to_string());
+                return Err(i18n::translate_at(locale, "assertions.content_not_array", &[]));
             };
             for item in items {
                 let Some(item) = item.as_object() else {
-                    return Err("content 项不是对象".to_string());
+                    return Err(i18n::translate_at(locale, "assertions.content_item_not_object", &[]));
                 };
                 let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
                 if !matches!(kind, "text" | "image" | "audio" | "resource" | "resource_link") {
-                    return Err(format!("未知 content 类型 {kind}"));
+                    return Err(i18n::translate_at(locale, "assertions.unknown_content_type", &[("kind", kind.to_string())]));
                 }
             }
             Ok(Some(json!({ "content_blocks": items.len() })))
         }
         CallMethod::ResourcesRead => {
             let Some(contents) = object.get("contents").and_then(Value::as_array) else {
-                return Err("缺少 contents 数组".to_string());
+                return Err(i18n::translate_at(locale, "assertions.missing_contents", &[]));
             };
             for item in contents {
                 let Some(item) = item.as_object() else {
-                    return Err("contents 项不是对象".to_string());
+                    return Err(i18n::translate_at(locale, "assertions.contents_item_not_object", &[]));
                 };
                 if !item.get("uri").map(Value::is_string).unwrap_or(false) {
-                    return Err("contents 项缺少 uri".to_string());
+                    return Err(i18n::translate_at(locale, "assertions.contents_missing_uri", &[]));
                 }
             }
             Ok(Some(json!({ "resource_contents": contents.len() })))
         }
         CallMethod::PromptsGet => {
             let Some(messages) = object.get("messages").and_then(Value::as_array) else {
-                return Err("缺少 messages 数组".to_string());
+                return Err(i18n::translate_at(locale, "assertions.missing_messages", &[]));
             };
             for item in messages {
                 let Some(item) = item.as_object() else {
-                    return Err("messages 项不是对象".to_string());
+                    return Err(i18n::translate_at(locale, "assertions.messages_item_not_object", &[]));
                 };
                 if !item.get("role").map(Value::is_string).unwrap_or(false) {
-                    return Err("messages 项缺少 role".to_string());
+                    return Err(i18n::translate_at(locale, "assertions.messages_missing_role", &[]));
                 }
             }
             Ok(Some(json!({ "prompt_messages": messages.len() })))
@@ -566,9 +571,10 @@ fn content_text(result: Option<&Value>) -> String {
 fn eval_json_path(
     root: &Value,
     assertion: &TestAssertion,
+    locale: Locale,
 ) -> Result<(Value, bool, String), String> {
     let path = assertion.path.as_deref().unwrap_or("$");
-    let tokens = parse_path(path)?;
+    let tokens = parse_path(path, locale)?;
     let actual = extract(root, &tokens)?;
     let op = assertion.op.as_deref().unwrap_or("exists");
     let expected = assertion.expected.as_ref();
@@ -632,7 +638,7 @@ fn eval_json_path(
     Ok((
         actual.unwrap_or(Value::Null),
         passed,
-        format!("JSONPath {path} 断言失败（op={op}）"),
+        i18n::translate_at(locale, "assertions.json_path_failed", &[("path", path.to_string()), ("op", op.to_string())]),
     ))
 }
 
@@ -643,11 +649,11 @@ enum PathToken {
     Wildcard,
 }
 
-fn parse_path(path: &str) -> Result<Vec<PathToken>, String> {
+fn parse_path(path: &str, locale: Locale) -> Result<Vec<PathToken>, String> {
     let mut tokens = Vec::new();
     let mut chars = path.chars().peekable();
     if chars.next() != Some('$') {
-        return Err("JSONPath 必须以 $ 开头".to_string());
+        return Err(i18n::translate_at(locale, "assertions.path_must_start", &[]));
     }
     while let Some(ch) = chars.next() {
         match ch {
@@ -660,7 +666,7 @@ fn parse_path(path: &str) -> Result<Vec<PathToken>, String> {
                     key.push(chars.next().unwrap());
                 }
                 if key.is_empty() {
-                    return Err("JSONPath 存在空键".to_string());
+                    return Err(i18n::translate_at(locale, "assertions.path_empty_key", &[]));
                 }
                 tokens.push(PathToken::Key(key));
             }
@@ -682,7 +688,7 @@ fn parse_path(path: &str) -> Result<Vec<PathToken>, String> {
                     ));
                 }
             }
-            _ => return Err(format!("JSONPath 含非法字符 {ch}")),
+            _ => return Err(i18n::translate_at(locale, "assertions.path_invalid_char", &[("ch", ch.to_string())])),
         }
     }
     Ok(tokens)
@@ -746,9 +752,10 @@ fn diff_values(
     path: &str,
     ignore_paths: &[String],
     limit: usize,
+    locale: Locale,
 ) -> Vec<String> {
     let mut diffs = Vec::new();
-    diff_at(expected, actual, path, ignore_paths, limit, &mut diffs);
+    diff_at(expected, actual, path, ignore_paths, limit, &mut diffs, locale);
     diffs
 }
 
@@ -759,6 +766,7 @@ fn diff_at(
     ignore_paths: &[String],
     limit: usize,
     diffs: &mut Vec<String>,
+    locale: Locale,
 ) {
     if diffs.len() >= limit || is_ignored(path, ignore_paths) {
         return;
@@ -772,21 +780,17 @@ fn diff_at(
                 let next = format!("{path}.{key}");
                 match (left.get(key), right.get(key)) {
                     (Some(left), Some(right)) => {
-                        diff_at(left, right, &next, ignore_paths, limit, diffs)
+                        diff_at(left, right, &next, ignore_paths, limit, diffs, locale)
                     }
-                    (Some(_), None) => diffs.push(format!("{next}: 实际缺失")),
-                    (None, Some(_)) => diffs.push(format!("{next}: 实际多出")),
+                    (Some(_), None) => diffs.push(i18n::translate_at(locale, "assertions.diff_missing", &[("path", next.clone())])),
+                    (None, Some(_)) => diffs.push(i18n::translate_at(locale, "assertions.diff_extra", &[("path", next.clone())])),
                     (None, None) => {}
                 }
             }
         }
         (Value::Array(left), Value::Array(right)) => {
             if left.len() != right.len() {
-                diffs.push(format!(
-                    "{path}: 数组长度 {} != {}",
-                    left.len(),
-                    right.len()
-                ));
+                diffs.push(i18n::translate_at(locale, "assertions.diff_length", &[("path", path.to_string()), ("actual", left.len().to_string()), ("expected", right.len().to_string())]));
             }
             for (index, (left, right)) in left.iter().zip(right.iter()).enumerate() {
                 diff_at(
@@ -796,14 +800,11 @@ fn diff_at(
                     ignore_paths,
                     limit,
                     diffs,
-                );
+                    locale,
+                    );
             }
         }
-        _ if expected != actual => diffs.push(format!(
-            "{path}: 期望 {}，实际 {}",
-            compact(expected),
-            compact(actual)
-        )),
+        _ if expected != actual => diffs.push(i18n::translate_at(locale, "assertions.diff_value", &[("path", path.to_string()), ("expected", compact(expected)), ("actual", compact(actual))])),
         _ => {}
     }
 }
@@ -901,7 +902,7 @@ mod tests {
             None,
             CallMethod::ToolsCall,
         );
-        let evaluation = evaluate(&expect(TestOutcome::Success), &[], &record, None);
+        let evaluation = evaluate(&expect(TestOutcome::Success), &[], &record, None, Locale::ZhCn);
         assert_eq!(evaluation.status, TestRunCaseStatus::Error);
         assert_eq!(evaluation.failure_kind, Some(FailureKind::InputRequired));
     }
@@ -914,7 +915,7 @@ mod tests {
             Some(json!({"content": [{"type": "text", "text": "ok"}], "isError": false})),
             CallMethod::ToolsCall,
         );
-        let eval = evaluate(&expect(TestOutcome::Success), &[], &ok, None);
+        let eval = evaluate(&expect(TestOutcome::Success), &[], &ok, None, Locale::ZhCn);
         assert_eq!(eval.status, TestRunCaseStatus::Passed);
 
         let tool_error = record(
@@ -928,15 +929,15 @@ mod tests {
             CallMethod::ToolsCall,
         );
         assert_eq!(
-            evaluate(&expect(TestOutcome::ToolError), &[], &tool_error, None).status,
+            evaluate(&expect(TestOutcome::ToolError), &[], &tool_error, None, Locale::ZhCn).status,
             TestRunCaseStatus::Passed
         );
         assert_eq!(
-            evaluate(&expect(TestOutcome::Success), &[], &tool_error, None).status,
+            evaluate(&expect(TestOutcome::Success), &[], &tool_error, None, Locale::ZhCn).status,
             TestRunCaseStatus::Failed
         );
         assert_eq!(
-            evaluate(&expect(TestOutcome::Rejected), &[], &tool_error, None).status,
+            evaluate(&expect(TestOutcome::Rejected), &[], &tool_error, None, Locale::ZhCn).status,
             TestRunCaseStatus::Passed
         );
     }
@@ -952,12 +953,12 @@ mod tests {
         let mut expect = expect(TestOutcome::Rejected);
         expect.accept_as_warning = true;
         assert_eq!(
-            evaluate(&expect, &[], &ok, None).status,
+            evaluate(&expect, &[], &ok, None, Locale::ZhCn).status,
             TestRunCaseStatus::Warning
         );
         expect.accept_as_warning = false;
         assert_eq!(
-            evaluate(&expect, &[], &ok, None).status,
+            evaluate(&expect, &[], &ok, None, Locale::ZhCn).status,
             TestRunCaseStatus::Failed
         );
     }
@@ -977,7 +978,7 @@ mod tests {
         let mut expect = expect(TestOutcome::RpcError);
         expect.rpc_code = Some(0);
         assert_eq!(
-            evaluate(&expect, &[], &tool_error, None).status,
+            evaluate(&expect, &[], &tool_error, None, Locale::ZhCn).status,
             TestRunCaseStatus::Failed
         );
     }
@@ -994,12 +995,12 @@ mod tests {
         path.path = Some("$.structuredContent.items[0].id".to_string());
         path.op = Some("eq".to_string());
         path.expected = Some(json!(1));
-        let eval = evaluate(&expect(TestOutcome::Any), &[path], &record, None);
+        let eval = evaluate(&expect(TestOutcome::Any), &[path], &record, None, Locale::ZhCn);
         assert_eq!(eval.status, TestRunCaseStatus::Passed);
 
         let mut snapshot = assertion(AssertionKind::Snapshot);
         snapshot.expected = Some(json!({"structuredContent": {"items": [{"id": 2}], "ok": true}}));
-        let eval = evaluate(&expect(TestOutcome::Any), &[snapshot], &record, None);
+        let eval = evaluate(&expect(TestOutcome::Any), &[snapshot], &record, None, Locale::ZhCn);
         assert_eq!(eval.status, TestRunCaseStatus::Failed);
     }
 
@@ -1016,6 +1017,7 @@ mod tests {
             &[assertion(AssertionKind::McpShape)],
             &record,
             None,
+            Locale::ZhCn,
         );
         assert_eq!(eval.status, TestRunCaseStatus::Failed);
     }

@@ -1,6 +1,6 @@
 [package]
 name = "mcptester"
-version = "0.7.2"
+version = "0.8.0"
 description = "MCP Tester - MCP 服务接口测试桌面工具"
 authors = ["Wxl"]
 edition = "2024"

@@ -9,6 +9,8 @@ import {
   importServersFromFile,
   type ImportReport,
 } from "../api/servers";
+import { RichText } from "../i18n/RichText";
+import { translate, useT } from "../i18n";
 import { toast } from "../stores/toast";
 
 export function ImportDialog({
@@ -18,6 +20,7 @@ export function ImportDialog({
   onClose: () => void;
   onImported: (report: ImportReport) => void;
 }) {
+  const { t } = useT();
   const [tab, setTab] = useState<"file" | "paste">("file");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,7 +30,10 @@ export function ImportDialog({
       multiple: false,
       filters: [
         { name: "JSON", extensions: ["json"] },
-        { name: "所有文件", extensions: ["*"] },
+        {
+          name: translate("servers.importDialog.allFiles"),
+          extensions: ["*"],
+        },
       ],
     });
     if (!picked || Array.isArray(picked)) return;
@@ -36,7 +42,7 @@ export function ImportDialog({
       const report = await importServersFromFile(picked);
       onImported(report);
     } catch (error) {
-      toast.fromError(error, "导入失败");
+      toast.fromError(error, translate("servers.importDialog.failed"));
     } finally {
       setBusy(false);
     }
@@ -44,7 +50,9 @@ export function ImportDialog({
 
   async function importPasted() {
     if (!text.trim()) {
-      toast.error("请先粘贴配置 JSON", { sticky: false });
+      toast.error(translate("servers.importDialog.pasteFirst"), {
+        sticky: false,
+      });
       return;
     }
     setBusy(true);
@@ -52,7 +60,7 @@ export function ImportDialog({
       const report = await importServers(text);
       onImported(report);
     } catch (error) {
-      toast.fromError(error, "导入失败");
+      toast.fromError(error, translate("servers.importDialog.failed"));
     } finally {
       setBusy(false);
     }
@@ -71,7 +79,7 @@ export function ImportDialog({
       >
         <div className="flex items-center gap-3">
           <h3 className="text-sm font-semibold text-slate-800">
-            导入服务器配置
+            {t("servers.importDialog.title")}
           </h3>
           <div className="flex items-center gap-1">
             <button
@@ -83,7 +91,7 @@ export function ImportDialog({
               }`}
               onClick={() => setTab("file")}
             >
-              从文件
+              {t("servers.importDialog.fromFile")}
             </button>
             <button
               type="button"
@@ -94,7 +102,7 @@ export function ImportDialog({
               }`}
               onClick={() => setTab("paste")}
             >
-              粘贴 JSON
+              {t("servers.importDialog.pasteJson")}
             </button>
           </div>
           <button
@@ -102,16 +110,17 @@ export function ImportDialog({
             className="ml-auto rounded border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
             onClick={onClose}
           >
-            关闭
+            {t("servers.dialog.close")}
           </button>
         </div>
 
         {tab === "file" ? (
           <div className="mt-4 space-y-3">
             <p className="text-xs text-slate-500">
-              选择 Claude Desktop / Cursor（mcpServers）或 VS
-              Code（servers）配置文件 （`.json`）。敏感项按「键名优先 +
-              值模式兜底」识别；安装版入凭据库， 便携版随数据目录明文保存。
+              <RichText
+                id="servers.importDialog.description"
+                values={{ code: <code>.json</code> }}
+              />
             </p>
             <button
               type="button"
@@ -119,7 +128,9 @@ export function ImportDialog({
               disabled={busy}
               onClick={() => void pickFile()}
             >
-              {busy ? "导入中…" : "选择文件并导入"}
+              {busy
+                ? t("servers.importDialog.importing")
+                : t("servers.importDialog.chooseFile")}
             </button>
           </div>
         ) : (
@@ -127,7 +138,7 @@ export function ImportDialog({
             <textarea
               className="h-48 w-full rounded border border-slate-200 p-2 font-mono text-xs"
               placeholder={
-                '{"mcpServers": { "demo": { "url": "http://127.0.0.1:8000/mcp" } }}'
+                '{"mcpServers":{"demo":{"url":"http://127.0.0.1:8000/mcp"}}}'
               }
               value={text}
               onChange={(event) => setText(event.target.value)}
@@ -138,7 +149,9 @@ export function ImportDialog({
               disabled={busy}
               onClick={() => void importPasted()}
             >
-              {busy ? "导入中…" : "导入"}
+              {busy
+                ? t("servers.importDialog.importing")
+                : t("servers.importDialog.import")}
             </button>
           </div>
         )}

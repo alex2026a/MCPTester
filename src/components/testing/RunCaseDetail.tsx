@@ -11,11 +11,12 @@ import { formatClock } from "../json/format";
 import { WireFrames } from "./WireFrames";
 import {
   CASE_STATUS_CLASS,
-  CASE_STATUS_LABEL,
-  FAILURE_KIND_LABEL,
+  caseStatusLabel,
   callErrorLabel,
+  failureKindLabel,
   skipReasonLabel,
 } from "./labels";
+import { useT } from "../../i18n";
 import type { TestCase, TestRunCaseDetail } from "../../types/testing";
 
 const FAILURE_STATUS = new Set(["failed", "error"]);
@@ -23,6 +24,7 @@ const FAILURE_STATUS = new Set(["failed", "error"]);
 type EvidenceTab = "wire" | "notifications" | "stderr" | "snapshot";
 
 export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
+  const { t } = useT();
   const summary = detail.summary;
   const evidence = detail.evidence;
   const [tab, setTab] = useState<EvidenceTab>("wire");
@@ -53,13 +55,16 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
     <div className="space-y-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <span className={CASE_STATUS_CLASS[summary.status]}>
-          {CASE_STATUS_LABEL[summary.status]}
+          {caseStatusLabel(summary.status)}
         </span>
         <span className="font-medium">{summary.case_name}</span>
         <span className="text-slate-400">
           {summary.method} · {summary.target} ·{" "}
           {summary.attempts > 1
-            ? `${summary.attempts} 次尝试，仅显示最后一次 · 最后一次耗时 ${summary.duration_ms}ms`
+            ? t("runCaseDetail.attempts", {
+                count: summary.attempts,
+                ms: summary.duration_ms,
+              })
             : `${summary.duration_ms}ms`}
         </span>
       </div>
@@ -76,22 +81,26 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
         >
           {summary.failure_kind ? (
             <span className="mr-2 rounded bg-white/70 px-1 py-0.5 font-mono text-[10px]">
-              {FAILURE_KIND_LABEL[summary.failure_kind] ?? summary.failure_kind}
+              {failureKindLabel(summary.failure_kind)}
             </span>
           ) : null}
           <span className="break-all">
             {summary.status === "skipped"
-              ? `跳过原因：${skipReasonLabel(summary.skip_reason ?? summary.message)}`
+              ? t("runCaseDetail.skipReason", {
+                  reason: skipReasonLabel(
+                    summary.skip_reason ?? summary.message,
+                  ),
+                })
               : summary.status === "canceled"
-                ? (summary.message ?? "运行被取消")
-                : (summary.message ?? "用例失败")}
+                ? (summary.message ?? t("runCaseDetail.runCanceled"))
+                : (summary.message ?? t("runCaseDetail.caseFailed"))}
           </span>
         </div>
       ) : null}
 
       {evidence.omitted ? (
         <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-amber-700">
-          证据超过 16KB，报文 / 通知 / stderr 已省略；请求与响应仍保留。
+          {t("runCaseDetail.evidenceOmitted")}
         </div>
       ) : null}
 
@@ -100,11 +109,11 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
           <table className="w-full text-left">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
-                <th className="px-2 py-1">断言</th>
-                <th className="px-2 py-1">结果</th>
-                <th className="px-2 py-1">期望</th>
-                <th className="px-2 py-1">实际</th>
-                <th className="px-2 py-1">说明</th>
+                <th className="px-2 py-1">{t("runCaseDetail.assertion")}</th>
+                <th className="px-2 py-1">{t("runCaseDetail.result")}</th>
+                <th className="px-2 py-1">{t("runCaseDetail.expected")}</th>
+                <th className="px-2 py-1">{t("runCaseDetail.actual")}</th>
+                <th className="px-2 py-1">{t("runCaseDetail.note")}</th>
               </tr>
             </thead>
             <tbody>
@@ -121,7 +130,9 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
                       assertion.passed ? "text-emerald-600" : "text-red-600"
                     }`}
                   >
-                    {assertion.passed ? "通过" : "失败"}
+                    {assertion.passed
+                      ? t("runCaseDetail.passed")
+                      : t("runCaseDetail.failed")}
                   </td>
                   <td className="max-w-48 px-2 py-1">
                     <code title={jsonText(assertion.expected)}>
@@ -146,19 +157,23 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
       <div className="grid gap-3 lg:grid-cols-2">
         <section className="rounded border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-2 py-1.5 font-medium text-slate-600">
-            请求
+            {t("runCaseDetail.request")}
           </div>
           <div className="space-y-1 p-2">
             <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
               <span className="font-mono">{method}</span>
               <span className="font-mono">{target}</span>
               {summary.status === "skipped" ? (
-                <span className="text-slate-400">用例未执行</span>
+                <span className="text-slate-400">
+                  {t("runCaseDetail.caseNotExecuted")}
+                </span>
               ) : null}
             </div>
             {argumentsValue === null || argumentsValue === undefined ? (
               <div className="rounded border border-slate-100 bg-slate-50 px-2 py-3 text-[11px] text-slate-400">
-                {snapshot ? "无参数" : "暂无快照"}
+                {snapshot
+                  ? t("runCaseDetail.noArgs")
+                  : t("runCaseDetail.noSnapshot")}
               </div>
             ) : (
               <MessageViewer
@@ -174,7 +189,7 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
 
         <section className="rounded border border-slate-200 bg-white">
           <div className="border-b border-slate-100 px-2 py-1.5 font-medium text-slate-600">
-            响应
+            {t("runCaseDetail.response")}
           </div>
           <div className="space-y-2 p-2">
             {responseError ? (
@@ -197,12 +212,12 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
               </>
             ) : !responseError ? (
               <div className="rounded border border-slate-100 bg-slate-50 px-2 py-3 text-[11px] text-slate-400">
-                {responsePlaceholder(summary.status)}
+                {responsePlaceholder(summary.status, t)}
               </div>
             ) : null}
             {evidence.truncated ? (
               <div className="text-[10px] text-amber-600">
-                结果已截断入库，完整内容见调用记录。
+                {t("runCaseDetail.truncatedNotice")}
               </div>
             ) : null}
           </div>
@@ -213,10 +228,20 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
         <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 p-2">
           {(
             [
-              ["wire", `报文 ${wireFrames}`],
-              ["notifications", `通知 ${evidence.notifications.length}`],
-              ["stderr", `stderr ${evidence.stderr.length}`],
-              ["snapshot", "用例快照"],
+              ["wire", t("runCaseDetail.wireTab", { count: wireFrames })],
+              [
+                "notifications",
+                t("runCaseDetail.notificationsTab", {
+                  count: evidence.notifications.length,
+                }),
+              ],
+              [
+                "stderr",
+                t("runCaseDetail.stderrTab", {
+                  count: evidence.stderr.length,
+                }),
+              ],
+              ["snapshot", t("runCaseDetail.snapshotTab")],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -238,7 +263,7 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
           {tab === "wire" ? (
             evidence.omitted ? (
               <div className="text-[11px] text-amber-600">
-                证据超过 16KB，报文已省略。
+                {t("runCaseDetail.wireOmitted")}
               </div>
             ) : (
               <WireFrames entries={evidence.wire} />
@@ -259,7 +284,9 @@ export function RunCaseDetail({ detail }: { detail: TestRunCaseDetail }) {
               contentClassName="max-h-64 overflow-auto"
             />
           ) : (
-            <div className="text-[11px] text-slate-400">暂无快照。</div>
+            <div className="text-[11px] text-slate-400">
+              {t("runCaseDetail.noSnapshotShort")}
+            </div>
           )}
         </div>
       </div>
@@ -276,6 +303,7 @@ function ResponseError({
   tone: "error" | "warning" | "neutral";
   expected: boolean;
 }) {
+  const { t } = useT();
   const className =
     tone === "error"
       ? "border-red-200 bg-red-50 text-red-700"
@@ -286,7 +314,9 @@ function ResponseError({
     <div className={`rounded border px-2 py-1.5 ${className}`}>
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <span className="font-medium">
-          {expected ? "预期协议错误" : callErrorLabel(value)}
+          {expected
+            ? t("runCaseDetail.expectedProtocolError")
+            : callErrorLabel(value)}
         </span>
         {value.message ? (
           <span className="break-all text-[10px] opacity-80">{value.message}</span>
@@ -309,11 +339,20 @@ function NotificationList({
   items: TestRunCaseDetail["evidence"]["notifications"];
   omitted: boolean;
 }) {
+  const { t } = useT();
   if (omitted) {
-    return <div className="text-[11px] text-amber-600">证据超过 16KB，通知已省略。</div>;
+    return (
+      <div className="text-[11px] text-amber-600">
+        {t("runCaseDetail.notificationOmitted")}
+      </div>
+    );
   }
   if (items.length === 0) {
-    return <div className="text-[11px] text-slate-400">暂无通知。</div>;
+    return (
+      <div className="text-[11px] text-slate-400">
+        {t("runCaseDetail.noNotifications")}
+      </div>
+    );
   }
   return (
     <div className="space-y-1">
@@ -341,11 +380,20 @@ function StderrList({
   items: TestRunCaseDetail["evidence"]["stderr"];
   omitted: boolean;
 }) {
+  const { t } = useT();
   if (omitted) {
-    return <div className="text-[11px] text-amber-600">证据超过 16KB，stderr 已省略。</div>;
+    return (
+      <div className="text-[11px] text-amber-600">
+        {t("runCaseDetail.stderrOmitted")}
+      </div>
+    );
   }
   if (items.length === 0) {
-    return <div className="text-[11px] text-slate-400">暂无 stderr 输出。</div>;
+    return (
+      <div className="text-[11px] text-slate-400">
+        {t("runCaseDetail.noStderr")}
+      </div>
+    );
   }
   return (
     <div className="space-y-1 font-mono text-[10px]">
@@ -359,10 +407,13 @@ function StderrList({
   );
 }
 
-function responsePlaceholder(status: string): string {
-  if (status === "skipped") return "用例未执行。";
-  if (status === "canceled") return "运行被取消。";
-  return "无响应体（服务端未返回）。";
+function responsePlaceholder(
+  status: string,
+  t: ReturnType<typeof useT>["t"],
+): string {
+  if (status === "skipped") return t("runCaseDetail.placeholderSkipped");
+  if (status === "canceled") return t("runCaseDetail.placeholderCanceled");
+  return t("runCaseDetail.placeholderNoResponse");
 }
 
 function jsonText(value: unknown): string {

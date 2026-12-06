@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyLocale } from "../stores/locale";
 import { buildHttpSkeleton } from "./httpSkeleton";
 import type { ServerConfig } from "../types/models";
 
@@ -45,6 +46,13 @@ describe("buildHttpSkeleton", () => {
     expect(
       buildHttpSkeleton(server({ transport: "sse" }), request, "2026-07-28"),
     ).toBeNull();
+  });
+
+  it("英文界面骨架注释使用英文", () => {
+    applyLocale("en-US");
+    const text = buildHttpSkeleton(server(), request, "2026-07-28");
+    expect(text).toContain("# MCP Streamable HTTP request skeleton");
+    expect(text).toContain("# Modern generation:");
   });
 
   it("掩码头、URL query/userinfo、body token", () => {

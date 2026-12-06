@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use crate::i18n;
 use chrono::{DateTime, Utc};
 use oauth2::{AccessToken, RefreshToken, TokenResponse, basic::BasicTokenType};
 use rmcp::transport::auth::{
@@ -83,14 +84,14 @@ impl PersistentCredentialStore {
         self.db
             .with_read(move |conn| oauth_repo::get(conn, &server_id))
             .await
-            .map_err(|e| Self::store_error(format!("读取 OAuth 凭据失败：{e}")))
+            .map_err(|e| Self::store_error(i18n::ta("oauth_store.read_credentials_failed", &[("error", e.to_string())])))
     }
 
     async fn write_row(&self, row: oauth_repo::OAuthCredentialRow) -> Result<(), AuthError> {
         self.db
             .with_write(move |conn| oauth_repo::upsert(conn, &row))
             .await
-            .map_err(|e| Self::store_error(format!("写入 OAuth 凭据失败：{e}")))
+            .map_err(|e| Self::store_error(i18n::ta("oauth_store.write_credentials_failed", &[("error", e.to_string())])))
     }
 
     fn persist_refresh(
@@ -109,7 +110,7 @@ impl PersistentCredentialStore {
         match token {
             Some(value) => {
                 let chunks = credentials::set_secret_chunked(&base_ref, value)
-                    .map_err(|e| Self::store_error(format!("写入 refresh token 失败：{e}")))?;
+                    .map_err(|e| Self::store_error(i18n::ta("oauth_store.write_refresh_failed", &[("error", e.to_string())])))?;
                 if old_chunks > 0 {
                     // 新 token 变短时清理多余旧块
                     for index in chunks..old_chunks as u32 {
@@ -120,7 +121,7 @@ impl PersistentCredentialStore {
             }
             None => {
                 credentials::delete_secret_chunked(&base_ref, old_chunks.max(0) as u32)
-                    .map_err(|e| Self::store_error(format!("删除 refresh token 失败：{e}")))?;
+                    .map_err(|e| Self::store_error(i18n::ta("oauth_store.delete_refresh_failed", &[("error", e.to_string())])))?;
                 Ok((None, None, 0))
             }
         }
@@ -131,7 +132,7 @@ impl PersistentCredentialStore {
         self.db
             .with_write(move |conn| oauth_repo::clear_token(conn, &server_id))
             .await
-            .map_err(|e| Self::store_error(format!("清理 OAuth token 失败：{e}")))?;
+            .map_err(|e| Self::store_error(i18n::ta("oauth_store.clear_token_failed", &[("error", e.to_string())])))?;
         Ok(())
     }
 }
@@ -157,7 +158,7 @@ impl CredentialStore for PersistentCredentialStore {
             match credentials::get_secret_chunked(reference, row.refresh_chunks.max(0) as u32) {
                 Ok(value) => Some(value),
                 Err(crate::core::errors::AppError::CredentialNotFound) => None,
-                Err(e) => return Err(Self::store_error(format!("读取 refresh token 失败：{e}"))),
+                Err(e) => return Err(Self::store_error(i18n::ta("oauth_store.read_refresh_failed", &[("error", e.to_string())]))),
             }
         } else {
             None
@@ -297,7 +298,7 @@ impl CredentialStore for PersistentCredentialStore {
             .unwrap_or(0);
         let base_ref = refresh_ref(&self.server_id);
         credentials::delete_secret_chunked(&base_ref, old_chunks.max(0) as u32)
-            .map_err(|e| Self::store_error(format!("删除 refresh token 失败：{e}")))?;
+            .map_err(|e| Self::store_error(i18n::ta("oauth_store.delete_refresh_failed", &[("error", e.to_string())])))?;
         self.clear_token_fields().await
     }
 

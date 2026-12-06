@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { exportLlmPrompt, importLlmTestCases } from "../../api/tests";
+import { translate, useT } from "../../i18n";
 import { toast } from "../../stores/toast";
 import type { GenerationOptions, ImportTestCasesReport } from "../../types/testing";
 import { Modal } from "./SuiteDialog";
@@ -28,6 +29,7 @@ const OPTIONS: GenerationOptions = {
 
 /** LLM 提示词导出 + 用例 JSON 导入（不调用模型 API）。 */
 export function LlmDialog({ suiteId, serverId, onClose, onSaved }: Props) {
+  const { t } = useT();
   const [prompt, setPrompt] = useState("");
   const [json, setJson] = useState("");
   const [report, setReport] = useState<ImportTestCasesReport | null>(null);
@@ -36,9 +38,10 @@ export function LlmDialog({ suiteId, serverId, onClose, onSaved }: Props) {
     mutationFn: () => exportLlmPrompt(serverId, OPTIONS),
     onSuccess: (text) => {
       setPrompt(text);
-      toast.success("提示词已生成");
+      toast.success(translate("llmDialog.promptGenerated"));
     },
-    onError: (error) => toast.fromError(error, "生成提示词失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("llmDialog.generateFailed")),
   });
 
   const importCases = useMutation({
@@ -46,25 +49,27 @@ export function LlmDialog({ suiteId, serverId, onClose, onSaved }: Props) {
     onSuccess: (value) => {
       setReport(value);
       if (value.added > 0) {
-        toast.success(`已导入 ${value.added} 条，需人工复核后启用`);
+        toast.success(
+          translate("llmDialog.imported", { count: value.added }),
+        );
         onSaved();
       } else {
-        toast.error("没有可导入的用例");
+        toast.error(translate("llmDialog.noCases"));
       }
     },
-    onError: (error) => toast.fromError(error, "导入失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("llmDialog.importFailed")),
   });
 
   return (
     <Modal
-      title="LLM 辅助生成（提示词导出 / 用例导入）"
+      title={t("llmDialog.title")}
       wide
       onClose={onClose}
     >
       <div className="space-y-4 text-xs">
         <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-700">
-          提示词只包含接口定义，不含凭据/历史参数。LLM 生成结果必须导入后人工复核，
-          默认不启用；本版本不调用任何模型 API。
+          {t("llmDialog.warning")}
         </p>
         <div className="flex items-center gap-2">
           <button
@@ -73,7 +78,9 @@ export function LlmDialog({ suiteId, serverId, onClose, onSaved }: Props) {
             disabled={generate.isPending}
             onClick={() => generate.mutate()}
           >
-            {generate.isPending ? "生成中…" : "生成提示词"}
+            {generate.isPending
+              ? t("llmDialog.generating")
+              : t("llmDialog.generate")}
           </button>
           <button
             type="button"
@@ -82,24 +89,26 @@ export function LlmDialog({ suiteId, serverId, onClose, onSaved }: Props) {
             onClick={() => {
               void navigator.clipboard
                 .writeText(prompt)
-                .then(() => toast.success("提示词已复制"))
-                .catch((error) => toast.fromError(error, "复制失败"));
+                .then(() => toast.success(translate("llmDialog.promptCopied")))
+                .catch((error) =>
+                  toast.fromError(error, translate("llmDialog.copyFailed")),
+                );
             }}
           >
-            复制
+            {t("llmDialog.copy")}
           </button>
-          <span className="text-slate-400">
-            将提示词交给任意 LLM，让它输出用例 JSON。
-          </span>
+          <span className="text-slate-400">{t("llmDialog.hint")}</span>
         </div>
         <textarea
           className="h-56 w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-[11px]"
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
-          placeholder="点击“生成提示词”后显示；可手动编辑"
+          placeholder={t("llmDialog.promptPlaceholder")}
         />
         <div>
-          <div className="mb-1 text-slate-500">导入 LLM 用例 JSON</div>
+          <div className="mb-1 text-slate-500">
+            {t("llmDialog.importLabel")}
+          </div>
           <textarea
             className="h-40 w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-[11px]"
             value={json}
@@ -114,11 +123,16 @@ export function LlmDialog({ suiteId, serverId, onClose, onSaved }: Props) {
             disabled={!json.trim() || importCases.isPending}
             onClick={() => importCases.mutate()}
           >
-            {importCases.isPending ? "导入中…" : "校验并导入"}
+            {importCases.isPending
+              ? t("llmDialog.importing")
+              : t("llmDialog.validateImport")}
           </button>
           {report ? (
             <span className="text-slate-500">
-              新增 {report.added} · 失败 {report.failed.length}
+              {t("llmDialog.result", {
+                added: report.added,
+                failed: report.failed.length,
+              })}
             </span>
           ) : null}
         </div>
@@ -126,8 +140,13 @@ export function LlmDialog({ suiteId, serverId, onClose, onSaved }: Props) {
           <ul className="max-h-32 list-disc overflow-y-auto pl-5 text-red-600">
             {report.failed.map((item) => (
               <li key={item.index}>
-                第 {item.index + 1} 条{item.name ? `（${item.name}）` : ""}：
-                {item.reason}
+                {t("llmDialog.failureItem", {
+                  index: item.index + 1,
+                  name: item.name
+                    ? t("llmDialog.failureName", { name: item.name })
+                    : "",
+                  reason: item.reason,
+                })}
               </li>
             ))}
           </ul>

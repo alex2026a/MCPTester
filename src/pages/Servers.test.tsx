@@ -3,13 +3,23 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { Servers } from "./Servers";
+import { useInterfaceSelectionStore } from "../stores/interfaceSelection";
+import { applyLocale } from "../stores/locale";
 import { useToastStore } from "../stores/toast";
 import type {
   ConnectionState,
   ServerConfig,
   ServerSummary,
 } from "../types/models";
+
+vi.mock("@tauri-apps/plugin-dialog", async () => {
+  const actual = await vi.importActual<typeof import("@tauri-apps/plugin-dialog")>(
+    "@tauri-apps/plugin-dialog",
+  );
+  return { ...actual, ask: vi.fn().mockResolvedValue(true) };
+});
 
 const invokeMock = vi.mocked(invoke);
 
@@ -68,6 +78,50 @@ beforeEach(() => {
         return Promise.resolve(null);
     }
   }) as typeof invoke);
+});
+
+describe("Servers", () => {
+  it("删除服务器后清理会话内选择", async () => {
+    useInterfaceSelectionStore.getState().clearAll();
+    useInterfaceSelectionStore
+      .getState()
+      .remember("alpha", "tools", "echo");
+    invokeMock.mockImplementation(((cmd: string) => {
+      switch (cmd) {
+        case "list_servers":
+          return Promise.resolve([alpha]);
+        case "get_app_info":
+          return Promise.resolve(null);
+        case "delete_server":
+          return Promise.resolve(undefined);
+        default:
+          return Promise.resolve(null);
+      }
+    }) as typeof invoke);
+
+    renderServers();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "删除" }),
+    );
+    await waitFor(() =>
+      expect(
+        useInterfaceSelectionStore.getState().get("alpha", "tools"),
+      ).toBeNull(),
+    );
+  });
+
+  it("英文界面渲染服务器页", async () => {
+    applyLocale("en-US");
+    renderServers();
+
+    expect(
+      await screen.findByRole("heading", { name: "Servers" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "New server" }),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("Servers OAuth", () => {
@@ -183,7 +237,7 @@ describe("Servers OAuth", () => {
   });
 
   it("可清除客户端注册", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(ask).mockResolvedValueOnce(true);
     const oauthServer: ServerSummary = {
       ...alpha,
       transport: "streamable_http",
@@ -216,7 +270,6 @@ describe("Servers OAuth", () => {
         serverId: "alpha",
       }),
     );
-    confirmSpy.mockRestore();
   });
 });
 

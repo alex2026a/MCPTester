@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { History } from "./History";
 import { createQueryClient } from "../lib/queryClient";
+import { applyLocale } from "../stores/locale";
 import type {
   CallRecord,
   CallRecordSummary,
@@ -88,6 +89,19 @@ afterEach(() => {
 });
 
 describe("History target 深链", () => {
+  it("英文界面渲染历史页", async () => {
+    applyLocale("en-US");
+    renderHistory("/history");
+
+    expect(
+      await screen.findByRole("heading", { name: "History" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Filter by server" }),
+    ).toBeInTheDocument();
+  });
+
   it("从 URL 读取 target 并显示可清除 chip", async () => {
     renderHistory(
       "/history?server_id=srv-1&method=tools_call&target=echo&origin=all",

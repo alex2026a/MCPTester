@@ -12,6 +12,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use url::Url;
 
+use crate::i18n;
+
 use super::error::OAuthError;
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
@@ -48,20 +50,20 @@ pub async fn bind(
     allow_fallback: bool,
 ) -> Result<CallbackListener, OAuthError> {
     let url = Url::parse(redirect_uri).map_err(|e| OAuthError::InvalidRedirect {
-        message: format!("URL 非法：{e}"),
+        message: i18n::ta("oauth_callback.url_invalid", &[("error", e.to_string())]),
     })?;
     if url.scheme() != "http" {
         return Err(OAuthError::InvalidRedirect {
-            message: "回调地址必须使用 http（loopback）".to_string(),
+            message: i18n::t("oauth_callback.http_only"),
         });
     }
     if url.query().is_some() || url.fragment().is_some() {
         return Err(OAuthError::InvalidRedirect {
-            message: "回调地址不能包含 query 或 fragment".to_string(),
+            message: i18n::t("oauth_callback.query_fragment"),
         });
     }
     let host = url.host_str().ok_or_else(|| OAuthError::InvalidRedirect {
-        message: "回调地址缺少 host".to_string(),
+        message: i18n::t("oauth_callback.missing_host"),
     })?;
     let host_lower = host.to_ascii_lowercase();
     if !matches!(
@@ -69,15 +71,15 @@ pub async fn bind(
         "127.0.0.1" | "localhost" | "::1" | "[::1]"
     ) {
         return Err(OAuthError::InvalidRedirect {
-            message: "回调地址只允许 127.0.0.1 / localhost / [::1]".to_string(),
+            message: i18n::t("oauth_callback.host_allowed"),
         });
     }
     let port = url.port().ok_or_else(|| OAuthError::InvalidRedirect {
-        message: "回调地址必须显式指定端口".to_string(),
+        message: i18n::t("oauth_callback.port_required"),
     })?;
     if port == 0 {
         return Err(OAuthError::InvalidRedirect {
-            message: "回调端口不能为 0".to_string(),
+            message: i18n::t("oauth_callback.port_zero"),
         });
     }
     let path = if url.path().is_empty() {
@@ -125,11 +127,15 @@ pub async fn bind(
     };
 
     if actual_port != port {
-        let message = format!(
-            "回调端口 {port} 被占用，已改用 {actual_port}；动态注册会按新端口重新登记"
+        let message = i18n::ta(
+            "oauth_callback.port_fallback",
+            &[("port", port.to_string()), ("actual", actual_port.to_string())],
         );
         warning = Some(match warning {
-            Some(existing) => format!("{existing}；{message}"),
+            Some(existing) => i18n::ta(
+                "oauth_callback.warning_join",
+                &[("existing", existing), ("message", message)],
+            ),
             None => message,
         });
     }
@@ -181,21 +187,13 @@ async fn try_bind(
                         Ok((
                             listeners,
                             "127.0.0.1".to_string(),
-                            Some(
-                                "localhost 的 IPv6 回调不可用，已改用 127.0.0.1；\
-                                 动态注册会按新地址重新登记"
-                                    .to_string(),
-                            ),
+                            Some(i18n::t("oauth_callback.ipv6_fallback")),
                         ))
                     } else {
                         Ok((
                             listeners,
                             "localhost".to_string(),
-                            Some(
-                                "localhost 的 IPv6 回调不可用；若浏览器回调失败，\
-                                 请把回调地址 host 改为 127.0.0.1 并同步预注册/CIMD 文档"
-                                    .to_string(),
-                            ),
+                            Some(i18n::t("oauth_callback.ipv6_hint")),
                         ))
                     }
                 }
@@ -241,7 +239,7 @@ pub async fn wait_for_callback(
                 match maybe_stream {
                     Err(_) => break Err(OAuthError::Timeout { timeout_secs }),
                     Ok(None) => break Err(OAuthError::Internal {
-                        message: "OAuth 回调监听已关闭".to_string(),
+                        message: i18n::t("oauth_callback.listener_closed"),
                     }),
                     Ok(Some(stream)) => {
                         match handle_stream(stream, &listener.path).await {
@@ -282,7 +280,7 @@ async fn handle_stream(
         }
         buffer.extend_from_slice(&chunk[..read]);
         if buffer.len() > MAX_HEADER_BYTES {
-            let _ = respond(&mut stream, 400, "请求过大").await;
+            let _ = respond(&mut stream, 400, &i18n::t("oauth_callback.request_too_large")).await;
             return Ok(None);
         }
         if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
@@ -292,18 +290,18 @@ async fn handle_stream(
     let text = String::from_utf8_lossy(&buffer);
     let request_line = text.lines().next().unwrap_or_default();
     if request_line.len() > MAX_REQUEST_LINE_BYTES {
-        let _ = respond(&mut stream, 400, "请求行过大").await;
+        let _ = respond(&mut stream, 400, &i18n::t("oauth_callback.request_line_too_large")).await;
         return Ok(None);
     }
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
     if method != "GET" {
-        let _ = respond(&mut stream, 405, "只支持 GET").await;
+        let _ = respond(&mut stream, 405, &i18n::t("oauth_callback.get_only")).await;
         return Ok(None);
     }
     let Ok(url) = Url::parse(&format!("http://127.0.0.1{target}")) else {
-        let _ = respond(&mut stream, 400, "回调地址非法").await;
+        let _ = respond(&mut stream, 400, &i18n::t("oauth_callback.invalid_callback")).await;
         return Ok(None);
     };
     if url.path() != expected_path {
@@ -317,14 +315,14 @@ async fn handle_stream(
         .query_pairs()
         .any(|(key, value)| key == "state" && !value.is_empty());
     if !has_code || !has_state {
-        let _ = respond(&mut stream, 400, "缺少 code 或 state").await;
+        let _ = respond(&mut stream, 400, &i18n::t("oauth_callback.missing_code_state")).await;
         return Ok(None);
     }
     let query = url.query().unwrap_or_default().to_string();
     let _ = respond(
         &mut stream,
         200,
-        "授权结果已返回，请回到 MCP Tester 查看结果。",
+        &i18n::t("oauth_callback.success"),
     )
     .await;
     Ok(Some(query))
@@ -332,8 +330,10 @@ async fn handle_stream(
 
 async fn respond(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
     let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>MCP Tester</title></head>\
-         <body style=\"font-family:sans-serif;padding:2rem\"><p>{message}</p></body></html>"
+        "<!doctype html><html lang=\"{locale}\"><head><meta charset=\"utf-8\">\
+         <title>MCP Tester</title></head>\
+         <body style=\"font-family:sans-serif;padding:2rem\"><p>{message}</p></body></html>",
+        locale = i18n::current().as_str()
     );
     let reason = match status {
         200 => "OK",

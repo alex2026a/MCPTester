@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InputRequestDialog } from "./InputRequestDialog";
 import type { PendingInput } from "../stores/inputRequests";
@@ -7,6 +7,28 @@ import type { PendingInput } from "../stores/inputRequests";
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn().mockResolvedValue(undefined),
 }));
+
+// 真实 CodeMirror 由 JsonEditor.test.tsx 覆盖；这里用 textarea 保持交互测试稳定。
+vi.mock("./JsonEditor", async () => {
+  const { createElement } = await import("react");
+  return {
+    JsonEditor: (props: {
+      value: string;
+      onChange: (value: string) => void;
+      onBlur?: () => void;
+      ariaLabel: string;
+      invalid?: boolean;
+    }) =>
+      createElement("textarea", {
+        "aria-label": props.ariaLabel,
+        value: props.value,
+        onChange: (event: { target: { value: string } }) =>
+          props.onChange(event.target.value),
+        onBlur: props.onBlur,
+        "aria-invalid": props.invalid ? true : undefined,
+      }),
+  };
+});
 
 function item(requests: PendingInput["requests"]): PendingInput {
   return {
@@ -57,6 +79,39 @@ describe("InputRequestDialog", () => {
         { key: "name", action: "accept", content: { name: "Ada" } },
       ]),
     );
+  });
+
+  it("JSON 模式空可选参数阻止提交", async () => {
+    const onRespond = vi.fn().mockResolvedValue(undefined);
+    const withOptional = {
+      ...formRequest,
+      schema: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          nickname: { type: "string" },
+        },
+        required: ["name"],
+      },
+    };
+    render(
+      <InputRequestDialog
+        item={item([withOptional])}
+        visible
+        onRespond={onRespond}
+        onCancel={vi.fn()}
+        onMinimize={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.change(screen.getByLabelText("参数 JSON"), {
+      target: { value: '{"name":"Ada","nickname":""}' },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "提交" }));
+
+    expect(screen.getByText("请先修正表单错误")).toBeInTheDocument();
+    expect(onRespond).not.toHaveBeenCalled();
   });
 
   it("拒绝不校验表单并提交 decline", async () => {

@@ -6,6 +6,8 @@
  * HTTP 头与认证信息不在 `CallRecord` 中，因此不会被复制。
  */
 
+import { translate } from "../i18n";
+import type { MessageKey } from "../i18n/types";
 import { CALL_METHOD_LABEL } from "./replay";
 import { redactSensitive } from "./sensitive";
 import type {
@@ -17,25 +19,33 @@ import type {
   ServerInput,
 } from "../types/models";
 
-const STATUS_LABEL: Record<CallStatus, string> = {
-  ok: "成功",
-  error: "失败",
-  canceled: "已取消",
+const STATUS_KEY: Record<CallStatus, MessageKey> = {
+  ok: "exchange.statusOk",
+  error: "exchange.statusError",
+  canceled: "exchange.statusCanceled",
 };
 
-const ORIGIN_LABEL: Record<CallRecord["origin"], string> = {
-  manual: "手工调用",
-  test: "测试调用",
+const ORIGIN_KEY: Record<CallRecord["origin"], MessageKey> = {
+  manual: "exchange.originManual",
+  test: "exchange.originTest",
 };
+
+function statusLabel(status: CallStatus): string {
+  return translate(STATUS_KEY[status] ?? "exchange.statusError");
+}
+
+function originLabel(origin: CallRecord["origin"]): string {
+  return translate(ORIGIN_KEY[origin] ?? "exchange.originManual");
+}
 
 function frameSourceLabel(source: FrameSource): string {
   switch (source) {
     case "original":
-      return "原始";
+      return translate("exchange.frameOriginal");
     case "reconstructed":
-      return "重建";
+      return translate("exchange.frameReconstructed");
     default:
-      return "无";
+      return translate("exchange.frameNone");
   }
 }
 
@@ -295,46 +305,63 @@ export function buildPairMarkdown(
   const payload = responsePayload(record, fullResult);
   const meta = buildExchangeMeta(record, frames, fullResult);
   const lines: string[] = [
-    "### MCP 调用记录",
+    translate("exchange.title"),
     "",
-    `- 服务器：${record.server_name}（${record.transport}）`,
-    `- 方法：${CALL_METHOD_LABEL[record.method]} · ${record.target}`,
-    `- 状态：${STATUS_LABEL[record.status]} · ${record.duration_ms}ms`,
-    `- 协议：${record.protocol_version || "未知协议"}`,
-    `- 时间：${record.created_at}`,
-    `- 来源：${ORIGIN_LABEL[record.origin]}`,
-    `- 记录：${record.id}`,
-    `- 帧来源：请求 ${frameSourceLabel(meta.frame_source.request)}；响应 ${frameSourceLabel(meta.frame_source.response)}`,
+    translate("exchange.server", {
+      name: record.server_name,
+      transport: record.transport,
+    }),
+    translate("exchange.method", {
+      method: CALL_METHOD_LABEL[record.method],
+      target: record.target,
+    }),
+    translate("exchange.status", {
+      status: statusLabel(record.status),
+      duration: record.duration_ms,
+    }),
+    translate("exchange.protocol", {
+      protocol:
+        record.protocol_version || translate("exchange.unknownProtocol"),
+    }),
+    translate("exchange.time", { time: record.created_at }),
+    translate("exchange.origin", { origin: originLabel(record.origin) }),
+    translate("exchange.record", { id: record.id }),
+    translate("exchange.frameSource", {
+      request: frameSourceLabel(meta.frame_source.request),
+      response: frameSourceLabel(meta.frame_source.response),
+    }),
   ];
 
   if (record.error?.kind === "validation") {
-    lines.push("- 备注：请求未实际发送（参数校验失败）");
+    lines.push(translate("exchange.validationNote"));
   }
   if (frames?.truncated) {
-    lines.push("- 备注：部分原始帧未保存，已按记录重建");
+    lines.push(translate("exchange.framesTruncatedNote"));
   }
   if (record.truncated) {
     lines.push(
       "",
-      fullResult === undefined
-        ? "> 结果已截断；本次复制未包含完整响应。"
-        : "> 结果已截断；已读取落盘的完整内容。",
+      translate(
+        fullResult === undefined
+          ? "exchange.truncatedNotIncluded"
+          : "exchange.truncatedIncluded",
+      ),
     );
   }
 
-  lines.push("", "**请求**", "");
+  lines.push("", translate("exchange.requestHeading"), "");
   const request = buildRequestEnvelope(record, frames);
   lines.push(
     request
       ? fencedJson(maybeRedact(request, redact))
-      : "_探测记录没有标准 JSON-RPC 请求。_",
+      : translate("exchange.probeNoRequest"),
   );
 
-  lines.push("", "**响应**", "");
+  lines.push("", translate("exchange.responseHeading"), "");
   if (payload.kind === "result") {
     if (record.method === "probe") {
       lines.push(
-        "_探测结果（应用层）_",
+        translate("exchange.probeResult"),
         "",
         fencedJson(maybeRedact(payload.value, redact)),
       );
@@ -349,7 +376,10 @@ export function buildPairMarkdown(
     if (record.error) {
       const message = record.error.message ?? record.error.kind;
       const shown = redact ? redactSensitive(message).value : message;
-      lines.push("", `_应用层诊断：${String(shown)}_`);
+      lines.push(
+        "",
+        translate("exchange.appDiagnostic", { message: String(shown) }),
+      );
     }
   } else if (payload.kind === "error") {
     const rpcError = rpcErrorOf(payload.error);
@@ -368,17 +398,17 @@ export function buildPairMarkdown(
       );
     } else {
       lines.push(
-        "_应用层错误（没有 JSON-RPC 响应）_",
+        translate("exchange.appErrorNoRpc"),
         "",
         fencedJson(maybeRedact(payload.error, redact)),
       );
     }
   } else if (record.status === "canceled") {
-    lines.push("_调用已取消，无响应。_");
+    lines.push(translate("exchange.canceledNoResponse"));
   } else if (record.truncated) {
-    lines.push("_结果已截断，完整响应未读取。_");
+    lines.push(translate("exchange.truncatedNotRead"));
   } else {
-    lines.push("_无响应。_");
+    lines.push(translate("exchange.noResponse"));
   }
 
   return lines.join("\n");
@@ -461,7 +491,7 @@ function rpcErrorOf(error: CallError): JsonRpcErrorPayload | null {
   const message =
     typeof error.message === "string" && error.message
       ? error.message
-      : "未知错误";
+      : translate("exchange.unknownError");
   return {
     code,
     message,

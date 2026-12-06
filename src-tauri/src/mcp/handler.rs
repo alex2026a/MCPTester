@@ -21,6 +21,8 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext, RoleClient};
 use serde::{Deserialize, Serialize};
 
+use crate::i18n;
+
 use super::input::{
     ActiveCalls, InputContext, InputError, InputHandler, INPUT_WAIT_TIMEOUT_SECS,
 };
@@ -237,7 +239,7 @@ impl ClientHandler for AppClientHandler {
                     serde_json::from_value::<ElicitResult>(value).map_err(|error| {
                         ErrorData::new(
                             ErrorCode::INTERNAL_ERROR,
-                            format!("elicitation 应答解析失败：{error}"),
+                            i18n::ta("handler.elicitation_parse_failed", &[("error", error.to_string())]),
                             None,
                         )
                     })?
@@ -245,7 +247,7 @@ impl ClientHandler for AppClientHandler {
                 Err(InputError::Unsupported { .. } | InputError::Invalid { .. }) => {
                     return Err(ErrorData::new(
                         ErrorCode::INVALID_REQUEST,
-                        "当前运行模式不支持或无法处理交互输入",
+                        i18n::t("handler.input_not_supported"),
                         None,
                     ));
                 }
@@ -257,7 +259,7 @@ impl ClientHandler for AppClientHandler {
                 Err(InputError::NoPending | InputError::InvalidAnswer { .. }) => {
                     return Err(ErrorData::new(
                         ErrorCode::INTERNAL_ERROR,
-                        "交互输入应答不可用",
+                        i18n::t("handler.input_unavailable"),
                         None,
                     ));
                 }
@@ -356,7 +358,7 @@ impl ClientHandler for AppClientHandler {
 pub fn unsupported_method(method: &str) -> ErrorData {
     ErrorData::new(
         ErrorCode::METHOD_NOT_FOUND,
-        format!("v0.1 不支持客户端能力：{method}"),
+        i18n::ta("handler.unsupported_client_method", &[("method", method.to_string())]),
         None,
     )
 }

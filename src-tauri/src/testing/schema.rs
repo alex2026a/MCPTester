@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
+use crate::i18n::{self, Locale};
+
 /// 校验结果。
 #[derive(Debug, Clone, Default)]
 pub struct ValidationReport {
@@ -46,18 +48,19 @@ pub fn is_usable(schema: &Value) -> bool {
 }
 
 /// 校验一个值（`root` 用于解析本地 `$ref`）。
-pub fn validate(schema: &Value, value: &Value) -> ValidationReport {
+pub fn validate(schema: &Value, value: &Value, locale: Locale) -> ValidationReport {
     let mut report = ValidationReport {
         valid: true,
         errors: Vec::new(),
         warnings: Vec::new(),
     };
     let mut seen = HashSet::new();
-    validate_at(schema, value, schema, "$", 0, &mut seen, &mut report);
+    validate_at(schema, value, schema, "$", 0, &mut seen, &mut report, locale);
     report.valid = report.errors.is_empty();
     report
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_at(
     schema: &Value,
     value: &Value,
@@ -66,15 +69,16 @@ fn validate_at(
     depth: usize,
     seen: &mut HashSet<String>,
     report: &mut ValidationReport,
+    locale: Locale,
 ) {
     if depth > 32 {
-        report.warnings.push(format!("{path}: Schema 嵌套过深，跳过校验"));
+        report.warnings.push(i18n::translate_at(locale, "schema.deep", &[("path", path.to_string())]));
         return;
     }
     match schema {
         Value::Bool(true) | Value::Null => {}
         Value::Bool(false) => {
-            report.errors.push(format!("{path}: Schema 为 false"));
+            report.errors.push(i18n::translate_at(locale, "schema.false_schema", &[("path", path.to_string())]));
         }
         Value::Object(object) => {
             if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
@@ -82,17 +86,17 @@ fn validate_at(
                     let key = format!("{reference}@{path}");
                     if seen.insert(key) {
                         if let Some(target) = resolve_ref(root, reference) {
-                            validate_at(target, value, root, path, depth + 1, seen, report);
+                            validate_at(target, value, root, path, depth + 1, seen, report, locale);
                         } else {
                             report
                                 .warnings
-                                .push(format!("{path}: 无法解析 $ref {reference}"));
+                                .push(i18n::translate_at(locale, "schema.unresolved_ref", &[("path", path.to_string()), ("reference", reference.to_string())]));
                         }
                     }
                 } else {
                     report
                         .warnings
-                        .push(format!("{path}: 不支持远程 $ref {reference}"));
+                        .push(i18n::translate_at(locale, "schema.remote_ref", &[("path", path.to_string()), ("reference", reference.to_string())]));
                 }
             }
 
@@ -101,7 +105,7 @@ fn validate_at(
             {
                 report
                     .errors
-                    .push(format!("{path}: 类型不匹配，期望 {expected}"));
+                    .push(i18n::translate_at(locale, "schema.type_mismatch", &[("path", path.to_string()), ("expected", expected.to_string())]));
                 return;
             }
 
@@ -110,7 +114,7 @@ fn validate_at(
             {
                 report
                     .errors
-                    .push(format!("{path}: 值应等于 const {constant}"));
+                    .push(i18n::translate_at(locale, "schema.const_mismatch", &[("path", path.to_string()), ("constant", constant.to_string())]));
             }
 
             if let Some(Value::Array(items)) = object.get("enum")
@@ -118,12 +122,12 @@ fn validate_at(
             {
                 report
                     .errors
-                    .push(format!("{path}: 值不在 enum 中"));
+                    .push(i18n::translate_at(locale, "schema.enum_mismatch", &[("path", path.to_string())]));
             }
 
             if let Some(Value::Array(items)) = object.get("allOf") {
                 for item in items {
-                    validate_at(item, value, root, path, depth + 1, seen, report);
+                    validate_at(item, value, root, path, depth + 1, seen, report, locale);
                 }
             }
             if let Some(Value::Array(items)) = object.get("anyOf") {
@@ -131,7 +135,7 @@ fn validate_at(
                 for item in items {
                     let mut trial = ValidationReport::ok();
                     let mut trial_seen = HashSet::new();
-                    validate_at(item, value, root, path, depth + 1, &mut trial_seen, &mut trial);
+                    validate_at(item, value, root, path, depth + 1, &mut trial_seen, &mut trial, locale);
                     if trial.valid {
                         ok = true;
                         break;
@@ -140,7 +144,7 @@ fn validate_at(
                 if !ok {
                     report
                         .errors
-                        .push(format!("{path}: 不满足 anyOf 任一分支"));
+                        .push(i18n::translate_at(locale, "schema.any_of", &[("path", path.to_string())]));
                 }
             }
             if let Some(Value::Array(items)) = object.get("oneOf") {
@@ -148,7 +152,7 @@ fn validate_at(
                 for item in items {
                     let mut trial = ValidationReport::ok();
                     let mut trial_seen = HashSet::new();
-                    validate_at(item, value, root, path, depth + 1, &mut trial_seen, &mut trial);
+                    validate_at(item, value, root, path, depth + 1, &mut trial_seen, &mut trial, locale);
                     if trial.valid {
                         matches += 1;
                     }
@@ -156,47 +160,53 @@ fn validate_at(
                 if matches != 1 {
                     report
                         .errors
-                        .push(format!("{path}: oneOf 命中 {matches} 个分支（应恰好 1 个）"));
+                        .push(i18n::translate_at(locale, "schema.one_of", &[("path", path.to_string()), ("matches", matches.to_string())]));
                 }
             }
             if let Some(not) = object.get("not") {
                 let mut trial = ValidationReport::ok();
                 let mut trial_seen = HashSet::new();
-                validate_at(not, value, root, path, depth + 1, &mut trial_seen, &mut trial);
+                validate_at(not, value, root, path, depth + 1, &mut trial_seen, &mut trial, locale);
                 if trial.valid {
-                    report.errors.push(format!("{path}: 不应满足 not"));
+                    report.errors.push(i18n::translate_at(locale, "schema.not_matched", &[("path", path.to_string())]));
                 }
             }
 
             if let Some(number) = value.as_f64() {
-                validate_number(object, number, path, report);
+                validate_number(object, number, path, report, locale);
             }
             if let Some(text) = value.as_str() {
-                validate_string(object, text, path, report);
+                validate_string(object, text, path, report, locale);
             }
             if let Some(array) = value.as_array() {
-                validate_array(object, array, root, path, depth, report);
+                validate_array(object, array, root, path, depth, report, locale);
             }
             if let Some(map) = value.as_object() {
-                validate_object(object, map, root, path, depth, seen, report);
+                validate_object(object, map, root, path, depth, seen, report, locale);
             }
         }
         _ => report
             .warnings
-            .push(format!("{path}: 非法 Schema 节点 {schema}")),
+            .push(i18n::translate_at(locale, "schema.invalid_node", &[("path", path.to_string()), ("schema", schema.to_string())])),
     }
 }
 
-fn validate_number(object: &Map<String, Value>, number: f64, path: &str, report: &mut ValidationReport) {
+fn validate_number(
+    object: &Map<String, Value>,
+    number: f64,
+    path: &str,
+    report: &mut ValidationReport,
+    locale: Locale,
+) {
     if let Some(min) = object.get("minimum").and_then(Value::as_f64)
         && number < min
     {
-        report.errors.push(format!("{path}: 小于 minimum {min}"));
+        report.errors.push(i18n::translate_at(locale, "schema.minimum", &[("path", path.to_string()), ("min", min.to_string())]));
     }
     if let Some(max) = object.get("maximum").and_then(Value::as_f64)
         && number > max
     {
-        report.errors.push(format!("{path}: 大于 maximum {max}"));
+        report.errors.push(i18n::translate_at(locale, "schema.maximum", &[("path", path.to_string()), ("max", max.to_string())]));
     }
     if let Some(min) = object.get("exclusiveMinimum") {
         match min {
@@ -206,7 +216,7 @@ fn validate_number(object: &Map<String, Value>, number: f64, path: &str, report:
                 {
                     report
                         .errors
-                        .push(format!("{path}: 应大于 exclusiveMinimum {bound}"));
+                        .push(i18n::translate_at(locale, "schema.exclusive_minimum", &[("path", path.to_string()), ("bound", bound.to_string())]));
                 }
             }
             Value::Bool(true) => {
@@ -215,7 +225,7 @@ fn validate_number(object: &Map<String, Value>, number: f64, path: &str, report:
                 {
                     report
                         .errors
-                        .push(format!("{path}: 应大于 minimum {bound}"));
+                        .push(i18n::translate_at(locale, "schema.minimum_strict", &[("path", path.to_string()), ("bound", bound.to_string())]));
                 }
             }
             _ => {}
@@ -229,7 +239,7 @@ fn validate_number(object: &Map<String, Value>, number: f64, path: &str, report:
                 {
                     report
                         .errors
-                        .push(format!("{path}: 应小于 exclusiveMaximum {bound}"));
+                        .push(i18n::translate_at(locale, "schema.exclusive_maximum", &[("path", path.to_string()), ("bound", bound.to_string())]));
                 }
             }
             Value::Bool(true) => {
@@ -238,7 +248,7 @@ fn validate_number(object: &Map<String, Value>, number: f64, path: &str, report:
                 {
                     report
                         .errors
-                        .push(format!("{path}: 应小于 maximum {bound}"));
+                        .push(i18n::translate_at(locale, "schema.maximum_strict", &[("path", path.to_string()), ("bound", bound.to_string())]));
                 }
             }
             _ => {}
@@ -251,22 +261,28 @@ fn validate_number(object: &Map<String, Value>, number: f64, path: &str, report:
         if (quotient - quotient.round()).abs() > 1e-9 {
             report
                 .errors
-                .push(format!("{path}: 不是 multipleOf {multiple}"));
+                .push(i18n::translate_at(locale, "schema.multiple_of", &[("path", path.to_string()), ("multiple", multiple.to_string())]));
         }
     }
 }
 
-fn validate_string(object: &Map<String, Value>, text: &str, path: &str, report: &mut ValidationReport) {
+fn validate_string(
+    object: &Map<String, Value>,
+    text: &str,
+    path: &str,
+    report: &mut ValidationReport,
+    locale: Locale,
+) {
     let length = text.chars().count() as u64;
     if let Some(min) = object.get("minLength").and_then(Value::as_u64)
         && length < min
     {
-        report.errors.push(format!("{path}: 长度小于 minLength {min}"));
+        report.errors.push(i18n::translate_at(locale, "schema.min_length", &[("path", path.to_string()), ("min", min.to_string())]));
     }
     if let Some(max) = object.get("maxLength").and_then(Value::as_u64)
         && length > max
     {
-        report.errors.push(format!("{path}: 长度大于 maxLength {max}"));
+        report.errors.push(i18n::translate_at(locale, "schema.max_length", &[("path", path.to_string()), ("max", max.to_string())]));
     }
     if let Some(pattern) = object.get("pattern").and_then(Value::as_str) {
         match Regex::new(pattern) {
@@ -274,12 +290,12 @@ fn validate_string(object: &Map<String, Value>, text: &str, path: &str, report: 
                 if !regex.is_match(text) {
                     report
                         .errors
-                        .push(format!("{path}: 不匹配 pattern {pattern}"));
+                        .push(i18n::translate_at(locale, "schema.pattern", &[("path", path.to_string()), ("pattern", pattern.to_string())]));
                 }
             }
             Err(_) => report
                 .warnings
-                .push(format!("{path}: 非法 pattern，跳过校验")),
+                .push(i18n::translate_at(locale, "schema.invalid_pattern", &[("path", path.to_string())])),
         }
     }
     if let Some(format) = object.get("format").and_then(Value::as_str)
@@ -288,7 +304,7 @@ fn validate_string(object: &Map<String, Value>, text: &str, path: &str, report: 
         // format 在多数 MCP 服务端不强制，按 warning 处理。
         report
             .warnings
-            .push(format!("{path}: 不匹配 format {format}"));
+            .push(i18n::translate_at(locale, "schema.format", &[("path", path.to_string()), ("format", format.to_string())]));
     }
 }
 
@@ -299,23 +315,24 @@ fn validate_array(
     path: &str,
     depth: usize,
     report: &mut ValidationReport,
+    locale: Locale,
 ) {
     if let Some(min) = object.get("minItems").and_then(Value::as_u64)
         && (array.len() as u64) < min
     {
-        report.errors.push(format!("{path}: 项数小于 minItems {min}"));
+        report.errors.push(i18n::translate_at(locale, "schema.min_items", &[("path", path.to_string()), ("min", min.to_string())]));
     }
     if let Some(max) = object.get("maxItems").and_then(Value::as_u64)
         && (array.len() as u64) > max
     {
-        report.errors.push(format!("{path}: 项数大于 maxItems {max}"));
+        report.errors.push(i18n::translate_at(locale, "schema.max_items", &[("path", path.to_string()), ("max", max.to_string())]));
     }
     if object.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
         let mut seen = HashSet::new();
         for item in array {
             let key = super::contract::canonical_json(item);
             if !seen.insert(key) {
-                report.errors.push(format!("{path}: uniqueItems 存在重复项"));
+                report.errors.push(i18n::translate_at(locale, "schema.unique_items", &[("path", path.to_string())]));
                 break;
             }
         }
@@ -333,6 +350,7 @@ fn validate_array(
                         depth + 1,
                         &mut seen,
                         report,
+                        locale,
                     );
                 }
             }
@@ -349,6 +367,7 @@ fn validate_array(
                         depth + 1,
                         &mut seen,
                         report,
+                        locale,
                     );
                 }
             }
@@ -357,6 +376,7 @@ fn validate_array(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_object(
     object: &Map<String, Value>,
     map: &Map<String, Value>,
@@ -365,13 +385,14 @@ fn validate_object(
     depth: usize,
     seen: &mut HashSet<String>,
     report: &mut ValidationReport,
+    locale: Locale,
 ) {
     if let Some(required) = object.get("required").and_then(Value::as_array) {
         for key in required.iter().filter_map(Value::as_str) {
             if !map.contains_key(key) {
                 report
                     .errors
-                    .push(format!("{path}: 缺少必填字段 {key}"));
+                    .push(i18n::translate_at(locale, "schema.required", &[("path", path.to_string()), ("key", key.to_string())]));
             }
         }
     }
@@ -386,6 +407,7 @@ fn validate_object(
                     depth + 1,
                     seen,
                     report,
+                    locale,
                 );
             }
         }
@@ -401,7 +423,7 @@ fn validate_object(
                 if !known.contains(key) {
                     report
                         .errors
-                        .push(format!("{path}: 不允许额外字段 {key}"));
+                        .push(i18n::translate_at(locale, "schema.additional", &[("path", path.to_string()), ("key", key.to_string())]));
                 }
             }
         }
@@ -422,6 +444,7 @@ fn validate_object(
                             depth + 1,
                             seen,
                             report,
+                    locale,
                         );
                     }
                 }
@@ -487,15 +510,17 @@ pub struct ValueGenerator {
     pub max_depth: usize,
     pub seed: u64,
     pub warnings: Vec<String>,
+    pub locale: Locale,
 }
 
 impl ValueGenerator {
-    pub fn new(include_optional: bool, seed: u64) -> Self {
+    pub fn new(include_optional: bool, seed: u64, locale: Locale) -> Self {
         Self {
             include_optional,
             max_depth: 4,
             seed,
             warnings: Vec::new(),
+            locale,
         }
     }
 
@@ -513,7 +538,7 @@ impl ValueGenerator {
                             .and_then(|target| self.value(target, root, depth + 1));
                     }
                     self.warnings
-                        .push(format!("不支持远程 $ref {reference}，使用 null"));
+                        .push(i18n::translate_at(self.locale, "schema.remote_ref_null", &[("reference", reference.to_string())]));
                     return Some(Value::Null);
                 }
                 if let Some(value) = object.get("const") {
@@ -579,7 +604,7 @@ impl ValueGenerator {
                     Some("boolean") => Some(Value::Bool(true)),
                     Some("null") => Some(Value::Null),
                     Some(other) => {
-                        self.warnings.push(format!("未知类型 {other}，使用 null"));
+                        self.warnings.push(i18n::translate_at(self.locale, "schema.unknown_type", &[("other", other.to_string())]));
                         Some(Value::Null)
                     }
                 }
@@ -652,7 +677,7 @@ impl ValueGenerator {
         }
         if object.contains_key("pattern") {
             self.warnings
-                .push("pattern 字段无法可靠构造样例，使用 test".to_string());
+                .push(i18n::translate_at(self.locale, "schema.pattern_sample", &[]));
         }
         let min = object.get("minLength").and_then(Value::as_u64).unwrap_or(0) as usize;
         let max = object
@@ -693,8 +718,8 @@ impl ValueGenerator {
 }
 
 /// 生成一个正向参数值；失败时返回空对象并记录 warning。
-pub fn generate_positive(schema: &Value, seed: u64) -> (Value, Vec<String>) {
-    let mut generator = ValueGenerator::new(false, seed);
+pub fn generate_positive(schema: &Value, seed: u64, locale: Locale) -> (Value, Vec<String>) {
+    let mut generator = ValueGenerator::new(false, seed, locale);
     let value = generator
         .value(schema, schema, 0)
         .unwrap_or_else(|| json!({}));
@@ -702,8 +727,12 @@ pub fn generate_positive(schema: &Value, seed: u64) -> (Value, Vec<String>) {
 }
 
 /// 生成包含全部可选字段的参数值。
-pub fn generate_with_optional(schema: &Value, seed: u64) -> Option<(Value, Vec<String>)> {
-    let mut generator = ValueGenerator::new(true, seed);
+pub fn generate_with_optional(
+    schema: &Value,
+    seed: u64,
+    locale: Locale,
+) -> Option<(Value, Vec<String>)> {
+    let mut generator = ValueGenerator::new(true, seed, locale);
     let value = generator.value(schema, schema, 0)?;
     Some((value, generator.warnings))
 }
@@ -725,11 +754,11 @@ mod tests {
             },
             "additionalProperties": false
         });
-        assert!(validate(&schema, &json!({"name": "ok", "age": 1})).valid);
-        assert!(!validate(&schema, &json!({"name": "o", "age": 1})).valid);
-        assert!(!validate(&schema, &json!({"name": "ok", "age": 121})).valid);
-        assert!(!validate(&schema, &json!({"name": "ok", "age": 1, "x": 1})).valid);
-        assert!(!validate(&schema, &json!({"name": "ok", "age": 1, "tag": "c"})).valid);
+        assert!(validate(&schema, &json!({"name": "ok", "age": 1}), Locale::ZhCn).valid);
+        assert!(!validate(&schema, &json!({"name": "o", "age": 1}), Locale::ZhCn).valid);
+        assert!(!validate(&schema, &json!({"name": "ok", "age": 121}), Locale::ZhCn).valid);
+        assert!(!validate(&schema, &json!({"name": "ok", "age": 1, "x": 1}), Locale::ZhCn).valid);
+        assert!(!validate(&schema, &json!({"name": "ok", "age": 1, "tag": "c"}), Locale::ZhCn).valid);
     }
 
     #[test]
@@ -740,8 +769,8 @@ mod tests {
             "properties": {"name": {"$ref": "#/definitions/name"}},
             "required": ["name"]
         });
-        assert!(validate(&schema, &json!({"name": "x"})).valid);
-        assert!(!validate(&schema, &json!({"name": ""})).valid);
+        assert!(validate(&schema, &json!({"name": "x"}), Locale::ZhCn).valid);
+        assert!(!validate(&schema, &json!({"name": ""}), Locale::ZhCn).valid);
     }
 
     #[test]
@@ -754,16 +783,16 @@ mod tests {
                 "count": {"type": "integer", "minimum": 2, "maximum": 10}
             }
         });
-        let (value, _) = generate_positive(&schema, 1);
+        let (value, _) = generate_positive(&schema, 1, Locale::ZhCn);
         assert_eq!(value, json!({"name": "test"}));
-        let (value, _) = generate_with_optional(&schema, 1).expect("生成失败");
+        let (value, _) = generate_with_optional(&schema, 1, Locale::ZhCn).expect("生成失败");
         assert_eq!(value["count"], 2);
     }
 
     #[test]
     fn format_and_pattern_are_best_effort() {
         let schema = json!({"type": "string", "format": "email", "pattern": "^.+@.+$"});
-        let (value, _) = generate_positive(&schema, 1);
-        assert!(validate(&schema, &value).valid);
+        let (value, _) = generate_positive(&schema, 1, Locale::ZhCn);
+        assert!(validate(&schema, &value, Locale::ZhCn).valid);
     }
 }

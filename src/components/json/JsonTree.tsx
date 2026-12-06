@@ -9,6 +9,7 @@
 import JsonView from "react18-json-view";
 import "react18-json-view/src/style.css";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../../i18n";
 import {
   collectMatches,
   formatJsonPath,
@@ -62,6 +63,7 @@ export function JsonTree({
   className = "",
   fill = false,
 }: JsonTreeProps) {
+  const { t } = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<HoverInfo | null>(null);
   const [copied, setCopied] = useState<"value" | "path" | null>(null);
@@ -223,14 +225,14 @@ export function JsonTree({
             className="shrink-0 rounded border border-slate-200 px-1 py-0.5 text-slate-600 hover:bg-slate-50"
             onClick={() => void copy("value")}
           >
-            {copied === "value" ? "已复制" : "复值"}
+            {copied === "value" ? t("jsonView.copied") : t("jsonView.copyValue")}
           </button>
           <button
             type="button"
             className="shrink-0 rounded border border-slate-200 px-1 py-0.5 text-slate-600 hover:bg-slate-50"
             onClick={() => void copy("path")}
           >
-            {copied === "path" ? "已复制" : "复径"}
+            {copied === "path" ? t("jsonView.copied") : t("jsonView.copyPath")}
           </button>
         </div>
       ) : null}

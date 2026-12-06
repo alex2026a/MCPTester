@@ -11,6 +11,7 @@ use serde_json::json;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use crate::i18n::Locale;
 use crate::mcp::connection::{CallOptions, ConnectionHandle};
 use crate::mcp::error::CallError;
 use crate::mcp::input::RejectInputHandler;
@@ -24,11 +25,14 @@ use super::models::{
     LoadCallStatus, LoadCaseSnapshot, LoadErrorSample, LoadProfile, LoadRunControl, LoadRunStatus,
     LoadSeriesPoint, LoadSummary, LoadTick, MAX_SERIES_POINTS,
 };
+use super::schedule::{build_schedule, target_at, total_duration_ms};
 use super::session::LoadSessionFactory;
 use super::validate::pick_operation;
 
 /// 事件出口：P0 不依赖 Tauri；P1 用 AppHandle 包一层。
 pub type LoadEventSink = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
+const SCHEDULE_TICK_MS: u64 = 200;
 
 pub struct LoadContext {
     pub run_id: String,
@@ -38,6 +42,7 @@ pub struct LoadContext {
     pub operations: Vec<LoadCaseSnapshot>,
     pub config: ServerConfig,
     pub oauth: Option<Arc<OAuthService>>,
+    pub locale: Locale,
     /// 可选事件出口；测试传 None。
     pub event_sink: Option<LoadEventSink>,
 }
@@ -81,6 +86,7 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
         context.config.clone(),
         &context.profile,
         context.oauth.clone(),
+        context.locale,
     ));
 
     // shared 模式由协调器创建唯一会话；worker 不负责断开。
@@ -111,6 +117,8 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
         None
     };
 
+    let run_started = Instant::now();
+
     let mut workers = JoinSet::new();
     for index in 0..max_vus {
         workers.spawn(run_worker(
@@ -126,7 +134,7 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
             Arc::clone(&control),
             Arc::clone(&sessions),
             Arc::clone(&connect_failures),
-            started,
+            run_started,
         ));
     }
 
@@ -142,33 +150,80 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
         Arc::clone(&control),
         Arc::clone(&connect_failures),
         context.event_sink.clone(),
-        started,
+        run_started,
     ));
 
-    // 阶段调度（阶段内目标固定）。
+    // 阶段调度：每 200ms 按时间表更新目标；阶段内可保持或线性爬坡。
+    let schedule = build_schedule(&context.profile.stages);
+    let total_ms = total_duration_ms(&schedule);
     let mut canceled = false;
-    for (index, stage) in context.profile.stages.iter().enumerate() {
+    let mut last_stage = u32::MAX;
+    let mut last_target = u32::MAX;
+    loop {
         if control.is_canceled() {
             canceled = true;
             break;
         }
-        stage_index.store(index as u32, Ordering::Relaxed);
-        target_tx.send_replace(stage.target_vus);
-        if wait_cancelable(
-            Duration::from_secs(stage.duration_secs.max(1)),
-            &control,
-        )
-        .await
-        {
+        let elapsed = run_started.elapsed().as_millis() as u64;
+        if elapsed >= total_ms {
+            break;
+        }
+        let (index, target) = target_at(&schedule, elapsed);
+        if index != last_stage {
+            stage_index.store(index, Ordering::Relaxed);
+            last_stage = index;
+        }
+        if target != last_target {
+            target_tx.send_replace(target);
+            last_target = target;
+        }
+        let boundary = schedule
+            .get(index as usize)
+            .map(|plan| plan.end_ms)
+            .unwrap_or(total_ms);
+        let wait_ms = boundary.saturating_sub(elapsed).clamp(1, SCHEDULE_TICK_MS);
+        if wait_cancelable(Duration::from_millis(wait_ms), &control).await {
             canceled = true;
             break;
         }
     }
+
+    // completed 夹到计划总时长；canceled 取取消时刻。stop 后冻结指标。
+    let stop_elapsed_ms = if canceled {
+        run_started.elapsed().as_millis() as u64
+    } else {
+        (run_started.elapsed().as_millis() as u64).min(total_ms)
+    };
+    metrics.freeze();
     if !canceled {
         stage_index.store(stage_count, Ordering::Relaxed);
         target_tx.send_replace(0);
     }
+    let stop_target = *target_rx.borrow();
+    let stop_active = active_vus.load(Ordering::Relaxed);
+    let stop_stage = stage_index.load(Ordering::Relaxed);
     stop_tx.send_replace(true);
+
+    // 先收 ticker 并过滤晚到点，再取 final snapshot/summary，最后才 drain。
+    let mut series = match tokio::time::timeout(Duration::from_secs(2), ticker).await {
+        Ok(Ok(series)) => series,
+        Ok(Err(_)) => Vec::new(),
+        Err(_) => Vec::new(),
+    };
+    series.retain(|point| point.at_ms < stop_elapsed_ms);
+    let (final_point, _) = metrics.snapshot(
+        stop_target,
+        stop_active,
+        stop_stage,
+        stop_elapsed_ms,
+    );
+    if series.len() >= MAX_SERIES_POINTS {
+        series.pop();
+    }
+    series.push(final_point);
+
+    let mut summary = metrics.summary(stop_elapsed_ms, max_vus);
+    summary.connect_failures = connect_failures.load(Ordering::Relaxed);
 
     // 先给 worker 5s 自然退出；超时后并行断开全部会话，再等 1s，最后 abort。
     if tokio::time::timeout(Duration::from_secs(5), drain_workers(&mut workers))
@@ -181,25 +236,6 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
         while workers.join_next().await.is_some() {}
     }
 
-    let mut series = match tokio::time::timeout(Duration::from_secs(2), ticker).await {
-        Ok(Ok(series)) => series,
-        Ok(Err(_)) => Vec::new(),
-        Err(_) => Vec::new(),
-    };
-
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    if series.len() < MAX_SERIES_POINTS {
-        let (point, _) = metrics.snapshot(
-            *target_rx.borrow(),
-            active_vus.load(Ordering::Relaxed),
-            stage_index.load(Ordering::Relaxed),
-            elapsed_ms,
-        );
-        series.push(point);
-    }
-
-    let mut summary = metrics.summary(elapsed_ms, max_vus);
-    summary.connect_failures = connect_failures.load(Ordering::Relaxed);
     drop(shared);
     disconnect_all(&sessions).await;
 
@@ -286,7 +322,12 @@ async fn run_worker(
                     connect_error_count += 1;
                     connect_failures.fetch_add(1, Ordering::Relaxed);
                     if connect_error_count >= 3 {
-                        wait_for_target_or_stop(&mut target_rx, &mut stop_rx, &control).await;
+                        // 失败后退避至少 1s，避免爬坡期间每 200ms 重试。
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                            _ = stop_rx.changed() => {}
+                            _ = control.canceled() => {}
+                        }
                         connect_error_count = 0;
                     } else {
                         let _ = wait_cancelable(Duration::from_millis(500), &control).await;
@@ -326,7 +367,6 @@ async fn run_worker(
         if think_ms > 0 {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(think_ms)) => {}
-                _ = target_rx.changed() => {}
                 _ = stop_rx.changed() => {}
                 _ = control.canceled() => {}
             }
@@ -372,18 +412,6 @@ async fn connect_with_cancel(
     tokio::select! {
         result = factory.connect(index) => result,
         _ = control.canceled() => Err("canceled".to_string()),
-    }
-}
-
-async fn wait_for_target_or_stop(
-    target_rx: &mut watch::Receiver<u32>,
-    stop_rx: &mut watch::Receiver<bool>,
-    control: &LoadRunControl,
-) {
-    tokio::select! {
-        _ = target_rx.changed() => {}
-        _ = stop_rx.changed() => {}
-        _ = control.canceled() => {}
     }
 }
 
@@ -441,6 +469,9 @@ async fn ticker_task(
     loop {
         tokio::select! {
             _ = interval.tick() => {
+                if *stop_rx.borrow() {
+                    return series;
+                }
                 let at_ms = started.elapsed().as_millis() as u64;
                 let target = *target_rx.borrow();
                 let active = active_vus.load(Ordering::Relaxed);

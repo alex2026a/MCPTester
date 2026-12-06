@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::i18n;
 use crate::mcp::models::{
     CallFrames, CallMethod, CallOrigin, CallRecord, CallRecordSummary, CallRounds, CallStatus,
     TransportKind,
@@ -351,9 +352,9 @@ pub fn recent_params(
         let params_bytes = params_bytes.max(0) as u64;
         let (preview, param_count) = if params_bytes > 65_536 {
             (
-                format!(
-                    "参数较大（{} KB），点击加载",
-                    params_bytes.div_ceil(1024)
+                i18n::ta(
+                    "call_repo.large_params_preview",
+                    &[("kb", params_bytes.div_ceil(1024).to_string())],
                 ),
                 0,
             )
@@ -638,7 +639,7 @@ pub fn export_text(
         }
         records.push(value);
         if include_frames && frame_bytes > EXPORT_FRAMES_MAX_BYTES {
-            anyhow::bail!("包含原始帧的导出超过 50MB，请缩小筛选范围后重试");
+            anyhow::bail!(i18n::t("call_repo.export_frames_too_large"));
         }
     }
     let count = records.len() as u64;
@@ -777,7 +778,10 @@ fn parse_origin(value: &str) -> anyhow::Result<CallOrigin> {
     match value {
         "manual" => Ok(CallOrigin::Manual),
         "test" => Ok(CallOrigin::Test),
-        other => anyhow::bail!("未知调用来源：{other}"),
+        other => anyhow::bail!(i18n::ta(
+            "call_repo.unknown_origin",
+            &[("value", other.to_string())],
+        )),
     }
 }
 
@@ -787,7 +791,10 @@ fn parse_method(value: &str) -> anyhow::Result<CallMethod> {
         "resources_read" => CallMethod::ResourcesRead,
         "prompts_get" => CallMethod::PromptsGet,
         "probe" => CallMethod::Probe,
-        other => anyhow::bail!("未知 method：{other}"),
+        other => anyhow::bail!(i18n::ta(
+            "call_repo.unknown_method",
+            &[("value", other.to_string())],
+        )),
     })
 }
 
@@ -796,7 +803,10 @@ fn parse_status(value: &str) -> anyhow::Result<CallStatus> {
         "ok" => CallStatus::Ok,
         "error" => CallStatus::Error,
         "canceled" => CallStatus::Canceled,
-        other => anyhow::bail!("未知 status：{other}"),
+        other => anyhow::bail!(i18n::ta(
+            "call_repo.unknown_status",
+            &[("value", other.to_string())],
+        )),
     })
 }
 
@@ -805,7 +815,10 @@ fn parse_transport(value: &str) -> anyhow::Result<TransportKind> {
         "stdio" => TransportKind::Stdio,
         "streamable_http" => TransportKind::StreamableHttp,
         "sse" => TransportKind::Sse,
-        other => anyhow::bail!("未知 transport：{other}"),
+        other => anyhow::bail!(i18n::ta(
+            "call_repo.unknown_transport",
+            &[("value", other.to_string())],
+        )),
     })
 }
 

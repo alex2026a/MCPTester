@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hdrhistogram::Histogram;
 
@@ -55,6 +56,8 @@ struct MetricsInner {
 
 pub struct LoadMetrics {
     inner: Mutex<MetricsInner>,
+    /// stop 后冻结累计指标，保证 final summary/inflight 是 stop 时刻口径。
+    closed: AtomicBool,
 }
 
 impl Default for LoadMetrics {
@@ -84,16 +87,32 @@ impl LoadMetrics {
                 last_at_ms: 0,
                 last_success_ms: None,
             }),
+            closed: AtomicBool::new(false),
         }
     }
 
+    /// stop 后冻结：begin/end/record 不再改变指标，snapshot/summary 仍可读。
+    pub fn freeze(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
     pub fn begin_call(&self) {
+        if self.is_closed() {
+            return;
+        }
         let mut inner = self.inner.lock().expect("压测指标锁异常");
         inner.started += 1;
         inner.inflight += 1;
     }
 
     pub fn end_call(&self) {
+        if self.is_closed() {
+            return;
+        }
         let mut inner = self.inner.lock().expect("压测指标锁异常");
         inner.inflight = inner.inflight.saturating_sub(1);
     }
@@ -108,6 +127,9 @@ impl LoadMetrics {
         message: Option<String>,
         at_ms: u64,
     ) {
+        if self.is_closed() {
+            return;
+        }
         let duration_ms = duration_ms.min(MAX_HIST_MS);
         let mut inner = self.inner.lock().expect("压测指标锁异常");
         inner.completed += 1;
@@ -513,6 +535,28 @@ mod tests {
         assert_eq!(summary.operations.len(), 1);
         assert_eq!(summary.operations[0].eligible, 10);
         assert_eq!(metrics.all_errors().len(), 1);
+    }
+
+    #[test]
+    fn freeze_stops_begin_end_and_record() {
+        let metrics = LoadMetrics::new();
+        metrics.begin_call();
+        metrics.record(&op(), LoadCallStatus::Ok, 10, 0, None, 10);
+        metrics.end_call();
+
+        metrics.begin_call();
+        metrics.freeze();
+        metrics.end_call();
+        metrics.begin_call();
+        metrics.record(&op(), LoadCallStatus::Ok, 20, 0, None, 20);
+
+        let summary = metrics.summary(1000, 1);
+        assert_eq!(summary.total, 1);
+        assert_eq!(summary.inflight_at_end, 1);
+
+        let (point, _) = metrics.snapshot(0, 0, 0, 1000);
+        assert_eq!(point.completed_delta, 1);
+        assert_eq!(point.eligible_delta, 1);
     }
 
     #[test]

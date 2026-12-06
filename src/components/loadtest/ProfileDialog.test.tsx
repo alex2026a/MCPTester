@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { ProfileDialog } from "./ProfileDialog";
 import type { LoadPreview, LoadProfile } from "../../types/loadtest";
 import type { TestCase, TestRisk } from "../../types/testing";
+
+vi.mock("@tauri-apps/plugin-dialog", async () => {
+  const actual = await vi.importActual<
+    typeof import("@tauri-apps/plugin-dialog")
+  >("@tauri-apps/plugin-dialog");
+  return { ...actual, ask: vi.fn().mockResolvedValue(true) };
+});
 
 const invokeMock = vi.mocked(invoke);
 
@@ -100,7 +108,7 @@ function profileFor(cases: TestCase[]): LoadProfile {
   return {
     name: "回归套件 压测",
     session_mode: "per_vu",
-    stages: [{ duration_secs: 60, target_vus: 10 }],
+    stages: [{ duration_secs: 60, target_vus: 10, ramp_secs: 0 }],
     think_time_min_ms: 0,
     think_time_max_ms: 0,
     timeout_secs: 30,
@@ -147,14 +155,12 @@ function renderDialog(
 }
 
 function startPayload():
-  | { profile: LoadProfile; confirmProduction: boolean }
-  | undefined {
+  { profile: LoadProfile; confirmProduction: boolean } | undefined {
   const call = invokeMock.mock.calls.find(
     ([command]) => command === "start_load_test",
   );
   return call?.[1] as
-    | { profile: LoadProfile; confirmProduction: boolean }
-    | undefined;
+    { profile: LoadProfile; confirmProduction: boolean } | undefined;
 }
 
 function previewCalls(): number {
@@ -169,6 +175,18 @@ function percentInput(name: string): HTMLElement {
 
 function weightInput(name: string): HTMLElement {
   return screen.getByLabelText(`用例 ${name} 的权重`);
+}
+
+function stageDurationInput(index: number): HTMLElement {
+  return screen.getByLabelText(`第 ${index} 阶段时长秒数`);
+}
+
+function stageTargetInput(index: number): HTMLElement {
+  return screen.getByLabelText(`第 ${index} 阶段目标 VU`);
+}
+
+function stageRampInput(index: number): HTMLElement {
+  return screen.getByLabelText(`第 ${index} 阶段爬坡秒数`);
 }
 
 function startButton(): HTMLElement {
@@ -193,6 +211,8 @@ async function setWeight(name: string, value: string) {
 
 beforeEach(() => {
   invokeMock.mockReset();
+  vi.mocked(ask).mockReset();
+  vi.mocked(ask).mockResolvedValue(true);
   currentCases = [];
   riskOverrides = {};
   previewFailures = 0;
@@ -259,7 +279,9 @@ describe("ProfileDialog 操作调用占比", () => {
     await setPercent("echo-1", "70");
     await setPercent("echo-2", "30");
     await userEvent.tab();
-    await waitFor(() => expect(screen.getByText("合计 100.0%")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("合计 100.0%")).toBeInTheDocument(),
+    );
     expect(percentInput("echo-1")).toHaveValue("70.0");
     expect(percentInput("echo-2")).toHaveValue("30.0");
 
@@ -317,17 +339,13 @@ describe("ProfileDialog 操作调用占比", () => {
 
     await setPercent("echo-1", "100.5");
     await waitFor(() =>
-      expect(
-        screen.getByText(/必须在 0.1%–100.0%/),
-      ).toBeInTheDocument(),
+      expect(screen.getByText(/必须在 0.1%–100.0%/)).toBeInTheDocument(),
     );
     expect(startButton()).toBeDisabled();
 
     await setPercent("echo-1", "5000");
     await waitFor(() =>
-      expect(
-        screen.getByText(/必须在 0.1%–100.0%/),
-      ).toBeInTheDocument(),
+      expect(screen.getByText(/必须在 0.1%–100.0%/)).toBeInTheDocument(),
     );
     expect(startButton()).toBeDisabled();
   });
@@ -338,9 +356,7 @@ describe("ProfileDialog 操作调用占比", () => {
 
     await userEvent.clear(percentInput("echo-1"));
     await waitFor(() =>
-      expect(
-        screen.getByText(/必须在 0.1%–100.0%/),
-      ).toBeInTheDocument(),
+      expect(screen.getByText(/必须在 0.1%–100.0%/)).toBeInTheDocument(),
     );
     expect(startButton()).toBeDisabled();
 
@@ -381,11 +397,15 @@ describe("ProfileDialog 操作调用占比", () => {
     );
 
     await userEvent.click(screen.getByRole("button", { name: "权重" }));
-    expect(await screen.findByLabelText("用例 echo-1 的权重")).toHaveValue("700");
+    expect(await screen.findByLabelText("用例 echo-1 的权重")).toHaveValue(
+      "700",
+    );
     expect(weightInput("echo-2")).toHaveValue("300");
 
     await userEvent.click(screen.getByRole("button", { name: "百分比" }));
-    expect(await screen.findByLabelText("用例 echo-1 的占比")).toHaveValue("70.0");
+    expect(await screen.findByLabelText("用例 echo-1 的占比")).toHaveValue(
+      "70.0",
+    );
     expect(percentInput("echo-2")).toHaveValue("30.0");
   });
 
@@ -419,12 +439,12 @@ describe("ProfileDialog 操作调用占比", () => {
     await setWeight("echo-1", "0");
     await setWeight("echo-2", "1000");
 
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirmSpy = vi.mocked(ask).mockResolvedValue(false);
     await userEvent.click(screen.getByRole("button", { name: "百分比" }));
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     expect(weightInput("echo-1")).toBeInTheDocument();
 
-    confirmSpy.mockReturnValue(true);
+    confirmSpy.mockResolvedValue(true);
     await userEvent.click(screen.getByRole("button", { name: "百分比" }));
     await waitFor(() => expect(percentInput("echo-1")).toHaveValue("0.1"));
     expect(percentInput("echo-2")).toHaveValue("99.9");
@@ -438,7 +458,7 @@ describe("ProfileDialog 操作调用占比", () => {
     await setWeight("echo-1", "1");
     await setWeight("echo-2", "4999");
 
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirmSpy = vi.mocked(ask).mockResolvedValue(true);
     await userEvent.click(screen.getByRole("button", { name: "百分比" }));
     expect(confirmSpy).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(percentInput("echo-1")).toHaveValue("0.1"));
@@ -480,9 +500,7 @@ describe("ProfileDialog 操作调用占比", () => {
     await waitForStartEnabled();
 
     previewFailures = 1;
-    await userEvent.click(
-      screen.getByRole("button", { name: "重新评估风险" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "重新评估风险" }));
     await waitFor(() =>
       expect(screen.getByText(/风险评估失败/)).toBeInTheDocument(),
     );
@@ -559,9 +577,95 @@ describe("ProfileDialog 操作调用占比", () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(previewCalls()).toBe(before);
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "重新评估风险" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "重新评估风险" }));
     await waitFor(() => expect(previewCalls()).toBe(before + 1));
+  });
+});
+
+describe("ProfileDialog 阶段爬坡", () => {
+  it("默认 ramp=0，预览存在，payload 带 ramp_secs", async () => {
+    renderDialog([makeCase("case-1", "echo-1")]);
+    await waitForStartEnabled();
+
+    expect(stageRampInput(1)).toHaveValue(0);
+    expect(screen.getByTestId("stage-profile-chart")).toBeInTheDocument();
+
+    await userEvent.click(startButton());
+    await waitFor(() => expect(startPayload()).toBeDefined());
+    expect(startPayload()?.profile.stages).toEqual([
+      { duration_secs: 60, target_vus: 10, ramp_secs: 0 },
+    ]);
+  });
+
+  it("修改爬坡后 payload 使用新值", async () => {
+    renderDialog([makeCase("case-1", "echo-1")]);
+    await waitForStartEnabled();
+
+    await userEvent.clear(stageRampInput(1));
+    await userEvent.type(stageRampInput(1), "10");
+    await waitForStartEnabled();
+
+    await userEvent.click(startButton());
+    await waitFor(() => expect(startPayload()).toBeDefined());
+    expect(startPayload()?.profile.stages[0].ramp_secs).toBe(10);
+  });
+
+  it("ramp 超过时长时禁用开始", async () => {
+    renderDialog([makeCase("case-1", "echo-1")]);
+    await waitForStartEnabled();
+
+    await userEvent.clear(stageRampInput(1));
+    await userEvent.type(stageRampInput(1), "61");
+    await waitFor(() =>
+      expect(
+        screen.getByText(/第 1 阶段爬坡必须是 0–60 秒的整数/),
+      ).toBeInTheDocument(),
+    );
+    expect(startButton()).toBeDisabled();
+  });
+
+  it("时长改小时夹住已有 ramp", async () => {
+    renderDialog([makeCase("case-1", "echo-1")]);
+    await waitForStartEnabled();
+
+    await userEvent.clear(stageRampInput(1));
+    await userEvent.type(stageRampInput(1), "30");
+    await waitForStartEnabled();
+
+    await userEvent.clear(stageDurationInput(1));
+    await userEvent.type(stageDurationInput(1), "10");
+    await userEvent.tab();
+    await waitForStartEnabled();
+
+    expect(stageRampInput(1)).toHaveValue(10);
+  });
+
+  it("负数和小数 ramp 被本地拒绝", async () => {
+    renderDialog([makeCase("case-1", "echo-1")]);
+    await waitForStartEnabled();
+
+    fireEvent.change(stageRampInput(1), { target: { value: "-1" } });
+    await waitFor(() =>
+      expect(screen.getByText(/爬坡必须是 0–60 秒的整数/)).toBeInTheDocument(),
+    );
+    expect(startButton()).toBeDisabled();
+
+    fireEvent.change(stageRampInput(1), { target: { value: "1.5" } });
+    await waitFor(() =>
+      expect(screen.getByText(/爬坡必须是 0–60 秒的整数/)).toBeInTheDocument(),
+    );
+    expect(startButton()).toBeDisabled();
+  });
+
+  it("新阶段继承上一阶段目标 VU", async () => {
+    renderDialog([makeCase("case-1", "echo-1")]);
+    await waitForStartEnabled();
+
+    await userEvent.clear(stageTargetInput(1));
+    await userEvent.type(stageTargetInput(1), "7");
+    await userEvent.click(screen.getByRole("button", { name: "添加阶段" }));
+
+    expect(stageTargetInput(2)).toHaveValue(7);
+    expect(stageRampInput(2)).toHaveValue(0);
   });
 });

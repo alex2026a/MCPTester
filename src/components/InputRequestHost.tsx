@@ -8,11 +8,13 @@
 
 import { useEffect } from "react";
 import { cancelInput, listPendingInputs, listenInputEvents, respondInput } from "../api/input";
+import { useT } from "../i18n";
 import { InputRequestDialog } from "./InputRequestDialog";
 import { useInputRequests } from "../stores/inputRequests";
 import type { InputAnswer } from "../types/input";
 
 export function InputRequestHost() {
+  const { t } = useT();
   const pending = useInputRequests((state) => state.pending);
   const activeId = useInputRequests((state) => state.activeId);
   const open = useInputRequests((state) => state.open);
@@ -75,7 +77,7 @@ export function InputRequestHost() {
           className="fixed bottom-5 right-5 z-40 rounded-full bg-amber-600 px-4 py-2 text-xs font-medium text-white shadow-lg hover:bg-amber-500"
           onClick={() => restore(minimized[0].requestId)}
         >
-          待输入 {minimized.length}
+          {t("inputRequest.pendingBadge", { count: minimized.length })}
         </button>
       ) : null}
     </>

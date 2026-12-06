@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
 import { queryClient } from "./lib/queryClient";
+import { applyLocale } from "./stores/locale";
 
 const invokeMock = vi.mocked(invoke);
 
@@ -45,6 +46,17 @@ describe("App", () => {
     expect(screen.getByRole("link", { name: "设置" })).toBeInTheDocument();
 
     // 版本号经 get_app_info 展示
+    expect(await screen.findByText("v0.1.0")).toBeInTheDocument();
+  });
+
+  it("切换到英文后渲染英文导航", async () => {
+    applyLocale("en-US");
+    render(<App />);
+
+    expect(screen.getByText("MCP Tester")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Servers" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Explorer" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
     expect(await screen.findByText("v0.1.0")).toBeInTheDocument();
   });
 });

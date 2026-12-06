@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { createTestCases, updateTestCase } from "../../api/tests";
+import { translate, useT } from "../../i18n";
+import type { MessageKey } from "../../i18n/types";
 import { toast } from "../../stores/toast";
 import type {
   AssertionKind,
@@ -29,18 +31,19 @@ const METHODS: { value: TestMethod; label: string }[] = [
   { value: "prompts_get", label: "prompts/get" },
 ];
 
-const OUTCOMES: { value: TestOutcome; label: string }[] = [
-  { value: "success", label: "应成功" },
-  { value: "tool_error", label: "应返回工具错误" },
-  { value: "rpc_error", label: "应返回协议错误" },
-  { value: "rejected", label: "应被拒绝（工具/协议错误均可）" },
-  { value: "any", label: "仅观察（不判期望）" },
+const OUTCOMES: { value: TestOutcome; labelKey: MessageKey }[] = [
+  { value: "success", labelKey: "caseEditor.outcome.success" },
+  { value: "tool_error", labelKey: "caseEditor.outcome.toolError" },
+  { value: "rpc_error", labelKey: "caseEditor.outcome.rpcError" },
+  { value: "rejected", labelKey: "caseEditor.outcome.rejected" },
+  { value: "any", labelKey: "caseEditor.outcome.any" },
 ];
 
 const ASSERTION_EXAMPLE =
   '{"id":"a1","kind":"json_path","severity":"error","enabled":true,"path":"$.structuredContent.ok","op":"eq","expected":true,"ignore_paths":[]}';
 
 export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
+  const { t } = useT();
   const [name, setName] = useState(testCase?.name ?? "");
   const [description, setDescription] = useState(testCase?.description ?? "");
   const [method, setMethod] = useState<TestMethod>(
@@ -83,11 +86,14 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
       return created[0];
     },
     onSuccess: () => {
-      toast.success(testCase ? "用例已更新" : "用例已创建");
+      toast.success(
+        translate(testCase ? "caseEditor.updated" : "caseEditor.created"),
+      );
       onSaved();
       onClose();
     },
-    onError: (error) => toast.fromError(error, "保存用例失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("caseEditor.saveFailed")),
   });
 
   function buildDraft(): TestCaseDraft {
@@ -98,15 +104,23 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
     } catch (error) {
       // 错误信息已包含原始解析错误；保持 ES2020 目标，不使用 Error cause 选项。
       // eslint-disable-next-line preserve-caught-error
-      throw new Error(`参数 JSON 不合法：${String(error)}`);
+      throw new Error(
+        translate("caseEditor.argsJsonInvalid", { error: String(error) }),
+      );
     }
     try {
       const value = JSON.parse(assertionsText || "[]");
-      if (!Array.isArray(value)) throw new Error("断言必须是数组");
+      if (!Array.isArray(value)) {
+        throw new Error(translate("caseEditor.assertionsArrayRequired"));
+      }
       parsedAssertions = value as TestAssertion[];
     } catch (error) {
       // eslint-disable-next-line preserve-caught-error
-      throw new Error(`断言 JSON 不合法：${String(error)}`);
+      throw new Error(
+        translate("caseEditor.assertionsJsonInvalid", {
+          error: String(error),
+        }),
+      );
     }
     const expect: TestExpect = {
       outcome,
@@ -137,15 +151,15 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
   const argsInvalid = !isJson(argumentsText);
   const assertionsInvalid = !isJsonArray(assertionsText);
   const saveDisabledReason = save.isPending
-    ? "保存中…"
+    ? t("caseEditor.saving")
     : !name.trim()
-      ? "名称不能为空"
+      ? t("caseEditor.nameRequired")
       : !target.trim()
-        ? "目标不能为空"
+        ? t("caseEditor.targetRequired")
         : argsInvalid
-          ? "参数不是合法 JSON"
+          ? t("caseEditor.argsInvalid")
           : assertionsInvalid
-            ? "断言必须是合法 JSON 数组"
+            ? t("caseEditor.assertionsInvalid")
             : undefined;
 
   const activeInvalid =
@@ -153,7 +167,9 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
 
   return (
     <Modal
-      title={testCase ? "编辑用例" : "新建用例"}
+      title={
+        testCase ? t("caseEditor.editTitle") : t("caseEditor.newTitle")
+      }
       wide
       onClose={onClose}
       footer={
@@ -164,14 +180,14 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
               saveDisabledReason ? "text-red-600" : "text-slate-400"
             }`}
           >
-            {saveDisabledReason ?? "参数与断言校验通过"}
+            {saveDisabledReason ?? t("caseEditor.statusValid")}
           </span>
           <button
             type="button"
             className="rounded border border-slate-200 px-3 py-1.5 text-xs hover:bg-slate-50"
             onClick={onClose}
           >
-            取消
+            {t("caseEditor.cancel")}
           </button>
           <button
             type="button"
@@ -180,7 +196,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
             title={saveDisabledReason}
             onClick={() => save.mutate()}
           >
-            {save.isPending ? "保存中…" : "保存"}
+            {save.isPending ? t("caseEditor.saving") : t("caseEditor.save")}
           </button>
         </div>
       }
@@ -189,7 +205,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
         <div className="min-w-0 space-y-3">
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="col-span-2">
-              <Field label="名称">
+              <Field label={t("caseEditor.name")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={name}
@@ -198,16 +214,16 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
               </Field>
             </div>
             <div className="col-span-2">
-              <Field label="目标">
+              <Field label={t("caseEditor.target")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={target}
                   onChange={(event) => setTarget(event.target.value)}
-                  placeholder="工具名 / 资源 URI / 提示词名"
+                  placeholder={t("caseEditor.targetPlaceholder")}
                 />
               </Field>
             </div>
-            <Field label="方法">
+            <Field label={t("caseEditor.method")}>
               <select
                 className="w-full rounded border border-slate-200 px-2 py-1.5"
                 value={method}
@@ -222,7 +238,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
                 ))}
               </select>
             </Field>
-            <Field label="期望">
+            <Field label={t("caseEditor.expectation")}>
               <select
                 className="w-full rounded border border-slate-200 px-2 py-1.5"
                 value={outcome}
@@ -232,13 +248,13 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
               >
                 {OUTCOMES.map((item) => (
                   <option key={item.value} value={item.value}>
-                    {item.label}
+                    {t(item.labelKey)}
                   </option>
                 ))}
               </select>
             </Field>
             <div className="col-span-2">
-              <Field label="描述">
+              <Field label={t("caseEditor.description")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={description}
@@ -247,7 +263,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
               </Field>
             </div>
             <div className="col-span-2">
-              <Field label="标签（逗号分隔）">
+              <Field label={t("caseEditor.tags")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={tags}
@@ -255,7 +271,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
                 />
               </Field>
             </div>
-            <Field label="优先级">
+            <Field label={t("caseEditor.priority")}>
               <select
                 className="w-full rounded border border-slate-200 px-2 py-1.5"
                 value={priority}
@@ -268,31 +284,47 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
                 <option value="p2">P2</option>
               </select>
             </Field>
-            <Field label="风险">
+            <Field label={t("caseEditor.risk")}>
               <select
                 className="w-full rounded border border-slate-200 px-2 py-1.5"
                 value={risk}
                 onChange={(event) => setRisk(event.target.value as TestRisk)}
               >
-                <option value="read_only">只读</option>
-                <option value="write">写</option>
-                <option value="unknown">未知</option>
-                <option value="destructive">破坏性</option>
+                <option value="read_only">
+                  {t("caseEditor.riskValue.readOnly")}
+                </option>
+                <option value="write">{t("caseEditor.riskValue.write")}</option>
+                <option value="unknown">
+                  {t("caseEditor.riskValue.unknown")}
+                </option>
+                <option value="destructive">
+                  {t("caseEditor.riskValue.destructive")}
+                </option>
               </select>
             </Field>
           </div>
 
           <details className="rounded border border-slate-200 bg-slate-50/50">
             <summary className="cursor-pointer select-none px-3 py-1.5 text-xs font-medium text-slate-500">
-              高级执行设置
+              {t("caseEditor.advanced")}
               <span className="ml-2 font-normal text-[11px] text-slate-400">
-                超时{" "}
-                {timeoutSecs.trim() ? `${timeoutSecs} 秒` : "默认"} · 重试{" "}
-                {retryCount.trim() || "0"} 次 · {enabled ? "已启用" : "已停用"}
+                {t("caseEditor.timeoutValue", {
+                  value: timeoutSecs.trim()
+                    ? t("caseEditor.timeoutUnit", { value: timeoutSecs })
+                    : t("caseEditor.timeoutDefault"),
+                })}{" "}
+                ·{" "}
+                {t("caseEditor.retryValue", {
+                  value: retryCount.trim() || "0",
+                })}{" "}
+                ·{" "}
+                {enabled
+                  ? t("caseEditor.enabled")
+                  : t("caseEditor.disabled")}
               </span>
             </summary>
             <div className="grid grid-cols-2 gap-3 border-t border-slate-100 p-3 text-xs">
-              <Field label="超时（秒，可空）">
+              <Field label={t("caseEditor.timeoutLabel")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={timeoutSecs}
@@ -300,7 +332,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
                   inputMode="numeric"
                 />
               </Field>
-              <Field label="重试次数（仅环境错误）">
+              <Field label={t("caseEditor.retryLabel")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={retryCount}
@@ -314,7 +346,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
                   checked={enabled}
                   onChange={(event) => setEnabled(event.target.checked)}
                 />
-                启用
+                {t("caseEditor.enable")}
               </label>
               <label className="col-span-2 flex items-center gap-2 text-xs text-slate-600">
                 <input
@@ -322,7 +354,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
                   checked={acceptAsWarning}
                   onChange={(event) => setAcceptAsWarning(event.target.checked)}
                 />
-                负向被接受时仅警告
+                {t("caseEditor.acceptWarning")}
               </label>
             </div>
           </details>
@@ -340,7 +372,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
               }`}
               onClick={() => setEditorTab("arguments")}
             >
-              参数（JSON）
+              {t("caseEditor.argsTab")}
               {argsInvalid ? (
                 <span className="ml-1 text-red-400">!</span>
               ) : null}
@@ -355,7 +387,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
               }`}
               onClick={() => setEditorTab("assertions")}
             >
-              断言（JSON 数组）
+              {t("caseEditor.assertionsTab")}
               {assertionsInvalid ? (
                 <span className="ml-1 text-red-400">!</span>
               ) : null}
@@ -363,7 +395,9 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
           </div>
           <textarea
             aria-label={
-              editorTab === "arguments" ? "参数（JSON）" : "断言（JSON 数组）"
+              editorTab === "arguments"
+                ? t("caseEditor.argsTab")
+                : t("caseEditor.assertionsTab")
             }
             className={`h-[min(38vh,360px)] w-full resize-none rounded border px-2 py-1.5 font-mono text-xs ${
               activeInvalid ? "border-red-300" : "border-slate-200"
@@ -381,21 +415,21 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
             {activeInvalid ? (
               <p className="text-red-500">
                 {editorTab === "arguments"
-                  ? "参数不是合法 JSON"
-                  : "断言必须是合法 JSON 数组"}
+                  ? t("caseEditor.argsInvalid")
+                  : t("caseEditor.assertionsInvalid")}
               </p>
             ) : (
               <p className="text-slate-400">
                 {editorTab === "arguments"
-                  ? "参数按 JSON 对象校验，为空时等价于 {}。"
-                  : "断言必须是 JSON 数组，可展开下方示例。"}
+                  ? t("caseEditor.argsHint")
+                  : t("caseEditor.assertionsHint")}
               </p>
             )}
           </div>
           {editorTab === "assertions" ? (
             <details className="rounded border border-slate-200 bg-slate-50/50 text-[11px] text-slate-500">
               <summary className="cursor-pointer select-none px-2 py-1">
-                断言示例
+                {t("caseEditor.assertionExample")}
               </summary>
               <code className="block break-all border-t border-slate-100 px-2 py-1.5 font-mono text-[10px] text-slate-600">
                 {ASSERTION_EXAMPLE}
@@ -403,7 +437,7 @@ export function CaseEditor({ suiteId, testCase, onClose, onSaved }: Props) {
             </details>
           ) : (
             <p className="text-[11px] text-slate-400">
-              M1 使用 JSON 编辑；M3 将提供可视化断言编辑器。
+              {t("caseEditor.visualEditorHint")}
             </p>
           )}
         </div>

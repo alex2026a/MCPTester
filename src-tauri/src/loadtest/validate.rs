@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use crate::i18n::{self, Locale};
 use crate::mcp::models::TransportKind;
 use crate::testing::models::{TestCase, TestRisk};
 
@@ -16,31 +17,58 @@ pub fn validate_profile(
     profile: &LoadProfile,
     transport: &TransportKind,
     oauth: bool,
+    locale: Locale,
 ) -> Result<u32, String> {
     if profile.name.trim().is_empty() {
-        return Err("压测名称不能为空".to_string());
+        return Err(i18n::translate_at(locale, "loadtest.validate.name_required", &[]));
     }
     if profile.stages.is_empty() {
-        return Err("至少需要一个阶段".to_string());
+        return Err(i18n::translate_at(locale, "loadtest.validate.stage_required", &[]));
     }
     if profile.stages.len() > MAX_STAGES {
-        return Err(format!("阶段数不能超过 {MAX_STAGES}"));
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.too_many_stages",
+            &[("max", MAX_STAGES.to_string())],
+        ));
     }
     let mut total_secs = 0u64;
     for (index, stage) in profile.stages.iter().enumerate() {
         if stage.duration_secs == 0 || stage.duration_secs > MAX_STAGE_SECS {
-            return Err(format!(
-                "第 {} 阶段时长必须在 1..={MAX_STAGE_SECS} 秒",
-                index + 1
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.stage_duration",
+                &[
+                    ("index", (index + 1).to_string()),
+                    ("max", MAX_STAGE_SECS.to_string()),
+                ],
             ));
         }
         if stage.target_vus == 0 {
-            return Err(format!("第 {} 阶段目标 VU 必须大于 0", index + 1));
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.stage_vus",
+                &[("index", (index + 1).to_string())],
+            ));
+        }
+        if stage.ramp_secs > stage.duration_secs {
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.stage_ramp",
+                &[
+                    ("index", (index + 1).to_string()),
+                    ("max", stage.duration_secs.to_string()),
+                ],
+            ));
         }
         total_secs = total_secs.saturating_add(stage.duration_secs);
     }
     if total_secs > MAX_TOTAL_SECS {
-        return Err(format!("总时长不能超过 {MAX_TOTAL_SECS} 秒"));
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.total_duration",
+            &[("max", MAX_TOTAL_SECS.to_string())],
+        ));
     }
     let max_vus = profile.max_vus();
     let cap = max_vus_for(transport, profile.session_mode == LoadSessionMode::Shared, oauth);
@@ -50,47 +78,73 @@ pub fn validate_profile(
         } else {
             "per_vu"
         };
-        return Err(format!(
-            "{mode} 模式下该传输最大 {cap} VU（当前 {max_vus}）"
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.vu_cap",
+            &[
+                ("mode", mode.to_string()),
+                ("cap", cap.to_string()),
+                ("vus", max_vus.to_string()),
+            ],
         ));
     }
     if profile.think_time_min_ms > profile.think_time_max_ms {
-        return Err("think time 最小值不能大于最大值".to_string());
+        return Err(i18n::translate_at(locale, "loadtest.validate.think_order", &[]));
     }
     if profile.think_time_max_ms > MAX_THINK_MS {
-        return Err(format!("think time 不能超过 {MAX_THINK_MS}ms"));
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.think_max",
+            &[("max", MAX_THINK_MS.to_string())],
+        ));
     }
     if profile.timeout_secs == 0 || profile.timeout_secs > MAX_TIMEOUT_SECS {
-        return Err(format!("超时必须在 1..={MAX_TIMEOUT_SECS} 秒"));
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.timeout_range",
+            &[("max", MAX_TIMEOUT_SECS.to_string())],
+        ));
     }
     if profile.operations.is_empty() {
-        return Err("至少需要一个操作".to_string());
+        return Err(i18n::translate_at(locale, "loadtest.validate.operation_required", &[]));
     }
     if profile.operations.len() > MAX_OPERATIONS {
-        return Err(format!("操作数不能超过 {MAX_OPERATIONS}"));
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.too_many_operations",
+            &[("max", MAX_OPERATIONS.to_string())],
+        ));
     }
     let mut seen = HashSet::new();
     for operation in &profile.operations {
         if operation.case_id.trim().is_empty() {
-            return Err("操作缺少 case_id".to_string());
+            return Err(i18n::translate_at(locale, "loadtest.validate.case_id_missing", &[]));
         }
         if !seen.insert(operation.case_id.clone()) {
-            return Err(format!("操作重复：{}", operation.case_id));
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.duplicate_operation",
+                &[("id", operation.case_id.clone())],
+            ));
         }
         if operation.weight == 0 || operation.weight > MAX_WEIGHT {
-            return Err(format!(
-                "操作权重必须在 1..={MAX_WEIGHT}：{}",
-                operation.case_id
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.weight_range",
+                &[
+                    ("max", MAX_WEIGHT.to_string()),
+                    ("id", operation.case_id.clone()),
+                ],
             ));
         }
     }
     if let Some(rate) = profile.abort_error_rate
         && !(0.0..=1.0).contains(&rate)
     {
-        return Err("错误率中止阈值必须在 0..=1".to_string());
+        return Err(i18n::translate_at(locale, "loadtest.validate.abort_error_rate", &[]));
     }
     if profile.abort_p99_ms == Some(0) {
-        return Err("p99 中止阈值必须大于 0".to_string());
+        return Err(i18n::translate_at(locale, "loadtest.validate.abort_p99", &[]));
     }
     Ok(max_vus)
 }
@@ -203,6 +257,7 @@ mod tests {
             stages: vec![super::super::models::LoadStage {
                 duration_secs: 10,
                 target_vus: 2,
+                ramp_secs: 0,
             }],
             operations: vec![super::super::models::LoadOperation {
                 case_id: "c1".to_string(),
@@ -243,31 +298,37 @@ mod tests {
     #[test]
     fn validates_limits_and_transport_caps() {
         let mut p = profile();
-        assert!(validate_profile(&p, &TransportKind::Stdio, false).is_ok());
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_ok());
         p.stages[0].target_vus = 21;
-        assert!(validate_profile(&p, &TransportKind::Stdio, false).is_err());
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_err());
         p.stages[0].target_vus = 6;
-        assert!(validate_profile(&p, &TransportKind::StreamableHttp, true).is_err());
+        assert!(validate_profile(&p, &TransportKind::StreamableHttp, true, Locale::ZhCn).is_err());
         p.stages[0].target_vus = 100;
         p.session_mode = LoadSessionMode::Shared;
-        assert!(validate_profile(&p, &TransportKind::StreamableHttp, true).is_ok());
+        assert!(validate_profile(&p, &TransportKind::StreamableHttp, true, Locale::ZhCn).is_ok());
     }
 
     #[test]
     fn rejects_bad_profile_fields() {
         let mut p = profile();
         p.stages[0].duration_secs = 0;
-        assert!(validate_profile(&p, &TransportKind::Stdio, false).is_err());
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_err());
+        let mut p = profile();
+        p.stages[0].ramp_secs = 11;
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_err());
+        let mut p = profile();
+        p.stages[0].ramp_secs = 10;
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_ok());
         let mut p = profile();
         p.think_time_min_ms = 10;
         p.think_time_max_ms = 5;
-        assert!(validate_profile(&p, &TransportKind::Stdio, false).is_err());
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_err());
         let mut p = profile();
         p.operations[0].weight = 0;
-        assert!(validate_profile(&p, &TransportKind::Stdio, false).is_err());
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_err());
         let mut p = profile();
         p.abort_error_rate = Some(1.5);
-        assert!(validate_profile(&p, &TransportKind::Stdio, false).is_err());
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_err());
     }
 
     #[test]

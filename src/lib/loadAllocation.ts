@@ -100,16 +100,6 @@ export function sharesToPercents(values: number[]): number[] {
   return values.map((value) => (value / total) * 100);
 }
 
-/** 只用于“1000 units = 100%”的百分比模式/归一化结果。 */
-export function formatUnitsAsPercent(units: number): string {
-  const value = Number.isFinite(units) ? (units / SHARE_UNITS) * 100 : 0;
-  return `${value.toFixed(1)}%`;
-}
-
-export function formatPercentValue(value: number): string {
-  return `${(Number.isFinite(value) ? value : 0).toFixed(1)}%`;
-}
-
 export function isValidPercentTotal(values: number[]): boolean {
   if (values.length === 0 || values.length > SHARE_UNITS) {
     return false;
@@ -125,10 +115,7 @@ export function isValidPercentTotal(values: number[]): boolean {
 }
 
 /** 输入草稿解析；不做范围夹取，越界由界面校验处理。 */
-export function parseShareDraft(
-  draft: string,
-  mode: ShareInputMode,
-): number {
+export function parseShareDraft(draft: string, mode: ShareInputMode): number {
   const value = Number(draft);
   if (!Number.isFinite(value)) {
     return 0;
@@ -138,7 +125,5 @@ export function parseShareDraft(
 
 export function formatShareDraft(units: number, mode: ShareInputMode): string {
   const safe = Number.isFinite(units) ? units : 0;
-  return mode === "percent"
-    ? (safe / 10).toFixed(1)
-    : String(Math.round(safe));
+  return mode === "percent" ? (safe / 10).toFixed(1) : String(Math.round(safe));
 }

@@ -1,3 +1,5 @@
+import { translate } from "../i18n";
+import type { MessageKey } from "../i18n/types";
 import type { ServerSummary } from "../types/models";
 
 /** 服务器选择列表的状态分组键 */
@@ -14,18 +16,18 @@ export interface ServerStatusMeta {
   group: ServerGroupKey;
   /** 选项文本前缀（单色字形，避免依赖 emoji 颜色） */
   glyph: string;
-  /** 中文状态名 */
+  /** 状态名 */
   label: string;
   /** 分组标题已表达状态时仍需补充的细节（如“降级”） */
   suffix: string | null;
 }
 
-const GROUP_LABEL: Record<ServerGroupKey, string> = {
-  connected: "已连接",
-  connecting: "连接中",
-  disconnected: "未连接",
-  error: "异常",
-  disabled: "已停用",
+const GROUP_LABEL: Record<ServerGroupKey, MessageKey> = {
+  connected: "servers.status.ready",
+  connecting: "servers.status.connecting",
+  disconnected: "servers.status.disconnected",
+  error: "servers.status.error",
+  disabled: "servers.status.disabled",
 };
 
 const GROUP_ORDER: ServerGroupKey[] = [
@@ -55,36 +57,66 @@ export function serverGroupKey(server: ServerSummary): ServerGroupKey {
   }
 }
 
-/** 选项展示元信息 */
+/** 选项展示元信息（调用方需订阅 useT，语言切换时重算） */
 export function serverStatusMeta(server: ServerSummary): ServerStatusMeta {
   if (!server.enabled) {
     return {
       group: "disabled",
       glyph: "×",
-      label: "已停用",
-      suffix: "已停用",
+      label: translate("servers.status.disabled"),
+      suffix: translate("servers.status.disabled"),
     };
   }
   switch (server.state.state) {
     case "ready":
-      return { group: "connected", glyph: "●", label: "已连接", suffix: null };
+      return {
+        group: "connected",
+        glyph: "●",
+        label: translate("servers.status.ready"),
+        suffix: null,
+      };
     case "degraded":
-      return { group: "connected", glyph: "◐", label: "降级", suffix: "降级" };
+      return {
+        group: "connected",
+        glyph: "◐",
+        label: translate("servers.status.degraded"),
+        suffix: translate("servers.status.degraded"),
+      };
     case "connecting":
-      return { group: "connecting", glyph: "◌", label: "连接中", suffix: null };
+      return {
+        group: "connecting",
+        glyph: "◌",
+        label: translate("servers.status.connecting"),
+        suffix: null,
+      };
     case "disconnected":
       return {
         group: "disconnected",
         glyph: "○",
-        label: "未连接",
+        label: translate("servers.status.disconnected"),
         suffix: null,
       };
     case "lost":
-      return { group: "error", glyph: "!", label: "掉线", suffix: "掉线" };
+      return {
+        group: "error",
+        glyph: "!",
+        label: translate("servers.status.lost"),
+        suffix: translate("servers.status.lost"),
+      };
     case "error":
-      return { group: "error", glyph: "!", label: "错误", suffix: "错误" };
+      return {
+        group: "error",
+        glyph: "!",
+        label: translate("servers.status.error"),
+        suffix: translate("servers.status.error"),
+      };
     default:
-      return { group: "error", glyph: "!", label: "错误", suffix: "错误" };
+      return {
+        group: "error",
+        glyph: "!",
+        label: translate("servers.status.error"),
+        suffix: translate("servers.status.error"),
+      };
   }
 }
 
@@ -92,7 +124,7 @@ export function serverStatusMeta(server: ServerSummary): ServerStatusMeta {
  * 选项文本：状态字形前置。
  *
  * 分组模式下组标题已经表达大类状态，只有需要补充细节时才追加括号；
- * 不分组模式（如历史筛选）追加完整中文状态。
+ * 不分组模式（如历史筛选）追加完整状态名。
  */
 export function serverOptionLabel(
   server: ServerSummary,
@@ -100,14 +132,17 @@ export function serverOptionLabel(
 ): string {
   const meta = serverStatusMeta(server);
   const suffix = meta.suffix ?? (grouped ? "" : meta.label);
-  return `${meta.glyph} ${server.name}${suffix ? `（${suffix}）` : ""}`;
+  const suffixText = suffix
+    ? translate("servers.optionSuffix", { suffix })
+    : "";
+  return `${meta.glyph} ${server.name}${suffixText}`;
 }
 
 /** 按状态分组；组内保持传入顺序（即后端的 sort_order） */
 export function groupServers(servers: ServerSummary[]): ServerGroup[] {
   return GROUP_ORDER.map((key) => ({
     key,
-    label: GROUP_LABEL[key],
+    label: translate(GROUP_LABEL[key]),
     servers: servers.filter((server) => serverGroupKey(server) === key),
   })).filter((group) => group.servers.length > 0);
 }

@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { generateTestCases, saveGeneratedCases } from "../../api/tests";
+import { translate, useT } from "../../i18n";
+import type { MessageKey } from "../../i18n/types";
 import { toast } from "../../stores/toast";
 import type {
   GenerationOptions,
@@ -18,10 +20,10 @@ interface Props {
   onSaved: () => void;
 }
 
-const PROFILE_LABEL: Record<GenerationProfile, string> = {
-  smoke: "快速冒烟",
-  standard: "标准回归",
-  thorough: "彻底检查",
+const PROFILE_KEY: Record<GenerationProfile, MessageKey> = {
+  smoke: "generationDialog.profileSmoke",
+  standard: "generationDialog.profileStandard",
+  thorough: "generationDialog.profileThorough",
 };
 
 /** 生成预览 → 勾选 → 原子保存；不自动执行。 */
@@ -32,6 +34,7 @@ export function GenerationDialog({
   onClose,
   onSaved,
 }: Props) {
+  const { t } = useT();
   const [profile, setProfile] = useState<GenerationProfile>("standard");
   const [includeBoundary, setIncludeBoundary] = useState(true);
   const [includeNegative, setIncludeNegative] = useState(true);
@@ -79,19 +82,28 @@ export function GenerationDialog({
       setPreview(result);
       setSelected(new Set(result.cases.map((_, index) => index)));
       if (result.warnings.length > 0) {
-        toast.info?.(`生成完成，有 ${result.warnings.length} 条提示`);
+        toast.info?.(
+          translate("generationDialog.warningsToast", {
+            count: result.warnings.length,
+          }),
+        );
       }
     },
-    onError: (error) => toast.fromError(error, "生成用例失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("generationDialog.generateFailed")),
   });
 
   const save = useMutation({
     mutationFn: async () => {
-      if (!preview) throw new Error("请先生成预览");
+      if (!preview) {
+        throw new Error(translate("generationDialog.previewRequired"));
+      }
       const cases: TestCaseDraft[] = preview.cases.filter((_, index) =>
         selected.has(index),
       );
-      if (cases.length === 0) throw new Error("请至少选择一条用例");
+      if (cases.length === 0) {
+        throw new Error(translate("generationDialog.selectAtLeastOne"));
+      }
       // 能力快照是后端生成的不透明 JSON 字符串，必须原样回传，不能在 JS 里解析。
       return saveGeneratedCases(
         suiteId,
@@ -101,11 +113,14 @@ export function GenerationDialog({
       );
     },
     onSuccess: (cases) => {
-      toast.success(`已保存 ${cases.length} 条用例`);
+      toast.success(
+        translate("generationDialog.saved", { count: cases.length }),
+      );
       onSaved();
       onClose();
     },
-    onError: (error) => toast.fromError(error, "保存生成用例失败"),
+    onError: (error) =>
+      toast.fromError(error, translate("generationDialog.saveFailed")),
   });
 
   function toggle(index: number) {
@@ -118,9 +133,17 @@ export function GenerationDialog({
   }
 
   return (
-    <Modal title={target ? `为 ${target} 生成用例` : "生成测试用例"} wide onClose={onClose}>
+    <Modal
+      title={
+        target
+          ? t("generationDialog.titleTarget", { target })
+          : t("generationDialog.title")
+      }
+      wide
+      onClose={onClose}
+    >
       <div className="grid grid-cols-4 gap-3 text-xs">
-        <Field label="档位">
+        <Field label={t("generationDialog.profile")}>
           <select
             className="w-full rounded border border-slate-200 px-2 py-1.5"
             value={profile}
@@ -128,14 +151,14 @@ export function GenerationDialog({
               setProfile(event.target.value as GenerationProfile)
             }
           >
-            {Object.entries(PROFILE_LABEL).map(([value, label]) => (
+            {Object.entries(PROFILE_KEY).map(([value, key]) => (
               <option key={value} value={value}>
-                {label}
+                {t(key)}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="每工具上限">
+        <Field label={t("generationDialog.maxPerTool")}>
           <input
             type="number"
             min={1}
@@ -145,7 +168,7 @@ export function GenerationDialog({
             onChange={(event) => setMaxCasesPerTool(Number(event.target.value))}
           />
         </Field>
-        <Field label="整套上限">
+        <Field label={t("generationDialog.maxTotal")}>
           <input
             type="number"
             min={1}
@@ -155,7 +178,7 @@ export function GenerationDialog({
             onChange={(event) => setMaxTotal(Number(event.target.value))}
           />
         </Field>
-        <Field label="随机种子">
+        <Field label={t("generationDialog.seed")}>
           <input
             className="w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5"
             value={20261021}
@@ -168,7 +191,7 @@ export function GenerationDialog({
             checked={includeBoundary}
             onChange={(event) => setIncludeBoundary(event.target.checked)}
           />
-          边界
+          {t("generationDialog.boundary")}
         </label>
         <label className="flex items-center gap-1">
           <input
@@ -176,7 +199,7 @@ export function GenerationDialog({
             checked={includeNegative}
             onChange={(event) => setIncludeNegative(event.target.checked)}
           />
-          负向
+          {t("generationDialog.negative")}
         </label>
         <label className="flex items-center gap-1">
           <input
@@ -184,7 +207,7 @@ export function GenerationDialog({
             checked={includeResources}
             onChange={(event) => setIncludeResources(event.target.checked)}
           />
-          资源
+          {t("generationDialog.resources")}
         </label>
         <label className="flex items-center gap-1">
           <input
@@ -192,7 +215,7 @@ export function GenerationDialog({
             checked={includePrompts}
             onChange={(event) => setIncludePrompts(event.target.checked)}
           />
-          提示词
+          {t("generationDialog.prompts")}
         </label>
         <label className="flex items-center gap-1">
           <input
@@ -200,7 +223,7 @@ export function GenerationDialog({
             checked={useHistory}
             onChange={(event) => setUseHistory(event.target.checked)}
           />
-          使用历史成功参数
+          {t("generationDialog.useHistory")}
         </label>
         <label className="flex items-center gap-1">
           <input
@@ -208,7 +231,7 @@ export function GenerationDialog({
             checked={allowDestructive}
             onChange={(event) => setAllowDestructive(event.target.checked)}
           />
-          启用破坏性用例
+          {t("generationDialog.allowDestructive")}
         </label>
         <div className="col-span-2 flex items-end justify-end gap-2">
           <button
@@ -217,7 +240,11 @@ export function GenerationDialog({
             disabled={generate.isPending}
             onClick={() => generate.mutate()}
           >
-            {generate.isPending ? "生成中…" : preview ? "重新生成" : "生成预览"}
+            {generate.isPending
+              ? t("generationDialog.generating")
+              : preview
+                ? t("generationDialog.regenerate")
+                : t("generationDialog.generatePreview")}
           </button>
         </div>
       </div>
@@ -225,15 +252,35 @@ export function GenerationDialog({
       {preview ? (
         <div className="mt-4 space-y-2">
           <div className="flex flex-wrap items-center gap-3 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-            <span>共 {preview.stats.total} 条</span>
-            <span className="text-emerald-600">正向 {preview.stats.positive}</span>
-            <span className="text-sky-600">边界 {preview.stats.boundary}</span>
-            <span className="text-amber-600">负向 {preview.stats.negative}</span>
+            <span>
+              {t("generationDialog.total", { count: preview.stats.total })}
+            </span>
+            <span className="text-emerald-600">
+              {t("generationDialog.positive", {
+                count: preview.stats.positive,
+              })}
+            </span>
+            <span className="text-sky-600">
+              {t("generationDialog.boundaryCount", {
+                count: preview.stats.boundary,
+              })}
+            </span>
+            <span className="text-amber-600">
+              {t("generationDialog.negativeCount", {
+                count: preview.stats.negative,
+              })}
+            </span>
             <span className="text-slate-500">
-              资源 {preview.stats.resources} · 提示词 {preview.stats.prompts}
+              {t("generationDialog.resourcesPrompts", {
+                resources: preview.stats.resources,
+                prompts: preview.stats.prompts,
+              })}
             </span>
             <span className="ml-auto text-slate-500">
-              已选 {selected.size} / {preview.cases.length}
+              {t("generationDialog.selected", {
+                selected: selected.size,
+                total: preview.cases.length,
+              })}
             </span>
             <button
               type="button"
@@ -246,7 +293,9 @@ export function GenerationDialog({
                 )
               }
             >
-              {selected.size === preview.cases.length ? "全不选" : "全选"}
+              {selected.size === preview.cases.length
+                ? t("generationDialog.selectNone")
+                : t("generationDialog.selectAll")}
             </button>
             <button
               type="button"
@@ -254,14 +303,18 @@ export function GenerationDialog({
               disabled={selected.size === 0 || save.isPending}
               onClick={() => save.mutate()}
             >
-              {save.isPending ? "保存中…" : "接受所选"}
+              {save.isPending
+                ? t("generationDialog.saving")
+                : t("generationDialog.acceptSelected")}
             </button>
           </div>
 
           {preview.warnings.length > 0 ? (
             <details className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
               <summary className="cursor-pointer">
-                生成提示（{preview.warnings.length}）
+                {t("generationDialog.warnings", {
+                  count: preview.warnings.length,
+                })}
               </summary>
               <ul className="mt-1 list-disc space-y-0.5 pl-4">
                 {preview.warnings.map((warning, index) => (
@@ -276,10 +329,12 @@ export function GenerationDialog({
               <thead className="sticky top-0 bg-slate-50 text-slate-500">
                 <tr>
                   <th className="w-8 px-2 py-2" />
-                  <th className="px-2 py-2">名称</th>
-                  <th className="px-2 py-2">方法 / 目标</th>
-                  <th className="px-2 py-2">风险</th>
-                  <th className="px-2 py-2">标签</th>
+                  <th className="px-2 py-2">{t("generationDialog.colName")}</th>
+                  <th className="px-2 py-2">
+                    {t("generationDialog.colMethodTarget")}
+                  </th>
+                  <th className="px-2 py-2">{t("generationDialog.colRisk")}</th>
+                  <th className="px-2 py-2">{t("generationDialog.colTags")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -316,7 +371,7 @@ export function GenerationDialog({
         </div>
       ) : (
         <div className="mt-4 rounded border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
-          选择档位后点击“生成预览”；预览不会写入数据库。
+          {t("generationDialog.emptyHint")}
         </div>
       )}
     </Modal>

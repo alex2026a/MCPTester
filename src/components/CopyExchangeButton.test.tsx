@@ -2,8 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { ResultViewer } from "./ResultViewer";
 import type { CallRecord, ServerConfig } from "../types/models";
+
+vi.mock("@tauri-apps/plugin-dialog", async () => {
+  const actual = await vi.importActual<typeof import("@tauri-apps/plugin-dialog")>(
+    "@tauri-apps/plugin-dialog",
+  );
+  return { ...actual, ask: vi.fn().mockResolvedValue(true) };
+});
 
 const invokeMock = vi.mocked(invoke);
 const writeText = vi.fn(async (text: string): Promise<void> => {
@@ -151,7 +159,7 @@ describe("ResultViewer 复制菜单", () => {
       if (command === "read_full_result") return JSON.stringify(full);
       return null;
     }) as typeof invoke);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.mocked(ask).mockResolvedValue(false);
 
     render(
       <ResultViewer
@@ -170,7 +178,7 @@ describe("ResultViewer 复制菜单", () => {
     });
     expect(writeText).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
+    confirm.mockResolvedValue(true);
     await userEvent.click(screen.getByRole("button", { name: "复制响应" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("read_full_result", {

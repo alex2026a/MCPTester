@@ -11,6 +11,8 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CopyExchangeButton } from "./CopyExchangeButton";
 import { MessageViewer } from "./json/MessageViewer";
 import { formatBytes, formatDateTime } from "./json/format";
+import { useT } from "../i18n";
+import type { MessageKey } from "../i18n/types";
 import { buildRequestEnvelope } from "../lib/exchange";
 import { confirmLargeResultRead } from "../lib/largeResult";
 import { getFullResultPath, readFullResult } from "../api/history";
@@ -19,10 +21,10 @@ import type { CallFrames, CallRecord } from "../types/models";
 
 type ResultTab = "response" | "request" | "input";
 
-const STATUS: Record<string, { text: string; className: string }> = {
-  ok: { text: "成功", className: "text-emerald-600" },
-  error: { text: "失败", className: "text-red-600" },
-  canceled: { text: "已取消", className: "text-slate-500" },
+const STATUS_KEY: Record<string, MessageKey> = {
+  ok: "result.ok",
+  error: "result.error",
+  canceled: "result.canceled",
 };
 
 export function ResultViewer({
@@ -44,6 +46,7 @@ function ResultViewerBody({
   record: CallRecord;
   fill: boolean;
 }) {
+  const { t } = useT();
   const rounds = record.rounds?.rounds ?? null;
   const serverInputs = record.rounds?.server_inputs ?? [];
   const [activeTab, setActiveTab] = useState<ResultTab>("response");
@@ -76,36 +79,52 @@ function ResultViewerBody({
     Number(Boolean(currentFrames?.response));
   const frameBadge =
     frameCount === 2 && !currentFrames?.truncated
-      ? { text: "原始帧", className: "text-emerald-600" }
+      ? { text: t("result.frameOriginal"), className: "text-emerald-600" }
       : frameCount > 0 || currentFrames?.truncated
-        ? { text: "部分原始", className: "text-amber-600" }
-        : { text: "按记录重建", className: "text-slate-400" };
+        ? { text: t("result.framePartial"), className: "text-amber-600" }
+        : { text: t("result.frameRebuilt"), className: "text-slate-400" };
   const isError = record.status === "error";
-  const status = STATUS[record.status] ?? { text: record.status, className: "text-slate-500" };
+  const statusKey = STATUS_KEY[record.status];
+  const status = {
+    text: statusKey ? t(statusKey) : record.status,
+    className:
+      record.status === "ok"
+        ? "text-emerald-600"
+        : record.status === "error"
+          ? "text-red-600"
+          : "text-slate-500",
+  };
   const [fullText, setFullText] = useState<string | null>(null);
   const [loadingFull, setLoadingFull] = useState(false);
   const [showRawResponse, setShowRawResponse] = useState(false);
 
   const openFull = useCallback(() => {
-    if (!confirmLargeResultRead(record)) return;
-    setLoadingFull(true);
-    void readFullResult(record.id)
-      .then((text) => setFullText(text))
-      .catch((error) => toast.fromError(error, "读取完整结果失败"))
-      .finally(() => setLoadingFull(false));
-  }, [record]);
+    void (async () => {
+      if (!(await confirmLargeResultRead(record))) return;
+      setLoadingFull(true);
+      try {
+        setFullText(await readFullResult(record.id));
+      } catch (error) {
+        toast.fromError(error, t("result.readFullFailed"));
+      } finally {
+        setLoadingFull(false);
+      }
+    })();
+  }, [record, t]);
 
   const reveal = useCallback(() => {
     void getFullResultPath(record.id)
       .then((path) => {
         if (!path) {
-          toast.error("未找到完整结果文件", { message: "该记录可能未被截断，或落盘文件已被清理。" });
+          toast.error(t("result.fullNotFound"), {
+            message: t("result.fullNotFoundDescription"),
+          });
           return;
         }
         return revealItemInDir(path);
       })
-      .catch((error) => toast.fromError(error, "打开所在文件夹失败"));
-  }, [record.id]);
+      .catch((error) => toast.fromError(error, t("result.openFolderFailed")));
+  }, [record.id, t]);
 
   const hasResult = record.result !== null && record.result !== undefined;
 
@@ -126,9 +145,11 @@ function ResultViewerBody({
       >
         <span className={status.className}>{status.text}</span>
         <span className="text-slate-300">·</span>
-        <span>耗时 {record.duration_ms}ms</span>
+        <span>{t("result.duration", { ms: record.duration_ms })}</span>
         <span className="text-slate-300">·</span>
-        <span>{record.protocol_version || "未知协议"}</span>
+        <span>
+          {record.protocol_version || t("result.unknownProtocol")}
+        </span>
         <span className="text-slate-300">·</span>
         <span>{record.transport}</span>
         <span className="text-slate-300">·</span>
@@ -144,7 +165,7 @@ function ResultViewerBody({
           />
           {record.truncated ? (
             <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-700">
-              结果已截断
+              {t("result.truncated")}
             </span>
           ) : null}
           <span>{formatBytes(record.size_bytes)}</span>
@@ -166,7 +187,7 @@ function ResultViewerBody({
           aria-pressed={tab === "response"}
           onClick={() => setActiveTab("response")}
         >
-          响应
+          {t("result.response")}
         </button>
         <button
           type="button"
@@ -179,12 +200,12 @@ function ResultViewerBody({
           disabled={!requestAvailable}
           title={
             requestAvailable
-              ? "查看本次实际发送的 JSON-RPC 请求"
-              : "探测记录没有标准 JSON-RPC 请求"
+              ? t("result.requestAvailableHint")
+              : t("result.probeNoRequest")
           }
           onClick={() => setActiveTab("request")}
         >
-          请求
+          {t("result.request")}
         </button>
         {serverInputs.length > 0 ? (
           <button
@@ -197,14 +218,14 @@ function ResultViewerBody({
             aria-pressed={tab === "input"}
             onClick={() => setActiveTab("input")}
           >
-            输入（{serverInputs.length}）
+            {t("result.input", { count: serverInputs.length })}
           </button>
         ) : null}
         {rounds && rounds.length > 1 ? (
           <label className="ml-1 flex items-center gap-1 text-[10px] text-slate-500">
-            轮次
+            {t("result.rounds")}
             <select
-              aria-label="轮次"
+              aria-label={t("result.rounds")}
               className="rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px]"
               value={safeRoundIndex}
               onChange={(event) => {
@@ -214,7 +235,7 @@ function ResultViewerBody({
             >
               {rounds.map((round, index) => (
                 <option key={round.round} value={index}>
-                  第 {round.round} 轮
+                  {t("result.round", { round: round.round })}
                 </option>
               ))}
             </select>
@@ -224,10 +245,10 @@ function ResultViewerBody({
           className={`ml-1 text-[10px] ${frameBadge.className}`}
           title={
             currentFrames?.truncated
-              ? "部分原始帧超限或解析失败，已回退重建"
+              ? t("result.frameTooltipTruncated")
               : frameCount > 0
-                ? "请求/响应来自线上 JSON-RPC 原始帧"
-                : "原始帧缺失，按调用记录重建"
+                ? t("result.frameTooltipOriginal")
+                : t("result.frameTooltipRebuilt")
           }
         >
           {frameBadge.text}
@@ -238,7 +259,7 @@ function ResultViewerBody({
             className="ml-auto rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-50"
             onClick={() => setShowRawResponse(true)}
           >
-            原始响应帧
+            {t("result.rawResponseFrame")}
           </button>
         ) : null}
       </div>
@@ -251,10 +272,14 @@ function ResultViewerBody({
             </span>
           ) : null}
           <div className="min-w-0 space-y-1">
-            <p className="break-all">{record.error.message ?? "调用失败"}</p>
+            <p className="break-all">
+              {record.error.message ?? t("result.errorFallback")}
+            </p>
             {record.error.required_scope ? (
               <p className="text-amber-700">
-                缺少权限：{record.error.required_scope}；到「服务器」页点“补充授权”后重试。
+                {t("result.missingScope", {
+                  scope: record.error.required_scope,
+                })}
               </p>
             ) : null}
           </div>
@@ -263,28 +288,30 @@ function ResultViewerBody({
 
       {tab === "response" && isFinalRound && record.truncated ? (
         <div className="mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-700">
-          <span>结果超过 1MB，已截断入库；完整内容已落盘。</span>
+          <span>{t("result.truncatedNotice")}</span>
           <button
             type="button"
             className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100 disabled:opacity-50"
             disabled={loadingFull}
             onClick={openFull}
           >
-            {loadingFull ? "读取中…" : "打开完整结果"}
+            {loadingFull ? t("result.reading") : t("result.openFull")}
           </button>
           <button
             type="button"
             className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100"
             onClick={reveal}
           >
-            在文件夹中显示
+            {t("result.revealInFolder")}
           </button>
         </div>
       ) : null}
 
       {tab === "response" && !isFinalRound ? (
         <div className="mb-2 shrink-0 rounded border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] text-sky-700">
-          该轮为等待输入；最终结果见第 {rounds?.[rounds.length - 1]?.round ?? "?"} 轮。
+          {t("result.waitingRound", {
+            round: rounds?.[rounds.length - 1]?.round ?? "?",
+          })}
         </div>
       ) : null}
 
@@ -307,7 +334,9 @@ function ResultViewerBody({
               contentClassName={fill ? undefined : "max-h-96 overflow-auto"}
             />
           ) : record.status === "canceled" ? (
-            <div className="text-xs text-slate-400">调用已取消，无结果。</div>
+            <div className="text-xs text-slate-400">
+              {t("result.canceledNoResult")}
+            </div>
           ) : null
         ) : currentFrames?.response ? (
           <MessageViewer
@@ -319,7 +348,9 @@ function ResultViewerBody({
             contentClassName={fill ? undefined : "max-h-96 overflow-auto"}
           />
         ) : (
-          <div className="text-xs text-slate-400">该轮没有保存响应。</div>
+          <div className="text-xs text-slate-400">
+            {t("result.noRoundResponse")}
+          </div>
         )}
       </div>
 
@@ -331,7 +362,7 @@ function ResultViewerBody({
           <>
             {record.error?.kind === "validation" ? (
               <div className="mb-2 shrink-0 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
-                该请求未实际发送（参数校验失败）。
+                {t("result.validationNotSent")}
               </div>
             ) : null}
             <MessageViewer
@@ -346,7 +377,7 @@ function ResultViewerBody({
           </>
         ) : (
           <div className="text-xs text-slate-400">
-            探测记录没有标准 JSON-RPC 请求。
+            {t("result.probeNoRequest")}
           </div>
         )}
       </div>
@@ -363,14 +394,14 @@ function ResultViewerBody({
                 className="rounded border border-slate-200 p-2"
               >
                 <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                  <span>旧世代输入 #{index + 1}</span>
+                  <span>{t("result.legacyInput", { index: index + 1 })}</span>
                   <span className="text-slate-300">·</span>
                   <span>{input.kind}</span>
                   <span className="text-slate-300">·</span>
                   <span>{formatDateTime(input.at)}</span>
                   {input.truncated ? (
                     <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-700">
-                      已裁剪
+                      {t("result.cropped")}
                     </span>
                   ) : null}
                 </div>
@@ -385,7 +416,7 @@ function ResultViewerBody({
             ))}
           </div>
         ) : (
-          <div className="text-xs text-slate-400">没有服务器输入记录。</div>
+          <div className="text-xs text-slate-400">{t("result.noInputs")}</div>
         )}
       </div>
 
@@ -414,6 +445,7 @@ function RawFrameDialog({
   value: unknown;
   onClose: () => void;
 }) {
+  const { t } = useT();
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-6"
@@ -426,16 +458,18 @@ function RawFrameDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-semibold text-slate-800">原始响应帧</h3>
+          <h3 className="text-sm font-semibold text-slate-800">
+            {t("result.rawFrameTitle")}
+          </h3>
           <span className="text-[11px] text-slate-400">
-            JSON-RPC 结构，未包含 HTTP 头/SSE 字节
+            {t("result.rawFrameHint")}
           </span>
           <button
             type="button"
             className="ml-auto rounded bg-slate-800 px-2 py-1 text-[11px] text-white hover:bg-slate-700"
             onClick={onClose}
           >
-            关闭
+            {t("result.close")}
           </button>
         </div>
         <div className="min-h-0 flex-1">
@@ -460,6 +494,7 @@ function FullResultDialog({
   onClose: () => void;
   onReveal: () => void;
 }) {
+  const { t, formatNumber } = useT();
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 p-6"
@@ -472,9 +507,12 @@ function FullResultDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-sm font-semibold text-slate-800">完整结果</h3>
+          <h3 className="text-sm font-semibold text-slate-800">
+            {t("result.fullResult")}
+          </h3>
           <span className="text-[11px] text-slate-400">
-            {formatBytes(new Blob([text]).size)} · {text.length.toLocaleString()} 字符
+            {formatBytes(new Blob([text]).size)} ·{" "}
+            {t("result.charCount", { count: formatNumber(text.length) })}
           </span>
           <div className="ml-auto flex items-center gap-2">
             <button
@@ -482,14 +520,14 @@ function FullResultDialog({
               className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50"
               onClick={onReveal}
             >
-              在文件夹中显示
+              {t("result.revealInFolder")}
             </button>
             <button
               type="button"
               className="rounded bg-slate-800 px-2 py-1 text-[11px] text-white hover:bg-slate-700"
               onClick={onClose}
             >
-              关闭
+              {t("result.close")}
             </button>
           </div>
         </div>

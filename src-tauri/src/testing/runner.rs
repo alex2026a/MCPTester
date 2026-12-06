@@ -14,6 +14,7 @@ use crate::mcp::connection::{CallOptions, ConnectionHandle};
 use crate::mcp::error::CallError;
 use crate::mcp::input::RejectInputHandler;
 use crate::mcp::models::{CallOrigin, CallRecord, CallStatus, CapabilitySnapshot};
+use crate::i18n::{self, Locale};
 use crate::storage::{Database, call_repo, server_repo, test_repo};
 
 use super::assertions;
@@ -42,15 +43,16 @@ pub async fn prepare_run(
     suite_name: String,
     cases: Vec<TestCase>,
     options: RunOptions,
+    locale: Locale,
 ) -> Result<PreparedRun, String> {
     let handle = manager
         .handle(server_id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::translate_at(locale, "runner.not_connected", &[]))?;
     let state = handle.state().await;
     let handshake = match state {
         crate::mcp::models::ConnectionState::Ready { handshake } => handshake,
-        _ => return Err("服务器未连接，请先连接".to_string()),
+        _ => return Err(i18n::translate_at(locale, "runner.not_connected", &[])),
     };
     let capabilities = match handle.capabilities(true).await {
         Ok(snapshot) => snapshot,
@@ -64,7 +66,7 @@ pub async fn prepare_run(
         .with_read(move |conn| server_repo::get(conn, &server_id_owned))
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "服务器不存在".to_string())?;
+        .ok_or_else(|| i18n::translate_at(locale, "runner.server_missing", &[]))?;
     let transport = handle.transport_kind().await;
     let started_at = Utc::now();
     let manifest = RunManifest {
@@ -124,6 +126,7 @@ pub fn spawn(
     cases: Vec<TestCase>,
     control: RunControl,
     default_timeout_secs: u64,
+    locale: Locale,
 ) {
     tauri::async_runtime::spawn(async move {
         run_task(
@@ -135,6 +138,7 @@ pub fn spawn(
             cases,
             control,
             default_timeout_secs,
+            locale,
         )
         .await;
     });
@@ -150,6 +154,7 @@ async fn run_task(
     cases: Vec<TestCase>,
     control: RunControl,
     default_timeout_secs: u64,
+    locale: Locale,
 ) {
     let run = prepared.run;
     let run_id = run.id.clone();
@@ -193,13 +198,13 @@ async fn run_task(
             stop_reason = Some("canceled".to_string());
             break;
         }
-        let mut row = RunCaseRowBuilder::new(&run_id, case);
+        let mut row = RunCaseRowBuilder::new(&run_id, case, locale);
         if !case.enabled {
             row.skip("disabled");
             commit_case(&app, &db, &run_id, row, &mut summary, &mut completed, total).await;
             continue;
         }
-        let effective_risk = effective_risk(case, &prepared.capabilities);
+        let effective_risk = effective_risk(case, &prepared.capabilities, locale);
         let skip_reason = risk_skip_reason(&effective_risk, &run.options, prod);
         if let Some(reason) = skip_reason {
             row.skip(reason);
@@ -248,7 +253,7 @@ async fn run_task(
                 .find(|tool| tool.name == case.target)
                 .and_then(|tool| tool.output_schema.as_ref());
             let evaluation =
-                assertions::evaluate(&case.expect, &case.assertions, &persisted, output_schema);
+                assertions::evaluate(&case.expect, &case.assertions, &persisted, output_schema, locale);
             evidence = collect_evidence(
                 &handle,
                 wire_start,
@@ -282,7 +287,7 @@ async fn run_task(
             status: TestRunCaseStatus::Error,
             failure_kind: Some(FailureKind::CaseInvalid),
             assertions: Vec::new(),
-            message: Some("用例没有产生结果".to_string()),
+            message: Some(i18n::translate_at(locale, "runner.no_result", &[])),
         });
         row.finish(
             record.status == CallStatus::Canceled || control.is_canceled(),
@@ -328,7 +333,7 @@ async fn run_task(
             "skipped"
         };
         for case in cases.iter().skip(executed) {
-            let mut row = RunCaseRowBuilder::new(&run_id, case);
+            let mut row = RunCaseRowBuilder::new(&run_id, case, locale);
             row.skip(reason);
             commit_case(&app, &db, &run_id, row, &mut summary, &mut completed, total).await;
         }
@@ -467,13 +472,17 @@ fn collect_evidence(
     evidence
 }
 
-pub(crate) fn effective_risk(case: &TestCase, capabilities: &CapabilitySnapshot) -> TestRisk {
+pub(crate) fn effective_risk(
+    case: &TestCase,
+    capabilities: &CapabilitySnapshot,
+    locale: Locale,
+) -> TestRisk {
     let current = if case.method == TestMethod::ToolsCall {
         capabilities
             .tools
             .iter()
             .find(|tool| tool.name == case.target)
-            .map(|tool| generator::classify_risk(tool).0)
+            .map(|tool| generator::classify_risk(tool, locale).0)
             .unwrap_or(TestRisk::Unknown)
     } else {
         TestRisk::ReadOnly
@@ -656,10 +665,11 @@ struct RunCaseRowBuilder {
     evidence: Evidence,
     message: Option<String>,
     created_at: chrono::DateTime<Utc>,
+    locale: Locale,
 }
 
 impl RunCaseRowBuilder {
-    fn new(run_id: &str, case: &TestCase) -> Self {
+    fn new(run_id: &str, case: &TestCase, locale: Locale) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
             run_id: run_id.to_string(),
@@ -680,13 +690,18 @@ impl RunCaseRowBuilder {
             evidence: Evidence::default(),
             message: None,
             created_at: Utc::now(),
+            locale,
         }
     }
 
     fn skip(&mut self, reason: &str) {
         self.status = TestRunCaseStatus::Skipped;
         self.skip_reason = Some(reason.to_string());
-        self.message = Some(format!("跳过：{reason}"));
+        self.message = Some(i18n::translate_at(
+            self.locale,
+            "runner.skip",
+            &[("reason", reason.to_string())],
+        ));
     }
 
     fn finish(

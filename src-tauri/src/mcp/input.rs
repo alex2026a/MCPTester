@@ -20,6 +20,8 @@ use serde_json::Value;
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 
+use crate::i18n;
+
 use super::models::{CallMethod, ServerInput};
 
 /// 用户等待输入的超时（秒）
@@ -95,23 +97,42 @@ pub enum InputAction {
     Decline,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum InputError {
-    #[error("不支持的交互输入：{kind}")]
     Unsupported { kind: String },
-    #[error("等待交互输入超时（{timeout_secs} 秒）")]
     Timeout { timeout_secs: u64 },
-    #[error("交互输入已取消")]
     Canceled,
-    #[error("连接已断开")]
     Disconnected,
-    #[error("输入请求不存在或已过期")]
     NoPending,
-    #[error("输入应答不完整：{message}")]
     InvalidAnswer { message: String },
-    #[error("交互输入不符合协议：{message}")]
     Invalid { message: String },
 }
+
+impl std::fmt::Display for InputError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            InputError::Unsupported { kind } => {
+                i18n::ta("input.unsupported", &[("kind", kind.clone())])
+            }
+            InputError::Timeout { timeout_secs } => i18n::ta(
+                "input.timeout",
+                &[("seconds", timeout_secs.to_string())],
+            ),
+            InputError::Canceled => i18n::t("input.canceled"),
+            InputError::Disconnected => i18n::t("input.disconnected"),
+            InputError::NoPending => i18n::t("input.no_pending"),
+            InputError::InvalidAnswer { message } => {
+                i18n::ta("input.invalid_answer", &[("message", message.clone())])
+            }
+            InputError::Invalid { message } => {
+                i18n::ta("input.invalid", &[("message", message.clone())])
+            }
+        };
+        formatter.write_str(&text)
+    }
+}
+
+impl std::error::Error for InputError {}
 
 /// 输入处理器：UI、脚本测试、拒绝三种实现
 #[async_trait]
@@ -388,7 +409,10 @@ impl InputBroker {
             let mut pending = self.pending.lock().expect("输入挂起锁异常");
             if pending.len() >= MAX_PENDING_REQUESTS {
                 return Err(InputError::Invalid {
-                    message: format!("同时挂起的输入请求超过 {MAX_PENDING_REQUESTS} 条"),
+                    message: i18n::ta(
+                        "input.too_many_pending",
+                        &[("max", MAX_PENDING_REQUESTS.to_string())],
+                    ),
                 });
             }
             pending.insert(
@@ -521,14 +545,17 @@ impl InputBroker {
     ) -> Result<Vec<InputRequestView>, InputError> {
         if requests.is_empty() {
             return Err(InputError::Invalid {
-                message: "input_required 没有输入请求".to_string(),
+                message: i18n::t("input.empty_requests"),
             });
         }
         if requests.len() > MAX_INPUT_REQUESTS {
             return Err(InputError::Invalid {
-                message: format!(
-                    "单轮输入请求 {} 条，超过上限 {MAX_INPUT_REQUESTS}",
-                    requests.len()
+                message: i18n::ta(
+                    "input.too_many_requests",
+                    &[
+                        ("count", requests.len().to_string()),
+                        ("max", MAX_INPUT_REQUESTS.to_string()),
+                    ],
                 ),
             });
         }
@@ -543,14 +570,21 @@ impl InputBroker {
                     } => {
                         let schema = serde_json::to_value(requested_schema).map_err(|error| {
                             InputError::Invalid {
-                                message: format!("elicitation schema 序列化失败：{error}"),
+                                message: i18n::ta(
+                                    "input.schema_serialize_failed",
+                                    &[("error", error.to_string())],
+                                ),
                             }
                         })?;
                         let bytes = serde_json::to_vec(&schema).map(|value| value.len()).unwrap_or(0);
                         if bytes > MAX_INPUT_SCHEMA_BYTES {
                             return Err(InputError::Invalid {
-                                message: format!(
-                                    "elicitation schema {bytes} 字节，超过上限 {MAX_INPUT_SCHEMA_BYTES}"
+                                message: i18n::ta(
+                                    "input.schema_too_large",
+                                    &[
+                                        ("bytes", bytes.to_string()),
+                                        ("max", MAX_INPUT_SCHEMA_BYTES.to_string()),
+                                    ],
                                 ),
                             });
                         }
@@ -635,10 +669,12 @@ fn build_responses(
 ) -> Result<InputResponses, InputError> {
     if answers.len() != requests.len() {
         return Err(InputError::InvalidAnswer {
-            message: format!(
-                "应答 {} 条，请求 {} 条",
-                answers.len(),
-                requests.len()
+            message: i18n::ta(
+                "input.answer_count_mismatch",
+                &[
+                    ("answers", answers.len().to_string()),
+                    ("requests", requests.len().to_string()),
+                ],
             ),
         });
     }
@@ -647,12 +683,12 @@ fn build_responses(
     for answer in answers {
         if !seen.insert(answer.key.clone()) {
             return Err(InputError::InvalidAnswer {
-                message: format!("重复的输入 key：{}", answer.key),
+                message: i18n::ta("input.duplicate_key", &[("key", answer.key.clone())]),
             });
         }
         let Some(request) = requests.get(&answer.key) else {
             return Err(InputError::InvalidAnswer {
-                message: format!("未知的输入 key：{}", answer.key),
+                message: i18n::ta("input.unknown_key", &[("key", answer.key.clone())]),
             });
         };
         let InputRequest::Elicitation(request) = request else {
@@ -671,17 +707,23 @@ fn build_responses(
         let mut result = ElicitResult::new(action);
         if answer.action == InputAction::Accept && form {
             let content = answer.content.clone().ok_or_else(|| InputError::InvalidAnswer {
-                message: format!("{} 接受输入但缺少 content", answer.key),
+                message: i18n::ta("input.missing_content", &[("key", answer.key.clone())]),
             })?;
             if !content.is_object() {
                 return Err(InputError::InvalidAnswer {
-                    message: format!("{} 的 content 必须是 JSON 对象", answer.key),
+                    message: i18n::ta(
+                        "input.content_not_object",
+                        &[("key", answer.key.clone())],
+                    ),
                 });
             }
             result = result.with_content(content);
         }
         let value = serde_json::to_value(result).map_err(|error| InputError::Invalid {
-            message: format!("elicitation 结果序列化失败：{error}"),
+            message: i18n::ta(
+                "input.result_serialize_failed",
+                &[("error", error.to_string())],
+            ),
         })?;
         responses.insert(answer.key.clone(), value);
     }

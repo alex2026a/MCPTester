@@ -18,6 +18,8 @@ use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
 
+use crate::i18n;
+
 use super::{AuthorizationValue, normalize_authorization};
 use crate::mcp::error::McpError;
 use crate::mcp::models::HttpConfig;
@@ -36,7 +38,7 @@ fn prepare(cfg: &HttpConfig, default_timeout_secs: u64) -> Result<PreparedHttp, 
             continue;
         };
         let name = HeaderName::from_bytes(kv.key.as_bytes()).map_err(|e| McpError::Config {
-            message: format!("请求头名称非法「{}」：{e}", kv.key),
+            message: i18n::ta("transport.http_header_invalid", &[("key", kv.key.clone()), ("error", e.to_string())]),
         })?;
 
         if name == AUTHORIZATION {
@@ -48,7 +50,7 @@ fn prepare(cfg: &HttpConfig, default_timeout_secs: u64) -> Result<PreparedHttp, 
                 Some(AuthorizationValue::Raw(raw)) => {
                     // 其他 scheme 原样透传（自定义头通道不做前缀处理）
                     let raw_value = HeaderValue::from_str(&raw).map_err(|e| McpError::Config {
-                        message: format!("Authorization 头值非法：{e}"),
+                        message: i18n::ta("transport.authorization_invalid", &[("error", e.to_string())]),
                     })?;
                     custom_headers.insert(name, raw_value);
                 }
@@ -58,7 +60,7 @@ fn prepare(cfg: &HttpConfig, default_timeout_secs: u64) -> Result<PreparedHttp, 
         }
 
         let value = HeaderValue::from_str(value).map_err(|e| McpError::Config {
-            message: format!("请求头值非法「{}」：{e}", kv.key),
+            message: i18n::ta("transport.header_value_invalid", &[("key", kv.key.clone()), ("error", e.to_string())]),
         })?;
         custom_headers.insert(name, value);
     }
@@ -70,7 +72,7 @@ fn prepare(cfg: &HttpConfig, default_timeout_secs: u64) -> Result<PreparedHttp, 
         builder = builder.danger_accept_invalid_certs(true);
     }
     let client = builder.build().map_err(|e| McpError::TransportFailed {
-        message: format!("HTTP 客户端创建失败：{e}"),
+        message: i18n::ta("transport.http_client_failed", &[("error", e.to_string())]),
     })?;
 
     let mut config = StreamableHttpClientTransportConfig::with_uri(cfg.url.clone());

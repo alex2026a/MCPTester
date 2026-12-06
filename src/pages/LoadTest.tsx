@@ -3,22 +3,25 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { EmptyState } from "../components/EmptyState";
 import { ServerSelect } from "../components/ServerSelect";
+import { ServerStatusActions } from "../components/ServerStatusActions";
 import { LiveDashboard } from "../components/loadtest/LiveDashboard";
 import { ProfileDialog } from "../components/loadtest/ProfileDialog";
 import { RunResult } from "../components/loadtest/RunResult";
 import { getActiveLoadTest, getLoadRun, listLoadRuns } from "../api/loadtest";
 import { listServers } from "../api/servers";
 import { listTestCases, listTestSuites } from "../api/tests";
+import { useT } from "../i18n";
+import type { MessageKey } from "../i18n/types";
 import { pickDefaultServerId } from "../lib/serverOrder";
-import type { LoadRunStatus } from "../types/loadtest";
+import type { LoadRunStatus, LoadStage } from "../types/loadtest";
 
-const STATUS_LABEL: Record<LoadRunStatus, string> = {
-  running: "运行中",
-  completed: "完成",
-  failed: "失败",
-  canceled: "取消",
-  interrupted: "中断",
-  aborted: "自动中止",
+const STATUS_KEY: Record<LoadRunStatus, MessageKey> = {
+  running: "loadTest.status.running",
+  completed: "loadTest.status.completed",
+  failed: "loadTest.status.failed",
+  canceled: "loadTest.status.canceled",
+  interrupted: "loadTest.status.interrupted",
+  aborted: "loadTest.status.aborted",
 };
 
 const STATUS_CLASS: Record<LoadRunStatus, string> = {
@@ -30,12 +33,9 @@ const STATUS_CLASS: Record<LoadRunStatus, string> = {
   aborted: "bg-red-50 text-red-600",
 };
 
-function formatTime(value: string): string {
-  return new Date(value).toLocaleString();
-}
-
 /** 压测页：配置、实时看板、历史与结果。 */
 export function LoadTest() {
+  const { t, formatDate, formatPercent } = useT();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const servers = useQuery({ queryKey: ["servers"], queryFn: listServers });
@@ -48,6 +48,7 @@ export function LoadTest() {
     suiteName: string;
     profileName: string;
     startedAt: string;
+    stages: LoadStage[];
   } | null>(null);
 
   const serverList = servers.data ?? [];
@@ -98,6 +99,7 @@ export function LoadTest() {
         suiteName: localActive.suiteName,
         profileName: localActive.profileName,
         startedAt: localActive.startedAt,
+        stages: localActive.stages,
       }
     : active.data
       ? {
@@ -105,6 +107,7 @@ export function LoadTest() {
           suiteName: active.data.suite_name,
           profileName: active.data.profile_name,
           startedAt: active.data.started_at,
+          stages: active.data.stages ?? [],
         }
       : null;
   const live =
@@ -129,7 +132,9 @@ export function LoadTest() {
   return (
     <section className="flex h-full flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-xl font-semibold text-slate-800">压测</h2>
+        <h2 className="text-xl font-semibold text-slate-800">
+          {t("loadTest.title")}
+        </h2>
         <ServerSelect
           servers={serverList}
           value={activeServerId}
@@ -138,10 +143,11 @@ export function LoadTest() {
             setSuiteId("");
             setSearchParams({}, { replace: true });
           }}
-          placeholder="选择服务器"
+          placeholder={t("loadTest.selectServer")}
           className="rounded border border-slate-200 px-2 py-1 text-xs"
-          ariaLabel="选择压测服务器"
+          ariaLabel={t("loadTest.selectServerAria")}
         />
+        <ServerStatusActions key={activeServer?.id} server={activeServer} />
         <select
           className="rounded border border-slate-200 px-2 py-1 text-xs"
           value={activeSuite?.id ?? ""}
@@ -150,14 +156,17 @@ export function LoadTest() {
             setSearchParams({}, { replace: true });
           }}
           disabled={suiteList.length === 0}
-          aria-label="选择压测套件"
+          aria-label={t("loadTest.selectSuiteAria")}
         >
           {suiteList.length === 0 ? (
-            <option value="">无套件</option>
+            <option value="">{t("loadTest.noSuite")}</option>
           ) : (
             suiteList.map((suite) => (
               <option key={suite.id} value={suite.id}>
-                {suite.name}（{suite.enabled_count}）
+                {t("loadTest.suiteOption", {
+                  name: suite.name,
+                  count: suite.enabled_count,
+                })}
               </option>
             ))
           )}
@@ -165,22 +174,24 @@ export function LoadTest() {
         <button
           type="button"
           className="rounded bg-slate-800 px-3 py-1 text-xs text-white hover:bg-slate-700 disabled:opacity-50"
-          disabled={!ready || !activeSuite || caseList.length === 0 || Boolean(live)}
+          disabled={
+            !ready || !activeSuite || caseList.length === 0 || Boolean(live)
+          }
           title={
             !ready
-              ? "服务器未连接，请先连接"
+              ? t("loadTest.serverNotConnected")
               : !activeSuite
-                ? "请先在测试页创建套件"
+                ? t("loadTest.createSuiteFirst")
                 : caseList.length === 0
-                  ? "套件没有启用的用例"
+                  ? t("loadTest.noEnabledCases")
                   : undefined
           }
           onClick={() => setDialogOpen(true)}
         >
-          新建压测
+          {t("loadTest.newLoadTest")}
         </button>
         <span className="ml-auto text-[11px] text-slate-400">
-          本版为闭环固定/阶梯 VU；结果用于开发期摸底，不作为生产容量验收。
+          {t("loadTest.scopeNote")}
         </span>
       </div>
 
@@ -190,6 +201,7 @@ export function LoadTest() {
           suiteName={live.suiteName}
           profileName={live.profileName}
           startedAt={live.startedAt}
+          stages={live.stages}
           latest={latest}
           onFinished={(runId) => {
             setLocalActive(null);
@@ -207,20 +219,24 @@ export function LoadTest() {
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[280px_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white">
           <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-xs font-medium text-slate-500">
-            <span>压测历史</span>
+            <span>{t("loadTest.history")}</span>
             <button
               type="button"
               className="text-[11px] text-slate-400 hover:text-slate-600"
               onClick={() => refresh()}
             >
-              刷新
+              {t("loadTest.refresh")}
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {runs.isLoading ? (
-              <div className="p-2 text-xs text-slate-400">加载中…</div>
+              <div className="p-2 text-xs text-slate-400">
+                {t("loadTest.loading")}
+              </div>
             ) : runList.length === 0 ? (
-              <div className="p-2 text-xs text-slate-400">还没有压测运行</div>
+              <div className="p-2 text-xs text-slate-400">
+                {t("loadTest.noRuns")}
+              </div>
             ) : (
               <div className="space-y-1">
                 {runList.map((run) => (
@@ -241,15 +257,15 @@ export function LoadTest() {
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] ${STATUS_CLASS[run.status]}`}
                       >
-                        {STATUS_LABEL[run.status]}
+                        {t(STATUS_KEY[run.status] ?? "loadTest.status.failed")}
                       </span>
                     </div>
                     <div className="mt-0.5 truncate text-[10px] text-slate-400">
-                      {run.suite_name} · {formatTime(run.started_at)}
+                      {run.suite_name} · {formatDate(run.started_at)}
                     </div>
                     <div className="mt-0.5 flex gap-2 text-[10px] text-slate-500">
-                      <span>{run.total} 次</span>
-                      <span>{(run.success_rate * 100).toFixed(0)}%</span>
+                      <span>{t("loadTest.calls", { count: run.total })}</span>
+                      <span>{formatPercent(run.success_rate, 0)}</span>
                       <span>{run.rps.toFixed(1)} req/s</span>
                       <span>p95 {run.p95_ms}ms</span>
                     </div>
@@ -262,13 +278,15 @@ export function LoadTest() {
 
         <div className="min-h-0 overflow-y-auto">
           {detail.isLoading ? (
-            <div className="p-4 text-xs text-slate-400">加载结果…</div>
+            <div className="p-4 text-xs text-slate-400">
+              {t("loadTest.loadingResult")}
+            </div>
           ) : detail.data ? (
             <RunResult run={detail.data} />
           ) : (
             <EmptyState
-              title="还没有压测结果"
-              description="连接服务器、选择测试套件后，点击「新建压测」开始。"
+              title={t("loadTest.emptyTitle")}
+              description={t("loadTest.emptyDescription")}
             />
           )}
         </div>
@@ -281,13 +299,14 @@ export function LoadTest() {
           suiteName={activeSuite.name}
           cases={caseList}
           onClose={() => setDialogOpen(false)}
-          onStarted={(runId, profileName) => {
+          onStarted={(runId, profileName, stages) => {
             setHiddenRunId(null);
             setLocalActive({
               runId,
               suiteName: activeSuite.name,
               profileName,
               startedAt: new Date().toISOString(),
+              stages,
             });
             refresh();
           }}

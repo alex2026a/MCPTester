@@ -6,6 +6,7 @@ import {
   startOAuthLogin,
   type OAuthLoginStart,
 } from "../api/oauth";
+import { translate, useT } from "../i18n";
 import { toErrorInfo } from "../lib/errors";
 
 interface OAuthLoginDialogProps {
@@ -24,6 +25,7 @@ export function OAuthLoginDialog({
   onClose,
   onAuthorized,
 }: OAuthLoginDialogProps) {
+  const { t } = useT();
   const [start, setStart] = useState<OAuthLoginStart | null>(null);
   const [phase, setPhase] = useState<Phase>("starting");
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export function OAuthLoginDialog({
       if (!result.browser_opened) {
         setError(
           result.open_error ??
-            "未能自动打开系统浏览器，请复制授权链接手动打开。",
+            translate("servers.oauthLogin.openFailed"),
         );
       }
     } catch (err) {
@@ -91,7 +93,7 @@ export function OAuthLoginDialog({
         onAuthorizedRef.current();
         onCloseRef.current();
       } else if (payload.state === "error") {
-        setError(payload.message ?? "OAuth 登录失败");
+        setError(payload.message ?? translate("servers.oauthLogin.loginFailed"));
         setPhase("error");
       } else {
         setPhase("canceled");
@@ -130,30 +132,30 @@ export function OAuthLoginDialog({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="text-base font-semibold text-slate-800">
-              OAuth 登录 · {serverName}
+              {t("servers.oauthLogin.title", { name: serverName })}
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              将在系统浏览器完成授权；本窗口只等待回调，不会接触密码。
+              {t("servers.oauthLogin.description")}
             </p>
           </div>
           <button
             type="button"
             className="text-sm text-slate-400 hover:text-slate-600"
             onClick={close}
-            aria-label="关闭登录窗口"
+            aria-label={t("servers.oauthLogin.closeAria")}
           >
             ×
           </button>
         </div>
 
         {phase === "starting" ? (
-          <p className="text-sm text-slate-500">正在准备授权链接…</p>
+          <p className="text-sm text-slate-500">{t("servers.oauthLogin.preparing")}</p>
         ) : null}
 
         {start ? (
           <div className="space-y-2">
             <label className="block space-y-1 text-xs text-slate-600">
-              授权链接
+              {t("servers.oauthLogin.authUrl")}
               <textarea
                 readOnly
                 className="h-20 w-full resize-none rounded border border-slate-200 bg-slate-50 p-2 font-mono text-[11px] text-slate-600"
@@ -162,14 +164,18 @@ export function OAuthLoginDialog({
               />
             </label>
             <p className="text-[11px] text-slate-500">
-              回调地址：{start.redirect_uri} · 超时{" "}
-              {Math.round(start.flow_timeout_secs / 60)} 分钟
+              {t("servers.oauthLogin.callback", {
+                uri: start.redirect_uri,
+                minutes: Math.round(start.flow_timeout_secs / 60),
+              })}
             </p>
             <p className="text-[11px] text-slate-500">
-              请求权限：
-              {(start.scopes ?? []).length > 0
-                ? (start.scopes ?? []).join(" ")
-                : "由授权服务器决定"}
+              {t("servers.oauthLogin.scopes", {
+                scopes:
+                  (start.scopes ?? []).length > 0
+                    ? (start.scopes ?? []).join(" ")
+                    : t("servers.oauthLogin.scopeServer"),
+              })}
             </p>
             {start.callback_warning ? (
               <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
@@ -182,14 +188,14 @@ export function OAuthLoginDialog({
                 className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50"
                 onClick={() => void openUrl(start.auth_url).catch(() => {})}
               >
-                重新打开浏览器
+                {t("servers.oauthLogin.reopen")}
               </button>
               <button
                 type="button"
                 className="rounded border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
                 onClick={() => void copyUrl()}
               >
-                {copied ? "已复制" : "复制链接"}
+                {copied ? t("common.copied") : t("servers.oauthLogin.copyLink")}
               </button>
             </div>
           </div>
@@ -197,7 +203,7 @@ export function OAuthLoginDialog({
 
         {phase === "waiting" ? (
           <p className="text-xs text-amber-600">
-            正在等待浏览器授权完成…如浏览器未自动打开，请复制上方链接。
+            {t("servers.oauthLogin.waiting")}
           </p>
         ) : null}
 
@@ -208,7 +214,7 @@ export function OAuthLoginDialog({
         ) : null}
 
         {phase === "canceled" ? (
-          <p className="text-xs text-slate-500">登录已取消。</p>
+          <p className="text-xs text-slate-500">{t("servers.oauthLogin.canceled")}</p>
         ) : null}
 
         <div className="flex items-center justify-end gap-2">
@@ -218,7 +224,7 @@ export function OAuthLoginDialog({
               className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700"
               onClick={() => void begin()}
             >
-              重试
+              {t("servers.oauthLogin.retry")}
             </button>
           ) : null}
           <button
@@ -226,7 +232,9 @@ export function OAuthLoginDialog({
             className="rounded border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
             onClick={close}
           >
-            {phase === "waiting" ? "取消登录" : "关闭"}
+            {phase === "waiting"
+              ? t("servers.oauthLogin.cancelLogin")
+              : t("servers.oauthLogin.close")}
           </button>
         </div>
       </div>

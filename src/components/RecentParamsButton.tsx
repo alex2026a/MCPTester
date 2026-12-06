@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { getCallParams, listRecentCallParams } from "../api/history";
+import { translate, useT } from "../i18n";
 import { replayArguments } from "../lib/replay";
 import { toast } from "../stores/toast";
 import {
@@ -50,16 +51,23 @@ function formatWhen(iso: string): string {
 function statusLabel(status: RecentCallParam["status"]) {
   switch (status) {
     case "ok":
-      return { text: "成功", className: "text-emerald-600" };
+      return { text: translate("recentParams.ok"), className: "text-emerald-600" };
     case "error":
-      return { text: "失败", className: "text-red-600" };
+      return {
+        text: translate("recentParams.error"),
+        className: "text-red-600",
+      };
     default:
-      return { text: "取消", className: "text-slate-500" };
+      return {
+        text: translate("recentParams.canceled"),
+        className: "text-slate-500",
+      };
   }
 }
 
 /** 接口页“历史参数”按钮与浮层。只回填参数，不自动发送。 */
 export function RecentParamsButton({ context, onApply }: Props) {
+  const { t } = useT();
   const navigate = useNavigate();
   const panelId = useId();
   const [open, setOpen] = useState(false);
@@ -207,7 +215,7 @@ export function RecentParamsButton({ context, onApply }: Props) {
       closePanel(true);
     } catch (error) {
       if (mountedRef.current && seq === requestSeq.current) {
-        toast.fromError(error, "读取历史参数失败");
+        toast.fromError(error, translate("recentParams.readFailed"));
         void query.refetch();
       }
     } finally {
@@ -239,13 +247,13 @@ export function RecentParamsButton({ context, onApply }: Props) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={panelId}
-        title="加载本接口最近发送过的参数"
+        title={t("recentParams.buttonTitle")}
         onClick={() => {
           if (open) closePanel(true);
           else openPanel();
         }}
       >
-        历史参数 ▾
+        {t("recentParams.button")}
       </button>
 
       {open && placement
@@ -254,7 +262,7 @@ export function RecentParamsButton({ context, onApply }: Props) {
               ref={panelRef}
               id={panelId}
               role="dialog"
-              aria-label="最近参数"
+              aria-label={t("recentParams.panel")}
               tabIndex={-1}
               className="fixed z-50 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl outline-none"
               style={{
@@ -266,7 +274,9 @@ export function RecentParamsButton({ context, onApply }: Props) {
               }}
             >
               <div className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs text-slate-500">
-                <span className="font-medium text-slate-700">最近参数</span>
+                <span className="font-medium text-slate-700">
+                  {t("recentParams.panel")}
+                </span>
                 <span className="truncate font-mono text-[10px] text-slate-400">
                   {context.target}
                 </span>
@@ -274,21 +284,27 @@ export function RecentParamsButton({ context, onApply }: Props) {
 
               <div className="min-h-0 flex-1 overflow-y-auto">
                 {query.isLoading ? (
-                  <div className="p-3 text-xs text-slate-400">读取历史…</div>
+                  <div className="p-3 text-xs text-slate-400">
+                    {t("recentParams.loading")}
+                  </div>
                 ) : query.isError ? (
                   <div className="space-y-2 p-3 text-xs text-red-500">
-                    <div>历史参数加载失败：{String(query.error)}</div>
+                    <div>
+                      {t("recentParams.loadFailed", {
+                        error: String(query.error),
+                      })}
+                    </div>
                     <button
                       type="button"
                       className="rounded border border-slate-200 px-2 py-0.5 text-slate-600 hover:bg-slate-50"
                       onClick={() => void query.refetch()}
                     >
-                      重试
+                      {t("recentParams.retry")}
                     </button>
                   </div>
                 ) : items.length === 0 ? (
                   <div className="p-3 text-xs text-slate-400">
-                    这个接口还没有调用记录，发送一次后这里会自动出现。
+                    {t("recentParams.empty")}
                   </div>
                 ) : (
                   items.map((item) => {
@@ -313,7 +329,9 @@ export function RecentParamsButton({ context, onApply }: Props) {
                             {formatDuration(item.duration_ms)}
                           </span>
                           <span className="shrink-0 rounded bg-slate-100 px-1 text-[10px] text-slate-500">
-                            {item.origin === "test" ? "测试" : "手工"}
+                            {item.origin === "test"
+                              ? t("recentParams.test")
+                              : t("recentParams.manual")}
                           </span>
                           {item.repeat_count > 1 ? (
                             <span className="shrink-0 text-slate-400">
@@ -321,11 +339,13 @@ export function RecentParamsButton({ context, onApply }: Props) {
                             </span>
                           ) : null}
                           {loading ? (
-                            <span className="ml-auto text-slate-400">载入中…</span>
+                            <span className="ml-auto text-slate-400">
+                              {t("recentParams.loadingItem")}
+                            </span>
                           ) : null}
                         </div>
                         <div className="mt-0.5 truncate font-mono text-[11px] text-slate-600">
-                          {item.preview || "无参数"}
+                          {item.preview || t("recentParams.noParams")}
                         </div>
                       </button>
                     );
@@ -340,14 +360,14 @@ export function RecentParamsButton({ context, onApply }: Props) {
                     checked={includeTest}
                     onChange={(event) => setIncludeTest(event.target.checked)}
                   />
-                  包含测试调用
+                  {t("recentParams.includeTest")}
                 </label>
                 <button
                   type="button"
                   className="ml-auto text-sky-600 hover:underline"
                   onClick={openHistory}
                 >
-                  查看该接口全部历史 →
+                  {t("recentParams.viewAll")}
                 </button>
               </div>
             </div>,

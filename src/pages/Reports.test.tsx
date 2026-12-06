@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Reports } from "./Reports";
+import { applyLocale } from "../stores/locale";
 import type {
   Coverage,
   RunOptions,
@@ -246,6 +247,17 @@ beforeEach(() => {
 });
 
 describe("Reports 页面", () => {
+  it("英文界面渲染报告页", async () => {
+    applyLocale("en-US");
+    renderReports("/reports?run=run-2");
+
+    expect(
+      await screen.findByRole("heading", { name: "Test reports" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Case results")).toBeInTheDocument();
+    expect(screen.getByText("Effective pass rate")).toBeInTheDocument();
+  });
+
   it("通过 run 参数打开时选中指定运行", async () => {
     renderReports("/reports?run=run-2");
 

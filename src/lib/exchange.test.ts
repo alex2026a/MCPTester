@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyLocale } from "../stores/locale";
 import type { CallRecord } from "../types/models";
 import {
   buildPairJson,
@@ -280,6 +281,15 @@ describe("exchange", () => {
       JSON.parse(buildResponseBodyText(truncated, full) ?? "null"),
     ).toEqual(full);
     expect(buildResponseEnvelope(truncated, full)?.result).toEqual(full);
+  });
+
+  it("英文界面复制 Markdown 使用英文标签", () => {
+    applyLocale("en-US");
+    const text = buildPairMarkdown(record());
+    expect(text).toContain("### MCP call record");
+    expect(text).toContain("- Server: mock (stdio)");
+    expect(text).toContain("**Request**");
+    expect(text).toContain("**Response**");
   });
 
   it("成对 Markdown 包含元信息、请求和响应", () => {

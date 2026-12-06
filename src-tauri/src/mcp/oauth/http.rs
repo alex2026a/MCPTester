@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use futures::StreamExt;
+use crate::i18n;
 use oauth2::http::Response as OAuthResponse;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
@@ -181,7 +182,7 @@ fn build_headers(cfg: &HttpConfig) -> Result<HeaderMap, OAuthHttpClientError> {
         let key = item.key.trim();
         if key.is_empty() {
             return Err(Box::new(OAuthHttpError::InvalidHeader(
-                "请求头名称不能为空".to_string(),
+                i18n::t("oauth_http.header_name_empty"),
             )));
         }
         let lower = key.to_ascii_lowercase();
@@ -189,8 +190,9 @@ fn build_headers(cfg: &HttpConfig) -> Result<HeaderMap, OAuthHttpClientError> {
             continue;
         }
         if !seen.insert(lower.clone()) {
-            return Err(Box::new(OAuthHttpError::InvalidHeader(format!(
-                "OAuth 请求头「{key}」重复"
+            return Err(Box::new(OAuthHttpError::InvalidHeader(i18n::ta(
+                "oauth_http.header_duplicate",
+                &[("key", key.to_string())],
             ))));
         }
         let Some(value) = item.value.as_deref().filter(|value| !value.is_empty()) else {
@@ -198,13 +200,15 @@ fn build_headers(cfg: &HttpConfig) -> Result<HeaderMap, OAuthHttpClientError> {
             continue;
         };
         let name = HeaderName::from_bytes(key.as_bytes()).map_err(|e| {
-            Box::new(OAuthHttpError::InvalidHeader(format!(
-                "请求头名称「{key}」非法：{e}"
+            Box::new(OAuthHttpError::InvalidHeader(i18n::ta(
+                "oauth_http.header_name_invalid",
+                &[("key", key.to_string()), ("error", e.to_string())],
             )))
         })?;
         let value = HeaderValue::from_str(value).map_err(|e| {
-            Box::new(OAuthHttpError::InvalidHeader(format!(
-                "请求头「{key}」的值非法：{e}"
+            Box::new(OAuthHttpError::InvalidHeader(i18n::ta(
+                "oauth_http.header_value_invalid",
+                &[("key", key.to_string()), ("error", e.to_string())],
             )))
         })?;
         headers.insert(name, value);
@@ -212,15 +216,31 @@ fn build_headers(cfg: &HttpConfig) -> Result<HeaderMap, OAuthHttpClientError> {
     Ok(headers)
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 enum OAuthHttpError {
-    #[error("OAuth 端点必须是 https（loopback 或显式允许明文 HTTP 除外）：{0}")]
     InsecureUrl(String),
-    #[error("OAuth 请求头配置错误：{0}")]
     InvalidHeader(String),
-    #[error("OAuth 响应体超过 {0} 字节")]
     BodyTooLarge(usize),
 }
+
+impl std::fmt::Display for OAuthHttpError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            OAuthHttpError::InsecureUrl(value) => i18n::ta(
+                "oauth_http.endpoint_https",
+                &[("value", value.clone())],
+            ),
+            OAuthHttpError::InvalidHeader(message) => message.clone(),
+            OAuthHttpError::BodyTooLarge(bytes) => i18n::ta(
+                "oauth_http.response_too_large",
+                &[("bytes", bytes.to_string())],
+            ),
+        };
+        formatter.write_str(&text)
+    }
+}
+
+impl std::error::Error for OAuthHttpError {}
 
 impl OAuthHttpClient for McpOAuthHttpClient {
     fn execute(&self, request: OAuthHttpRequest) -> OAuthHttpClientFuture<'_> {

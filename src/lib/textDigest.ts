@@ -7,6 +7,7 @@
 
 import { buildMcpView, type McpBlock } from "../components/json/mcpView";
 import { formatBytes } from "../components/json/format";
+import { translate } from "../i18n";
 import { redactSensitive } from "./sensitive";
 import { stringifyJson } from "./exchange";
 import type { CallRecord } from "../types/models";
@@ -37,7 +38,12 @@ function renderBlock(block: McpBlock): string | null {
       return `[resource ${meta}]`;
     }
     case "link":
-      return `[link] ${block.uri}${block.name ? `（${block.name}）` : ""}`;
+      return translate("textDigest.linkLabel", {
+        uri: block.uri,
+        name: block.name
+          ? translate("textDigest.linkName", { name: block.name })
+          : "",
+      });
     case "json":
       return `[${block.label}]\n${stringifyJson(block.value)}`;
     default:

@@ -2,8 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { ResultViewer } from "./ResultViewer";
 import type { CallRecord } from "../types/models";
+
+vi.mock("@tauri-apps/plugin-dialog", async () => {
+  const actual = await vi.importActual<typeof import("@tauri-apps/plugin-dialog")>(
+    "@tauri-apps/plugin-dialog",
+  );
+  return { ...actual, ask: vi.fn().mockResolvedValue(true) };
+});
 
 const invokeMock = vi.mocked(invoke);
 
@@ -115,7 +123,7 @@ describe("ResultViewer", () => {
       }
       return null;
     }) as typeof invoke);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.mocked(ask).mockResolvedValue(false);
 
     render(
       <ResultViewer
@@ -128,7 +136,7 @@ describe("ResultViewer", () => {
       recordId: "c1",
     });
 
-    confirm.mockReturnValue(true);
+    confirm.mockResolvedValue(true);
     await userEvent.click(screen.getByRole("button", { name: "打开完整结果" }));
     expect(await screen.findByText("完整结果")).toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledWith("read_full_result", { recordId: "c1" });

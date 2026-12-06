@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useT } from "../../i18n";
 import { formatBytes } from "./format";
 import { JsonText } from "./JsonText";
 import { JsonTree } from "./JsonTree";
@@ -65,13 +66,14 @@ export function MessageViewer({
   defaultTab,
   tabs,
   showToolbar = true,
-  copyLabel = "复制全部",
+  copyLabel,
   showCopy = true,
   contentClassName = "max-h-80 overflow-auto",
   fill = false,
   onOpenFullResult,
   onRevealFullResult,
 }: MessageViewerProps) {
+  const { t } = useT();
   const rawText = useMemo(() => {
     if (typeof text === "string") return text;
     try {
@@ -195,7 +197,11 @@ export function MessageViewer({
             }`}
             onClick={() => changeTab(item)}
           >
-            {item === "rendered" ? "渲染" : item === "tree" ? "结构" : "原文"}
+            {item === "rendered"
+              ? t("jsonView.tabRendered")
+              : item === "tree"
+                ? t("jsonView.tabTree")
+                : t("jsonView.tabRaw")}
           </button>
         ))}
       </div>
@@ -203,7 +209,7 @@ export function MessageViewer({
       <div className="relative flex items-center gap-1">
         <input
           className="w-40 rounded border border-slate-200 px-1.5 py-0.5 text-xs"
-          placeholder="搜索…"
+          placeholder={t("jsonView.searchPlaceholder")}
           value={search}
           onChange={(event) => changeSearch(event.target.value)}
           onKeyDown={(event) => {
@@ -218,14 +224,19 @@ export function MessageViewer({
         />
         {search.trim() ? (
           <span className="min-w-10 text-[10px] text-slate-400">
-            {matchCount > 0 ? `${(activeMatch % matchCount) + 1}/${matchCount}` : "0 处"}
+            {matchCount > 0
+              ? t("jsonView.matches", {
+                  current: (activeMatch % matchCount) + 1,
+                  count: matchCount,
+                })
+              : t("jsonView.zeroMatches")}
           </span>
         ) : null}
         {tab === "tree" && search.trim() && treeMatches.length > 0 ? (
           <button
             type="button"
             className="rounded border border-slate-200 px-1 text-[10px] text-slate-500 hover:bg-slate-50"
-            title="匹配列表"
+            title={t("jsonView.matchList")}
             onClick={() => setMatchListOpen((open) => !open)}
           >
             ▾
@@ -237,7 +248,7 @@ export function MessageViewer({
               type="button"
               className="rounded border border-slate-200 px-1 text-[10px] text-slate-500 hover:bg-slate-50 disabled:opacity-40"
               disabled={matchCount <= 0}
-              title="上一处"
+              title={t("jsonView.prevMatch")}
               onClick={() => stepMatch(-1)}
             >
               ‹
@@ -246,7 +257,7 @@ export function MessageViewer({
               type="button"
               className="rounded border border-slate-200 px-1 text-[10px] text-slate-500 hover:bg-slate-50 disabled:opacity-40"
               disabled={matchCount <= 0}
-              title="下一处"
+              title={t("jsonView.nextMatch")}
               onClick={() => stepMatch(1)}
             >
               ›
@@ -271,7 +282,9 @@ export function MessageViewer({
                 <div className="truncate font-mono text-[10px] text-slate-500">{match.pathText}</div>
                 <div className="truncate text-[11px] text-slate-700">
                   <span className="mr-1 rounded bg-slate-100 px-1 text-[9px] text-slate-400">
-                    {match.kind === "key" ? "键" : "值"}
+                    {match.kind === "key"
+                      ? t("jsonView.key")
+                      : t("jsonView.value")}
                   </span>
                   {match.preview}
                 </div>
@@ -288,12 +301,12 @@ export function MessageViewer({
           onChange={(event) =>
             setExpandDepth(event.target.value === "all" ? "all" : Number(event.target.value))
           }
-          title="展开层级"
+          title={t("jsonView.expandDepth")}
         >
-          <option value="1">展开 1 层</option>
-          <option value="2">展开 2 层</option>
-          <option value="3">展开 3 层</option>
-          <option value="all">全部展开</option>
+          <option value="1">{t("jsonView.expand1")}</option>
+          <option value="2">{t("jsonView.expand2")}</option>
+          <option value="3">{t("jsonView.expand3")}</option>
+          <option value="all">{t("jsonView.expandAll")}</option>
         </select>
       ) : null}
 
@@ -306,9 +319,9 @@ export function MessageViewer({
               : "border-slate-200 text-slate-600 hover:bg-slate-50"
           }`}
           onClick={() => setWrap((current) => !current)}
-          title="自动换行"
+          title={t("jsonView.wrap")}
         >
-          换行
+          {t("jsonView.wrap")}
         </button>
       ) : null}
 
@@ -325,7 +338,9 @@ export function MessageViewer({
 
       <span className="ml-auto flex items-center gap-1.5 text-[10px] text-slate-400">
         {truncated ? (
-          <span className="rounded bg-amber-100 px-1 py-0.5 text-amber-700">已截断</span>
+          <span className="rounded bg-amber-100 px-1 py-0.5 text-amber-700">
+            {t("jsonView.truncated")}
+          </span>
         ) : null}
         <span>{formatBytes(byteSize)}</span>
       </span>
@@ -336,7 +351,7 @@ export function MessageViewer({
           className="rounded border border-amber-200 px-1.5 py-0.5 text-[10px] text-amber-700 hover:bg-amber-50"
           onClick={onOpenFullResult}
         >
-          打开全文
+          {t("jsonView.openFull")}
         </button>
       ) : null}
       {truncated && onRevealFullResult ? (
@@ -345,7 +360,7 @@ export function MessageViewer({
           className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-50"
           onClick={onRevealFullResult}
         >
-          所在文件夹
+          {t("jsonView.revealFolder")}
         </button>
       ) : null}
 
@@ -355,7 +370,9 @@ export function MessageViewer({
           className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-50"
           onClick={() => void copyAll()}
         >
-          {copiedAll ? "已复制" : copyLabel}
+          {copiedAll
+            ? t("jsonView.copied")
+            : (copyLabel ?? t("jsonView.copyAll"))}
         </button>
       ) : null}
       <button
@@ -363,7 +380,9 @@ export function MessageViewer({
         className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-50"
         onClick={() => setFullscreen((current) => !current)}
       >
-        {fullscreen ? "退出全屏" : "全屏"}
+        {fullscreen
+          ? t("jsonView.exitFullscreen")
+          : t("jsonView.fullscreen")}
       </button>
     </div>
   ) : null;
@@ -407,7 +426,7 @@ export function MessageViewer({
       <div className={`flex min-h-0 flex-col ${fill ? "h-full" : ""}`}>
         {rawTruncated ? (
           <div className="shrink-0 border-b border-amber-100 bg-amber-50 px-2 py-1 text-[10px] text-amber-700">
-            原文超过 2MB，仅显示前 2MB（复制全部仍为完整内容）。
+            {t("jsonView.rawTruncated")}
           </div>
         ) : null}
         <JsonText

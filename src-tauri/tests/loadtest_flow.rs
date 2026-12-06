@@ -4,8 +4,10 @@
 
 #![cfg(feature = "mock-server")]
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use mcptester_lib::i18n::Locale;
 use mcptester_lib::loadtest::engine::{LoadContext, run};
 use mcptester_lib::loadtest::models::{
     LoadCaseSnapshot, LoadOperation, LoadProfile, LoadRunControl, LoadRunStatus, LoadSessionMode,
@@ -108,6 +110,7 @@ fn profile(mode: LoadSessionMode, vus: u32, secs: u64, think_ms: u64) -> LoadPro
         stages: vec![LoadStage {
             duration_secs: secs,
             target_vus: vus,
+            ramp_secs: 0,
         }],
         think_time_min_ms: think_ms,
         think_time_max_ms: think_ms,
@@ -145,6 +148,7 @@ async fn run_load(
             operations,
             config,
             oauth: None,
+            locale: Locale::ZhCn,
             event_sink: None,
         },
         control,
@@ -170,6 +174,70 @@ async fn stdio_per_vu_runs_and_cleans_up() {
         outcome.summary
     );
     assert!(!outcome.series.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn stdio_ramp_reaches_intermediate_targets() {
+    let config = stdio_config(&["--transport", "stdio", "--era", "both"]);
+    let mut p = profile(LoadSessionMode::PerVu, 4, 4, 0);
+    p.stages[0].ramp_secs = 3;
+    let outcome = run_load(config, p, vec![echo_operation(), add_operation()]).await;
+    assert_eq!(outcome.status, LoadRunStatus::Completed);
+    let targets: Vec<u32> = outcome.series.iter().map(|point| point.target_vus).collect();
+    assert!(
+        targets.iter().any(|value| *value > 0 && *value < 4),
+        "应观察到 0→4 的中间目标：{targets:?}"
+    );
+    assert_eq!(
+        outcome.series.last().map(|point| point.target_vus),
+        Some(0),
+        "最终点目标应归零"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn cancel_records_stop_time_not_drain_time() {
+    let config = stdio_config(&["--transport", "stdio", "--era", "both"]);
+    let p = profile(LoadSessionMode::PerVu, 2, 5, 0);
+    let control = LoadRunControl::new("run-cancel".to_string(), config.id.clone());
+    let cancel_control = Arc::clone(&control);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        cancel_control.request_cancel("user");
+    });
+    let outcome = run(
+        LoadContext {
+            run_id: "run-cancel".to_string(),
+            server_id: config.id.clone(),
+            server_name: config.name.clone(),
+            profile: p,
+            operations: vec![echo_operation(), add_operation()],
+            config,
+            oauth: None,
+            locale: Locale::ZhCn,
+            event_sink: None,
+        },
+        control,
+    )
+    .await;
+
+    assert_eq!(outcome.status, LoadRunStatus::Canceled);
+    assert!(
+        (500..3000).contains(&outcome.summary.duration_ms),
+        "summary 应接近取消时刻：{}",
+        outcome.summary.duration_ms
+    );
+    let last_at = outcome
+        .series
+        .last()
+        .map(|point| point.at_ms)
+        .unwrap_or_default();
+    assert!(
+        (500..3000).contains(&last_at),
+        "最终点应在取消时刻，而不是 drain 后：{last_at}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -320,6 +388,7 @@ async fn cancel_with_long_think_time_returns_quickly() {
             operations: vec![echo_operation()],
             config,
             oauth: None,
+            locale: Locale::ZhCn,
             event_sink: None,
         },
         run_control,
@@ -338,7 +407,12 @@ async fn cancel_with_long_think_time_returns_quickly() {
 #[serial]
 async fn quiet_session_does_not_capture_wire() {
     let config = stdio_config(&["--transport", "stdio", "--era", "both"]);
-    let factory = LoadSessionFactory::new(config, &profile(LoadSessionMode::PerVu, 1, 1, 0), None);
+    let factory = LoadSessionFactory::new(
+        config,
+        &profile(LoadSessionMode::PerVu, 1, 1, 0),
+        None,
+        Locale::ZhCn,
+    );
     let handle = factory.connect(0).await.expect("连接失败");
     assert!(!handle.wire().enabled());
     let record = handle

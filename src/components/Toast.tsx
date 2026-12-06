@@ -4,18 +4,23 @@
 
 import { useEffect, useState } from "react";
 import { ErrorDetailDialog } from "./ErrorDetailDialog";
+import { useT } from "../i18n";
 import type { ErrorInfo } from "../lib/errors";
 import { useToastStore, type ToastItem } from "../stores/toast";
 
-const LEVEL_STYLE: Record<ToastItem["level"], { border: string; badge: string; label: string }> = {
-  success: { border: "border-emerald-200", badge: "bg-emerald-500", label: "成功" },
-  error: { border: "border-red-200", badge: "bg-red-500", label: "失败" },
-  info: { border: "border-slate-200", badge: "bg-slate-400", label: "提示" },
+const LEVEL_STYLE: Record<
+  ToastItem["level"],
+  { border: string; badge: string; labelKey: "common.success" | "common.failure" | "common.info" }
+> = {
+  success: { border: "border-emerald-200", badge: "bg-emerald-500", labelKey: "common.success" },
+  error: { border: "border-red-200", badge: "bg-red-500", labelKey: "common.failure" },
+  info: { border: "border-slate-200", badge: "bg-slate-400", labelKey: "common.info" },
 };
 
 const AUTO_DISMISS_MS = 4000;
 
 export function ToastContainer() {
+  const { t } = useT();
   const toasts = useToastStore((state) => state.toasts);
   const dismiss = useToastStore((state) => state.dismiss);
   const [detail, setDetail] = useState<ErrorInfo | null>(null);
@@ -58,7 +63,7 @@ export function ToastContainer() {
                         className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
                         onClick={() => setDetail(item.detail ?? null)}
                       >
-                        详情
+                        {t("common.details")}
                       </button>
                     ) : null}
                     {item.action ? (
@@ -78,7 +83,7 @@ export function ToastContainer() {
                       className="ml-auto text-[11px] text-slate-400 hover:text-slate-600"
                       onClick={() => dismiss(item.id)}
                     >
-                      关闭
+                      {t("common.close")}
                     </button>
                   </div>
                 </div>

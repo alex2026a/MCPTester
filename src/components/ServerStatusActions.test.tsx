@@ -67,6 +67,26 @@ describe("ServerStatusActions", () => {
     expect(screen.getByRole("button", { name: "连接中…" })).toBeDisabled();
   });
 
+  it("已连接时页头只显示状态，不显示协议与世代", () => {
+    renderActions(
+      server({
+        state: "ready",
+        handshake: {
+          server_name: "Mock Server",
+          server_version: "1.0.0",
+          protocol_version: "2026-07-28",
+          lifecycle: "modern",
+          capabilities: {},
+          instructions: null,
+        },
+      }),
+    );
+
+    expect(screen.getByText("已连接")).toBeInTheDocument();
+    expect(screen.queryByText(/2026-07-28/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/现代世代/)).not.toBeInTheDocument();
+  });
+
   it("OAuth 401 提示到服务器页登录（v0.3.0）", () => {
     renderActions(
       server({

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use tauri::State;
 
 use crate::commands::AppState;
+use crate::i18n;
 use crate::mcp::models::{
     CapabilitySnapshot, ConnectionState, PromptInfo, ResourceInfo, ResourceTemplateInfo, ToolInfo,
     TransportKind,
@@ -127,10 +128,10 @@ pub async fn export_capability_export(
         None => state.data_dir.join(default_filename(&meta, &format)),
     };
     if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败：{e}"))?;
+        std::fs::create_dir_all(parent).map_err(|e| i18n::ta("capability_export.create_dir_failed", &[("error", e.to_string())]))?;
     }
     std::fs::write(&target, payload)
-        .map_err(|e| format!("写入导出文件失败：{e}"))?;
+        .map_err(|e| i18n::ta("capability_export.write_failed", &[("error", e.to_string())]))?;
     Ok(target.display().to_string())
 }
 
@@ -142,7 +143,7 @@ async fn collect_export(
         .manager
         .handle(id)
         .await
-        .ok_or_else(|| "服务器未连接，请先连接".to_string())?;
+        .ok_or_else(|| i18n::t("call.not_connected"))?;
     let snapshot = handle
         .capabilities(false)
         .await
@@ -184,7 +185,7 @@ fn build_export(
         FORMAT_CSV => Ok(build_csv(snapshot, meta, include_schema)),
         FORMAT_CSV_PARAMS => Ok(build_csv_params(snapshot, meta)),
         FORMAT_JSON => build_json(snapshot, meta),
-        other => Err(format!("不支持的能力导出格式：{other}")),
+        other => Err(i18n::ta("capability_export.unsupported_format", &[("format", other.to_string())])),
     }
 }
 
@@ -1109,7 +1110,7 @@ fn truncate_text(value: &str, max_chars: usize) -> String {
         return value.to_string();
     }
     let mut text: String = value.chars().take(max_chars).collect();
-    text.push_str("…（已截断）");
+    text.push_str(&i18n::t("capability_export.truncated"));
     text
 }
 
@@ -1197,7 +1198,7 @@ fn build_json(snapshot: &CapabilitySnapshot, meta: &ExportMeta) -> Result<String
         },
         "snapshot": snapshot,
     });
-    serde_json::to_string_pretty(&value).map_err(|e| format!("序列化能力快照失败：{e}"))
+    serde_json::to_string_pretty(&value).map_err(|e| i18n::ta("capability_export.serialize_failed", &[("error", e.to_string())]))
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ use tokio::sync::Mutex;
 
 use rmcp::transport::auth::AuthorizationManager;
 
+use crate::i18n;
+
 use super::connection::ConnectionHandle;
 use super::error::McpError;
 use super::input::{InputBroker, UiInputHandler};
@@ -80,19 +82,19 @@ impl ConnectionManager {
         let result = match config.transport {
             TransportKind::Stdio => {
                 let stdio = config.stdio.as_ref().ok_or_else(|| McpError::Config {
-                    message: "缺少 stdio 配置".to_string(),
+                    message: i18n::t("server.missing_stdio"),
                 })?;
                 handle.connect_stdio(stdio).await
             }
             TransportKind::StreamableHttp => {
                 let http = config.http.as_ref().ok_or_else(|| McpError::Config {
-                    message: "缺少 HTTP 配置".to_string(),
+                    message: i18n::t("server.missing_http"),
                 })?;
                 handle.connect_http(http, auth_manager).await
             }
             TransportKind::Sse => {
                 let http = config.http.as_ref().ok_or_else(|| McpError::Config {
-                    message: "缺少 SSE 配置".to_string(),
+                    message: i18n::t("server.missing_sse"),
                 })?;
                 handle.connect_sse(http).await
             }

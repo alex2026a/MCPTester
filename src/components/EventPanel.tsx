@@ -21,6 +21,7 @@ import {
 } from "../api/wire";
 import { MessageViewer } from "./json/MessageViewer";
 import { formatBytes, formatClock, formatDuration } from "./json/format";
+import { translate, useT } from "../i18n";
 import { pairWireEntries, type WireInteraction } from "../lib/wire";
 import { toast } from "../stores/toast";
 
@@ -53,6 +54,7 @@ export function EventPanel({
   serverId: string;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<PanelTab>("wire");
   const [paused, setPaused] = useState(false);
@@ -241,7 +243,7 @@ export function EventPanel({
         setWire([]);
         setSelectedKey(null);
       } catch (error) {
-        toast.fromError(error, "清空报文失败");
+        toast.fromError(error, translate("events.clearFailed"));
       }
       return;
     }
@@ -259,23 +261,23 @@ export function EventPanel({
         .slice(0, 19)
         .replace(/[^0-9]/g, "");
       const path = await save({
-        title: "导出报文",
+        title: translate("events.exportTitle"),
         defaultPath: `wire-${stamp}.json`,
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (!path) return;
       const saved = await exportWireLog(serverId, path);
-      toast.success("已导出报文", {
+      toast.success(translate("events.exported"), {
         message: saved,
         action: {
-          label: "打开所在文件夹",
+          label: translate("events.showInFolder"),
           run: () => {
             void revealItemInDir(saved);
           },
         },
       });
     } catch (error) {
-      toast.fromError(error, "导出报文失败");
+      toast.fromError(error, translate("events.exportFailed"));
     }
   }
 
@@ -287,13 +289,13 @@ export function EventPanel({
           className="font-medium text-slate-600 hover:underline"
           onClick={() => openPanel(!open)}
         >
-          {open ? "▾" : "▸"} 事件面板
+          {open ? "▾" : "▸"} {t("events.panel")}
         </button>
         <div className="flex items-center gap-1">
           {(
             [
-              ["wire", "报文"],
-              ["notifications", "通知"],
+              ["wire", t("events.wire")],
+              ["notifications", t("events.notifications")],
               ["stderr", "stderr"],
             ] as const
           ).map(([key, label]) => (
@@ -318,14 +320,14 @@ export function EventPanel({
           className="rounded border border-slate-200 px-2 py-0.5 hover:bg-slate-50"
           onClick={togglePause}
         >
-          {paused ? "继续" : "暂停"}
+          {paused ? t("events.resume") : t("events.pause")}
         </button>
         <button
           type="button"
           className="rounded border border-slate-200 px-2 py-0.5 hover:bg-slate-50"
           onClick={() => void handleClear()}
         >
-          清空
+          {t("events.clear")}
         </button>
         {tab === "wire" ? (
           <>
@@ -334,7 +336,7 @@ export function EventPanel({
               className="rounded border border-slate-200 px-2 py-0.5 hover:bg-slate-50"
               onClick={() => void fetchWire()}
             >
-              刷新
+              {t("events.refresh")}
             </button>
             <label className="flex items-center gap-1 text-[11px] text-slate-500">
               <input
@@ -342,14 +344,14 @@ export function EventPanel({
                 checked={follow}
                 onChange={(event) => setFollow(event.target.checked)}
               />
-              跟随最新
+              {t("events.follow")}
             </label>
             <button
               type="button"
               className="rounded border border-slate-200 px-2 py-0.5 hover:bg-slate-50"
               onClick={() => void handleExport()}
             >
-              导出
+              {t("events.exportAction")}
             </button>
           </>
         ) : null}
@@ -359,7 +361,7 @@ export function EventPanel({
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-[11px] text-slate-500">
           <input
             className="w-52 rounded border border-slate-200 px-2 py-0.5"
-            placeholder="搜索方法 / id / 载荷…"
+            placeholder={t("events.searchPlaceholder")}
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
           />
@@ -368,7 +370,7 @@ export function EventPanel({
             value={method}
             onChange={(event) => setMethod(event.target.value)}
           >
-            <option value="">全部方法</option>
+            <option value="">{t("events.allMethods")}</option>
             {methods.map((item) => (
               <option key={item} value={item}>
                 {item}
@@ -381,12 +383,18 @@ export function EventPanel({
               checked={onlyErrors}
               onChange={(event) => setOnlyErrors(event.target.checked)}
             />
-            仅错误
+            {t("events.onlyErrors")}
           </label>
           <span className="text-slate-400">
-            共 {filtered.length} 条 · 缓冲 {wire.length}/{MAX_WIRE_ENTRIES}
+            {t("events.count", {
+              count: filtered.length,
+              buffered: wire.length,
+              capacity: MAX_WIRE_ENTRIES,
+            })}
           </span>
-          {paused ? <span className="text-amber-600">已暂停（恢复后自动补齐）</span> : null}
+          {paused ? (
+            <span className="text-amber-600">{t("events.paused")}</span>
+          ) : null}
         </div>
       ) : null}
 
@@ -398,14 +406,18 @@ export function EventPanel({
               className="max-h-[32vh] w-[46%] shrink-0 overflow-auto rounded border border-slate-100"
             >
               {wireLoading && wire.length === 0 ? (
-                <div className="p-3 text-[11px] text-slate-400">加载报文…</div>
+                <div className="p-3 text-[11px] text-slate-400">
+                  {t("events.loading")}
+                </div>
               ) : wireError ? (
-                <div className="p-3 text-[11px] text-red-500">报文加载失败：{wireError}</div>
+                <div className="p-3 text-[11px] text-red-500">
+                  {t("events.loadFailed", { error: wireError })}
+                </div>
               ) : filtered.length === 0 ? (
                 <div className="p-3 text-[11px] text-slate-400">
                   {wire.length === 0
-                    ? "暂无报文（连接后 initialize / discover / tools.call 等 JSON-RPC 帧将显示在这里）"
-                    : "没有符合筛选条件的报文"}
+                    ? t("events.empty")
+                    : t("events.noMatch")}
                 </div>
               ) : (
                 filtered.map((item) => (
@@ -422,23 +434,36 @@ export function EventPanel({
               {selected ? (
                 <div className="space-y-2">
                   {selected.request ? (
-                    <EntryDetail title="请求" entry={selected.request} />
+                    <EntryDetail
+                      title={t("events.request")}
+                      copyLabel={t("events.copyRequest")}
+                      entry={selected.request}
+                    />
                   ) : null}
                   {selected.response ? (
                     <EntryDetail
-                      title="响应"
+                      title={t("events.response")}
+                      copyLabel={t("events.copyResponse")}
                       entry={selected.response}
                       duration={selected.response.duration_ms ?? selected.request?.duration_ms ?? null}
                     />
                   ) : null}
-                  {selected.entry ? <EntryDetail title="事件" entry={selected.entry} /> : null}
+                  {selected.entry ? (
+                    <EntryDetail
+                      title={t("events.event")}
+                      copyLabel={t("events.copyContent")}
+                      entry={selected.entry}
+                    />
+                  ) : null}
                   {selected.request && !selected.response ? (
-                    <div className="text-[10px] text-amber-600">未收到对应响应（可能仍在途或已取消）。</div>
+                    <div className="text-[10px] text-amber-600">
+                      {t("events.noResponseYet")}
+                    </div>
                   ) : null}
                 </div>
               ) : (
                 <div className="p-3 text-[11px] text-slate-400">
-                  选择左侧一条报文查看请求 / 响应详情。
+                  {t("events.selectHint")}
                 </div>
               )}
             </div>
@@ -446,7 +471,7 @@ export function EventPanel({
         ) : tab === "notifications" ? (
           <div className="max-h-[32vh] overflow-y-auto p-2 font-mono text-[11px] leading-5">
             {notifications.length === 0 ? (
-              <div className="text-slate-400">暂无通知（服务端通知将显示在这里）</div>
+              <div className="text-slate-400">{t("events.noNotifications")}</div>
             ) : (
               notifications.slice(-200).map((line) => (
                 <div key={`ntf-${line.seq}`} className="flex gap-2 text-slate-700">
@@ -459,7 +484,7 @@ export function EventPanel({
         ) : (
           <div className="max-h-[32vh] overflow-y-auto p-2 font-mono text-[11px] leading-5">
             {stderr.length === 0 ? (
-              <div className="text-slate-400">暂无 stderr 输出（stdio 服务器子进程日志将显示在这里）</div>
+              <div className="text-slate-400">{t("events.noStderr")}</div>
             ) : (
               stderr.slice(-200).map((line) => (
                 <div key={`err-${line.seq}`} className="flex gap-2 text-slate-500">
@@ -478,15 +503,15 @@ export function EventPanel({
 function statusOf(item: WireInteraction): { text: string; className: string } {
   if (item.entry) {
     return item.entry.kind === "system"
-      ? { text: "系统", className: "text-slate-400" }
-      : { text: "通知", className: "text-slate-400" };
+      ? { text: translate("events.system"), className: "text-slate-400" }
+      : { text: translate("events.notification"), className: "text-slate-400" };
   }
   if (item.response) {
     return item.response.is_error
-      ? { text: "错误", className: "text-red-600" }
-      : { text: "成功", className: "text-emerald-600" };
+      ? { text: translate("events.error"), className: "text-red-600" }
+      : { text: translate("events.success"), className: "text-emerald-600" };
   }
-  return { text: "在途", className: "text-amber-600" };
+  return { text: translate("events.inFlight"), className: "text-amber-600" };
 }
 
 function WireRow({
@@ -516,7 +541,9 @@ function WireRow({
   const duration = response?.duration_ms ?? request?.duration_ms ?? null;
   const id = request?.rpc_id ?? response?.rpc_id;
   const label =
-    request?.method ?? start.method ?? (start.kind === "system" ? start.summary : "message");
+    request?.method ??
+    start.method ??
+    (start.kind === "system" ? start.summary : translate("events.message"));
 
   return (
     <button
@@ -547,20 +574,27 @@ function WireRow({
 
 function EntryDetail({
   title,
+  copyLabel,
   entry,
   duration = null,
 }: {
   title: string;
+  copyLabel: string;
   entry: WireEntry;
   duration?: number | null;
 }) {
+  const { t } = useT();
   return (
     <div className="min-w-0">
       <div className="mb-1 flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
         <span className="font-medium text-slate-600">{title}</span>
         <span className="font-mono">{entry.method ?? entry.kind}</span>
         {entry.rpc_id ? <span className="font-mono">#{entry.rpc_id}</span> : null}
-        {duration !== null ? <span>耗时 {formatDuration(duration)}</span> : null}
+        {duration !== null ? (
+          <span>
+            {t("events.duration", { duration: formatDuration(duration) })}
+          </span>
+        ) : null}
         <span className="ml-auto">{formatBytes(entry.bytes)}</span>
       </div>
       <MessageViewer
@@ -568,13 +602,7 @@ function EntryDetail({
         value={entry.payload}
         defaultTab="tree"
         tabs={["tree", "raw"]}
-        copyLabel={
-          title === "请求"
-            ? "复制请求"
-            : title === "响应"
-              ? "复制响应"
-              : "复制内容"
-        }
+        copyLabel={copyLabel}
         contentClassName="max-h-[24vh] overflow-auto"
       />
     </div>

@@ -2,9 +2,11 @@
  * 结构化错误详情弹窗（v0.1.1）
  *
  * 展示：人话标题 / 消息 / 修复建议 / 原始技术细节（可复制）。
+ * v0.8.0：标题/建议/复制文本/按钮走 i18n。
  */
 
 import { useState } from "react";
+import { useT } from "../i18n";
 import type { ErrorInfo } from "../lib/errors";
 
 export function ErrorDetailDialog({
@@ -14,14 +16,15 @@ export function ErrorDetailDialog({
   info: ErrorInfo;
   onClose: () => void;
 }) {
+  const { t } = useT();
   const [copied, setCopied] = useState(false);
 
   async function copyAll() {
     const text = [
-      `【${info.title}】`,
+      t("errors.copy.title", { title: info.title }),
       info.message,
-      info.hint ? `建议：${info.hint}` : null,
-      info.raw ? `原始细节：\n${info.raw}` : null,
+      info.hint ? t("errors.copy.hint", { hint: info.hint }) : null,
+      info.raw ? t("errors.copy.raw", { raw: info.raw }) : null,
     ]
       .filter(Boolean)
       .join("\n");
@@ -60,14 +63,14 @@ export function ErrorDetailDialog({
               className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50"
               onClick={() => void copyAll()}
             >
-              {copied ? "已复制" : "复制全部"}
+              {copied ? t("common.copied") : t("common.copyAll")}
             </button>
             <button
               type="button"
               className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50"
               onClick={onClose}
             >
-              关闭
+              {t("common.close")}
             </button>
           </div>
         </div>
@@ -78,7 +81,7 @@ export function ErrorDetailDialog({
 
         {info.hint ? (
           <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-2 text-xs leading-5 text-amber-800">
-            <span className="font-medium">建议：</span>
+            <span className="font-medium">{t("errors.hintLabel")}</span>
             {info.hint}
           </div>
         ) : null}
@@ -86,7 +89,7 @@ export function ErrorDetailDialog({
         {info.raw ? (
           <details className="mt-3" open>
             <summary className="cursor-pointer text-xs text-slate-500">
-              原始技术细节
+              {t("common.rawDetails")}
             </summary>
             <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-50 p-2 font-mono text-[11px] leading-5 text-slate-600">
               {info.raw}

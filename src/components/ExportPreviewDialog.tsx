@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { JsonViewer } from "./JsonViewer";
+import { translate, useT } from "../i18n";
 import { toast } from "../stores/toast";
 
 export function ExportPreviewDialog({
@@ -33,6 +34,7 @@ export function ExportPreviewDialog({
   /** 预览字符上限；超出时截断展示，保存仍为完整内容 */
   previewLimit?: number;
 }) {
+  const { t, formatNumber } = useT();
   const [content, setContent] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -63,10 +65,10 @@ export function ExportPreviewDialog({
     setSaving(true);
     try {
       const savedPath = await onSave(path);
-      toast.success("已导出", {
+      toast.success(t("servers.exportDialog.exported"), {
         message: savedPath,
         action: {
-          label: "打开所在文件夹",
+          label: t("servers.exportDialog.showInFolder"),
           run: () => {
             void revealItemInDir(savedPath);
           },
@@ -74,7 +76,7 @@ export function ExportPreviewDialog({
       });
       onClose();
     } catch (error) {
-      toast.fromError(error, "导出失败");
+      toast.fromError(error, translate("servers.exportDialog.failed"));
     } finally {
       setSaving(false);
     }
@@ -107,29 +109,37 @@ export function ExportPreviewDialog({
               disabled={saving || content === null}
               onClick={() => void handleSave()}
             >
-              {saving ? "保存中…" : "保存到…"}
+              {saving
+                ? t("servers.exportDialog.saving")
+                : t("servers.exportDialog.saveTo")}
             </button>
             <button
               type="button"
               className="rounded border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
               onClick={onClose}
             >
-              取消
+              {t("servers.exportDialog.cancel")}
             </button>
           </div>
         </div>
 
         <div className="mt-3 min-h-0 flex-1 overflow-hidden">
           {loadError ? (
-            <div className="text-xs text-red-500">预览失败：{loadError}</div>
+            <div className="text-xs text-red-500">
+              {t("servers.exportDialog.previewFailed")}
+              {loadError}
+            </div>
           ) : content === null ? (
-            <div className="text-xs text-slate-400">生成预览中…</div>
+            <div className="text-xs text-slate-400">
+              {t("servers.exportDialog.generating")}
+            </div>
           ) : (
             <div className="space-y-1">
               {previewTruncated ? (
                 <div className="text-[11px] text-amber-600">
-                  预览已截断（超过 {previewLimit.toLocaleString()}{" "}
-                  字符），保存仍导出完整内容。
+                  {t("servers.exportDialog.truncatedPrefix", {
+                    limit: formatNumber(previewLimit),
+                  })}
                 </div>
               ) : null}
               <JsonViewer

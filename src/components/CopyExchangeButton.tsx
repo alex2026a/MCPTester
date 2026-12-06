@@ -17,6 +17,8 @@ import {
 import { createPortal } from "react-dom";
 import { readFullResult } from "../api/history";
 import { getServer } from "../api/servers";
+import { translate, useT } from "../i18n";
+import type { MessageKey } from "../i18n/types";
 import { writeClipboardText } from "../lib/clipboard";
 import { buildHttpSkeleton } from "../lib/httpSkeleton";
 import { buildTextDigest } from "../lib/textDigest";
@@ -68,17 +70,17 @@ interface Placement {
 
 const MENU_WIDTH = 264;
 
-const ACTION_LABEL: Record<CopyAction, string> = {
-  request: "请求",
-  response: "响应",
-  "pair-markdown": "请求和响应（Markdown）",
-  "pair-json": "请求和响应（JSON）",
-  "all-rounds": "全部轮次（JSON）",
-  "server-inputs": "服务器输入（JSON）",
-  params: "请求参数",
-  "response-envelope": "响应（JSON-RPC）",
-  "http-skeleton": "HTTP 请求骨架",
-  "text-digest": "文本内容",
+const ACTION_KEY: Record<CopyAction, MessageKey> = {
+  request: "copy.request",
+  response: "copy.response",
+  "pair-markdown": "copy.pairMarkdown",
+  "pair-json": "copy.pairJson",
+  "all-rounds": "copy.allRounds",
+  "server-inputs": "copy.serverInputs",
+  params: "copy.params",
+  "response-envelope": "copy.responseEnvelope",
+  "http-skeleton": "copy.httpSkeleton",
+  "text-digest": "copy.textDigest",
 };
 
 export function CopyExchangeButton({
@@ -96,6 +98,7 @@ export function CopyExchangeButton({
   roundIndex?: number;
   primaryAction?: "request" | "response";
 }) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<Placement | null>(null);
   const [busy, setBusy] = useState<CopyAction | null>(null);
@@ -110,7 +113,10 @@ export function CopyExchangeButton({
   );
   const roundLabel =
     activeRounds && activeRounds.length > 0
-      ? `第 ${activeRoundIndex + 1}/${activeRounds.length} 轮`
+      ? t("copy.round", {
+          index: activeRoundIndex + 1,
+          total: activeRounds.length,
+        })
       : null;
   const finalRound =
     !activeRounds ||
@@ -133,11 +139,14 @@ export function CopyExchangeButton({
     () => [...new Set(sensitiveFields.map((hit) => hit.key))].slice(0, 3),
     [sensitiveFields],
   );
+  const roundPrefix = roundLabel
+    ? t("copy.roundPrefix", { label: roundLabel })
+    : "";
   const frameNote = activeFrames?.truncated
-    ? `${roundLabel ? `${roundLabel} · ` : ""}部分原始帧未保存，复制时按记录重建`
+    ? t("copy.frameTruncated", { prefix: roundPrefix })
     : activeFrames?.request || activeFrames?.response
-      ? `${roundLabel ? `${roundLabel} · ` : ""}请求/响应使用原始帧`
-      : `${roundLabel ? `${roundLabel} · ` : ""}请求/响应按记录重建，id 可能与线上不同`;
+      ? t("copy.frameOriginal", { prefix: roundPrefix })
+      : t("copy.frameRebuilt", { prefix: roundPrefix });
 
   const hasResponse = finalRound
     ? record.truncated ||
@@ -257,7 +266,7 @@ export function CopyExchangeButton({
     if (fullResultRef.current?.id === record.id) {
       return { canceled: false, value: fullResultRef.current.value };
     }
-    if (!confirmLargeResultRead(record)) {
+    if (!(await confirmLargeResultRead(record))) {
       return { canceled: true };
     }
     const text = await readFullResult(record.id);
@@ -337,15 +346,15 @@ export function CopyExchangeButton({
       }
 
       if (!text) {
-        toast.error("没有可复制的内容", {
+        toast.error(translate("copy.empty"), {
           message:
             action === "response-envelope"
-              ? "当前记录没有标准 JSON-RPC 响应。"
+              ? translate("copy.noRpcResponse")
               : action === "http-skeleton"
-                ? "仅 Streamable HTTP 且非探测记录可生成请求骨架。"
+                ? translate("copy.skeletonOnly")
                 : action === "text-digest"
-                  ? "当前结果没有可复制的文本内容。"
-                  : "本次调用没有可复制的请求或响应。",
+                  ? translate("copy.noTextDigest")
+                  : translate("copy.noRequestResponse"),
         });
         return;
       }
@@ -353,7 +362,9 @@ export function CopyExchangeButton({
       await writeClipboardText(text);
       setCopiedAction(action);
       if (action !== "response") {
-        toast.success("已复制", { message: ACTION_LABEL[action] });
+        toast.success(translate("copy.copied"), {
+          message: translate(ACTION_KEY[action]),
+        });
       }
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
@@ -368,15 +379,15 @@ export function CopyExchangeButton({
       const info = toErrorInfo(error);
       const title =
         action === "http-skeleton"
-          ? "生成 HTTP 请求骨架失败"
+          ? translate("copy.skeletonFailed")
           : isReadFailure
-            ? "读取或复制结果失败"
-            : "复制失败";
+            ? translate("copy.readFailed")
+            : translate("copy.copyFailed");
       toast.error(title, {
         message: info.message,
         detail: info.kind ? info : undefined,
         action: {
-          label: "重试",
+          label: translate("copy.retry"),
           run: () => {
             if (!mountedRef.current) return;
             void copy(action);
@@ -391,45 +402,45 @@ export function CopyExchangeButton({
   const entries: MenuEntry[] = [
     {
       action: "request",
-      label: "复制请求",
+      label: t("copy.copyRequest"),
       hint:
         record.method === "probe"
-          ? "探测记录没有标准 JSON-RPC 请求"
-          : "完整 JSON-RPC 请求",
+          ? t("copy.probeNoRequest")
+          : t("copy.fullRequest"),
       disabled: record.method === "probe",
     },
     {
       action: "response",
-      label: "复制响应",
+      label: t("copy.copyResponse"),
       hint: finalRound
         ? hasResponse
           ? record.truncated
-            ? `完整结果约 ${formatBytes(record.size_bytes)}`
-            : "结果 body；无结果时为错误详情"
-          : "本次调用没有响应"
-        : "当前轮为等待输入，复制原始响应",
+            ? t("copy.fullResultApprox", {
+                size: formatBytes(record.size_bytes),
+              })
+            : t("copy.responseHint")
+          : t("copy.noResponse")
+        : t("copy.waitingRound"),
       disabled: !hasResponse,
     },
     {
       action: "pair-markdown",
-      label: "复制请求和响应",
-      hint: finalRound
-        ? "Markdown 报告，适合贴 issue / 聊天"
-        : "请切到最后一轮再复制成对内容",
+      label: t("copy.copyPair"),
+      hint: finalRound ? t("copy.pairHint") : t("copy.lastRoundOnly"),
       disabled: !finalRound,
     },
     {
       action: "pair-json",
-      label: "复制请求和响应（JSON）",
-      hint: finalRound ? "适合脚本或后续导入" : "请切到最后一轮再复制",
+      label: t("copy.copyPairJson"),
+      hint: finalRound ? t("copy.pairJsonHint") : t("copy.lastRoundOnlyShort"),
       disabled: !finalRound,
     },
     ...(activeRounds && activeRounds.length > 1
       ? [
           {
             action: "all-rounds" as const,
-            label: "复制全部轮次（JSON）",
-            hint: `共 ${activeRounds.length} 轮，含输入请求/应答`,
+            label: t("copy.copyAllRounds"),
+            hint: t("copy.allRoundsHint", { count: activeRounds.length }),
             disabled: false,
           },
         ]
@@ -438,34 +449,39 @@ export function CopyExchangeButton({
       ? [
           {
             action: "server-inputs" as const,
-            label: "复制服务器输入",
-            hint: `旧世代 elicitation × ${serverInputs.length}`,
+            label: t("copy.copyServerInputs"),
+            hint: t("copy.serverInputsHint", {
+              count: serverInputs.length,
+            }),
             disabled: false,
           },
         ]
       : []),
     {
       action: "params",
-      label: "复制请求参数",
-      hint: record.method === "probe" ? "探测记录没有请求参数" : "只有 params",
+      label: t("copy.copyParams"),
+      hint:
+        record.method === "probe"
+          ? t("copy.probeNoParams")
+          : t("copy.paramsOnly"),
       disabled: record.method === "probe",
       separator: true,
     },
     {
       action: "response-envelope",
-      label: "复制响应（JSON-RPC）",
+      label: t("copy.copyEnvelope"),
       hint: hasRpcResponse
-        ? "完整 jsonrpc / id / result 或 error"
-        : "当前记录没有标准 JSON-RPC 响应",
+        ? t("copy.envelopeHint")
+        : t("copy.envelopeUnavailable"),
       disabled: !hasRpcResponse,
     },
     {
       action: "http-skeleton",
-      label: "复制 HTTP 请求骨架",
+      label: t("copy.copySkeleton"),
       hint:
         record.transport === "streamable_http"
-          ? "仅 Streamable HTTP；头/URL/body 已脱敏"
-          : "仅支持 Streamable HTTP",
+          ? t("copy.skeletonHint")
+          : t("copy.skeletonHttpOnly"),
       disabled:
         record.transport !== "streamable_http" ||
         record.method === "probe" ||
@@ -474,10 +490,8 @@ export function CopyExchangeButton({
     },
     {
       action: "text-digest",
-      label: "复制文本内容",
-      hint: finalRound
-        ? "跳过图片/音频 base64，只保留文本与占位符"
-        : "当前轮为等待输入，没有最终文本",
+      label: t("copy.copyText"),
+      hint: finalRound ? t("copy.textHint") : t("copy.textWaiting"),
       disabled: !finalRound || (record.result === null && !record.truncated),
     },
   ];
@@ -493,14 +507,17 @@ export function CopyExchangeButton({
       busy === "text-digest");
   const primaryAvailable =
     primaryAction === "request" ? record.method !== "probe" : hasResponse;
-  const primaryLabel = primaryAction === "request" ? "复制请求" : "复制响应";
+  const primaryLabel =
+    primaryAction === "request"
+      ? t("copy.copyRequest")
+      : t("copy.copyResponse");
   const mainLabel =
     busy !== null
       ? readingFull
-        ? "读取中…"
-        : "复制中…"
+        ? t("copy.reading")
+        : t("copy.copying")
       : copiedAction === primaryAction
-        ? "已复制"
+        ? t("copy.copied")
         : primaryLabel;
 
   function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -541,13 +558,15 @@ export function CopyExchangeButton({
         title={
           primaryAction === "request"
             ? record.method === "probe"
-              ? "探测记录没有标准 JSON-RPC 请求"
-              : "复制请求（JSON-RPC）"
+              ? t("copy.probeNoRequest")
+              : t("copy.requestJsonRpc")
             : hasResponse
               ? record.truncated
-                ? `复制响应（将读取完整结果，约 ${formatBytes(record.size_bytes)}）`
-                : "复制响应（结果 body；无结果时为错误详情）"
-              : "本次调用没有响应"
+                ? t("copy.responseFull", {
+                    size: formatBytes(record.size_bytes),
+                  })
+                : t("copy.responseHintLong")
+              : t("copy.noResponse")
         }
         onClick={() => void copy(primaryAction)}
       >
@@ -557,10 +576,10 @@ export function CopyExchangeButton({
         ref={caretRef}
         type="button"
         className="rounded-r border border-l-0 border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50 disabled:opacity-40"
-        aria-label="更多复制选项"
+        aria-label={t("copy.moreOptions")}
         aria-haspopup="menu"
         aria-expanded={open}
-        title="更多复制选项"
+        title={t("copy.moreOptions")}
         disabled={busy !== null}
         onClick={() => {
           if (open) closeMenu(true);
@@ -575,7 +594,7 @@ export function CopyExchangeButton({
             <div
               ref={menuRef}
               role="menu"
-              aria-label="复制调用内容"
+              aria-label={t("copy.menuAria")}
               aria-orientation="vertical"
               tabIndex={-1}
               className="fixed z-50 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-xs shadow-xl outline-none"
@@ -589,15 +608,15 @@ export function CopyExchangeButton({
               onKeyDown={handleMenuKeyDown}
             >
               <div className="px-3 py-1 text-[10px] font-medium text-slate-400">
-                复制调用内容
+                {t("copy.menuAria")}
               </div>
               <div className="border-y border-slate-100">
                 <button
                   type="button"
                   role="menuitemcheckbox"
                   aria-checked={redact}
-                  aria-label="复制时脱敏"
-                  title="替换常见 token/password/authorization 字段；不保证完全"
+                  aria-label={t("copy.redactAria")}
+                  title={t("copy.redactHint")}
                   className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-slate-50"
                   onClick={() => setRedact((value) => !value)}
                 >
@@ -613,10 +632,10 @@ export function CopyExchangeButton({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-slate-700">
-                      复制时脱敏（常见字段）
+                      {t("copy.redactLabel")}
                     </span>
                     <span className="block text-[10px] text-slate-400">
-                      不保证完全；HTTP 骨架始终脱敏
+                      {t("copy.redactNote")}
                     </span>
                   </span>
                 </button>
@@ -650,18 +669,22 @@ export function CopyExchangeButton({
                 <div className="text-slate-400">{frameNote}</div>
                 {redact ? (
                   <div className="text-emerald-600">
-                    已开启脱敏（常见字段）；原始数据仍按原文保存
+                    {t("copy.redactedOn")}
                   </div>
                 ) : sensitiveFields.length > 0 ? (
                   <div className="text-amber-600">
-                    参数包含 {sensitiveFields.length} 个敏感字段（
-                    {sensitiveKeys.join("、")}
-                    {sensitiveFields.length > sensitiveKeys.length ? " 等" : ""}
-                    ），分享前请检查
+                    {t("copy.sensitiveParams", {
+                      count: sensitiveFields.length,
+                      keys: sensitiveKeys.join(t("common.listSeparator")),
+                      more:
+                        sensitiveFields.length > sensitiveKeys.length
+                          ? t("copy.sensitiveMore")
+                          : "",
+                    })}
                   </div>
                 ) : (
                   <div className="text-slate-400">
-                    分享前请检查参数中的敏感信息
+                    {t("copy.sensitiveCheck")}
                   </div>
                 )}
               </div>

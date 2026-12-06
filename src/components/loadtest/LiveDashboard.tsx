@@ -1,8 +1,22 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { cancelLoadTest } from "../../api/loadtest";
+import { useT } from "../../i18n";
+import { formatTime } from "../../i18n/format";
+import type { MessageKey } from "../../i18n/types";
+import { confirmAction } from "../../lib/confirm";
 import { toast } from "../../stores/toast";
-import type { LoadTick } from "../../types/loadtest";
+import type {
+  LoadErrorSample,
+  LoadStage,
+  LoadTick,
+  LoadRunStatus,
+} from "../../types/loadtest";
+import {
+  buildStageBands,
+  formatShortDuration,
+  totalDurationMs,
+} from "./chart";
 import { SeriesChart } from "./SeriesChart";
 
 interface Finished {
@@ -11,21 +25,59 @@ interface Finished {
   stop_reason?: string | null;
 }
 
+type ChartTick = Pick<
+  LoadTick,
+  | "elapsed_ms"
+  | "stage_index"
+  | "stage_count"
+  | "target_vus"
+  | "active_vus"
+  | "eligible"
+  | "rps"
+  | "p95_ms"
+  | "p99_ms"
+  | "error_rate"
+>;
+
+const MAX_LIVE_TICKS = 7200;
+
+function toChartTick(tick: LoadTick): ChartTick {
+  return {
+    elapsed_ms: tick.elapsed_ms,
+    stage_index: tick.stage_index,
+    stage_count: tick.stage_count,
+    target_vus: tick.target_vus,
+    active_vus: tick.active_vus,
+    eligible: tick.eligible,
+    rps: tick.rps,
+    p95_ms: tick.p95_ms,
+    p99_ms: tick.p99_ms,
+    error_rate: tick.error_rate,
+  };
+}
+
 interface Props {
   runId: string;
   suiteName: string;
   profileName: string;
   startedAt: string;
+  stages: LoadStage[];
   latest?: LoadTick | null;
   onFinished: (runId: string) => void;
   onClose: () => void;
 }
 
-function formatDuration(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return minutes > 0 ? `${minutes}m ${rest}s` : `${rest}s`;
+const STATUS_KEY: Record<LoadRunStatus, MessageKey> = {
+  running: "loadTest.status.running",
+  completed: "loadTest.status.completed",
+  failed: "loadTest.status.failed",
+  canceled: "loadTest.status.canceled",
+  interrupted: "loadTest.status.interrupted",
+  aborted: "loadTest.status.aborted",
+};
+
+function statusLabel(status: string): MessageKey | null {
+  return STATUS_KEY[status as LoadRunStatus] ?? null;
 }
 
 /** 实时看板：监听 loadtest://tick，展示 RPS/分位/错误率。 */
@@ -34,11 +86,21 @@ export function LiveDashboard({
   suiteName,
   profileName,
   startedAt,
+  stages,
   latest,
   onFinished,
   onClose,
 }: Props) {
-  const [ticks, setTicks] = useState<LoadTick[]>(latest ? [latest] : []);
+  const { t, locale, formatPercent } = useT();
+  const stageList = stages ?? [];
+  const bands = buildStageBands(stageList);
+  const totalMs = totalDurationMs(stageList);
+  const [ticks, setTicks] = useState<ChartTick[]>(
+    latest ? [toChartTick(latest)] : [],
+  );
+  const [recentErrors, setRecentErrors] = useState<LoadErrorSample[]>(
+    latest?.recent_errors ?? [],
+  );
   const [finished, setFinished] = useState<Finished | null>(null);
   const [stopping, setStopping] = useState(false);
 
@@ -46,15 +108,21 @@ export function LiveDashboard({
     let disposed = false;
     const unlistenTick = listen<LoadTick>("loadtest://tick", (event) => {
       if (disposed || event.payload.run_id !== runId) return;
-      setTicks((current) => [...current, event.payload].slice(-300));
+      setTicks((current) =>
+        [...current, toChartTick(event.payload)].slice(-MAX_LIVE_TICKS),
+      );
+      setRecentErrors(event.payload.recent_errors);
     });
     const unlistenFinished = listen<Finished>(
       "loadtest://run-finished",
       (event) => {
         if (disposed || event.payload.run_id !== runId) return;
         setFinished(event.payload);
-        toast.info("压测运行结束", {
-          message: `状态：${event.payload.status}`,
+        const key = statusLabel(event.payload.status);
+        toast.info(t("liveDashboard.finishedToast"), {
+          message: t("liveDashboard.finishedMessage", {
+            status: key ? t(key) : event.payload.status,
+          }),
         });
         onFinished(runId);
       },
@@ -64,34 +132,41 @@ export function LiveDashboard({
       void unlistenTick.then((unlisten) => unlisten());
       void unlistenFinished.then((unlisten) => unlisten());
     };
-  }, [runId, onFinished]);
+  }, [runId, onFinished, t]);
 
   const current = ticks[ticks.length - 1];
+  const times = ticks.map((tick) => tick.elapsed_ms);
   const elapsed = current?.elapsed_ms ?? 0;
   const stageProgress =
     current && current.stage_count > 0
       ? `${Math.min(current.stage_index + 1, current.stage_count)}/${current.stage_count}`
       : "-";
 
-  function stop() {
-    if (!window.confirm("停止压测？已完成的统计会保留。")) return;
+  async function stop() {
+    if (!(await confirmAction(t("liveDashboard.stopConfirm")))) return;
     setStopping(true);
     void cancelLoadTest(runId)
-      .then(() => toast.info("已请求停止"))
-      .catch((error) => toast.fromError(error, "停止压测失败"))
+      .then(() => toast.info(t("liveDashboard.stopRequested")))
+      .catch((error) => toast.fromError(error, t("liveDashboard.stopFailed")))
       .finally(() => setStopping(false));
   }
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium text-slate-700">压测运行中</span>
+        <span className="font-medium text-slate-700">
+          {t("liveDashboard.running")}
+        </span>
         <span className="text-xs text-slate-400">
-          {suiteName} · {profileName} · {formatDuration(elapsed)} · 开始于{" "}
-          {new Date(startedAt).toLocaleTimeString()}
+          {t("liveDashboard.meta", {
+            suite: suiteName,
+            profile: profileName,
+            duration: formatShortDuration(elapsed),
+            time: formatTime(startedAt, locale),
+          })}
         </span>
         <span className="rounded bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700">
-          阶段 {stageProgress}
+          {t("liveDashboard.stage", { progress: stageProgress })}
         </span>
         <div className="ml-auto flex items-center gap-2">
           {finished ? (
@@ -100,16 +175,16 @@ export function LiveDashboard({
               className="rounded bg-slate-800 px-2 py-1 text-xs text-white hover:bg-slate-700"
               onClick={() => onFinished(runId)}
             >
-              查看结果
+              {t("liveDashboard.viewResult")}
             </button>
           ) : (
             <button
               type="button"
               className="rounded border border-red-100 px-2 py-1 text-xs text-red-500 hover:bg-red-50 disabled:opacity-50"
               disabled={stopping}
-              onClick={stop}
+              onClick={() => void stop()}
             >
-              {stopping ? "停止中…" : "停止"}
+              {stopping ? t("liveDashboard.stopping") : t("liveDashboard.stop")}
             </button>
           )}
           <button
@@ -117,7 +192,7 @@ export function LiveDashboard({
             className="rounded border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50"
             onClick={onClose}
           >
-            收起
+            {t("liveDashboard.collapse")}
           </button>
         </div>
       </div>
@@ -127,24 +202,33 @@ export function LiveDashboard({
         <Metric label="p95" value={current ? `${current.p95_ms}ms` : "-"} />
         <Metric label="p99" value={current ? `${current.p99_ms}ms` : "-"} />
         <Metric
-          label="错误率"
-          value={
-            current ? `${(current.error_rate * 100).toFixed(1)}%` : "-"
-          }
+          label={t("liveDashboard.errorRate")}
+          value={current ? formatPercent(current.error_rate) : "-"}
           tone={current && current.error_rate > 0.05 ? "bad" : undefined}
         />
         <Metric
-          label="活动 VU"
-          value={
-            current ? `${current.active_vus}/${current.target_vus}` : "-"
-          }
+          label={t("liveDashboard.activeVus")}
+          value={current ? `${current.active_vus}/${current.target_vus}` : "-"}
         />
-        <Metric label="完成调用" value={current ? String(current.eligible) : "-"} />
+        <Metric
+          label={t("liveDashboard.completedCalls")}
+          value={current ? String(current.eligible) : "-"}
+        />
       </div>
 
       <div className="mt-3 grid gap-2 md:grid-cols-2">
         <SeriesChart
-          series={[{ label: "RPS", color: "#0284c7", values: ticks.map((tick) => tick.rps) }]}
+          series={[
+            {
+              label: "RPS",
+              color: "#0284c7",
+              values: ticks.map((tick) => tick.rps),
+            },
+          ]}
+          times={times}
+          xMaxMs={totalMs || undefined}
+          stages={bands}
+          showStageLabels
           unit="req/s"
         />
         <SeriesChart
@@ -160,26 +244,37 @@ export function LiveDashboard({
               values: ticks.map((tick) => tick.p99_ms),
             },
           ]}
+          times={times}
+          xMaxMs={totalMs || undefined}
+          stages={bands}
           unit="ms"
         />
         <SeriesChart
           series={[
             {
-              label: "错误率",
+              label: t("runResult.chartErrorRate"),
               color: "#dc2626",
               values: ticks.map((tick) => tick.error_rate * 100),
             },
           ]}
+          times={times}
+          xMaxMs={totalMs || undefined}
+          stages={bands}
           unit="%"
         />
         <div className="rounded border border-slate-200 bg-white p-2">
-          <div className="text-[10px] text-slate-400">最近错误</div>
+          <div className="text-[10px] text-slate-400">
+            {t("liveDashboard.recentErrors")}
+          </div>
           <div className="mt-1 max-h-24 space-y-1 overflow-y-auto text-[11px]">
-            {(current?.recent_errors ?? []).length === 0 ? (
-              <div className="text-slate-400">暂无</div>
+            {recentErrors.length === 0 ? (
+              <div className="text-slate-400">{t("liveDashboard.none")}</div>
             ) : (
-              current?.recent_errors.map((error, index) => (
-                <div key={`${error.at}-${index}`} className="truncate text-red-600">
+              recentErrors.map((error, index) => (
+                <div
+                  key={`${error.at}-${index}`}
+                  className="truncate text-red-600"
+                >
                   {error.case_name} · {error.status} · {error.message}
                 </div>
               ))

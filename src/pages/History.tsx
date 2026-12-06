@@ -19,14 +19,17 @@ import {
   type CallFilterInput,
 } from "../api/history";
 import { CALL_METHOD_LABEL } from "../lib/replay";
+import { useT } from "../i18n";
+import type { MessageKey } from "../i18n/types";
+import { confirmAction } from "../lib/confirm";
 import { useReplayStore } from "../stores/replay";
 import { toast } from "../stores/toast";
 import type { CallRecord } from "../types/models";
 
-const STATUS_LABEL: Record<string, { text: string; className: string }> = {
-  ok: { text: "成功", className: "text-emerald-600" },
-  error: { text: "失败", className: "text-red-600" },
-  canceled: { text: "取消", className: "text-slate-500" },
+const STATUS_KEY: Record<string, { key: MessageKey; className: string }> = {
+  ok: { key: "history.statusOk", className: "text-emerald-600" },
+  error: { key: "history.statusError", className: "text-red-600" },
+  canceled: { key: "history.statusCanceled", className: "text-slate-500" },
 };
 
 /** 把 invoke 抛出的错误转成可展示文本 */
@@ -38,6 +41,7 @@ function errorText(error: unknown): string {
 
 /** 历史页：筛选 / 列表 / 详情 / 载入重放 / 删除 / 导出 */
 export function History() {
+  const { t, formatDate } = useT();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -94,11 +98,11 @@ export function History() {
         saveName.trim() || undefined,
       ),
     onSuccess: () => {
-      toast.success("已保存为测试用例");
+      toast.success(t("history.savedAsCase"));
       setSaveOpen(false);
       setSaveName("");
     },
-    onError: (error) => toast.fromError(error, "保存用例失败"),
+    onError: (error) => toast.fromError(error, t("history.saveFailed")),
   });
 
   const invalidate = () => {
@@ -116,23 +120,23 @@ export function History() {
       setSelected(null);
       invalidate();
     },
-    onError: (error) => toast.fromError(error, "删除失败"),
+    onError: (error) => toast.fromError(error, t("history.deleteFailed")),
   });
 
   const clear = useMutation({
     mutationFn: () => clearCallRecords(filter),
     onSuccess: (count) => {
-      toast.success(`已清空 ${count} 条记录`);
+      toast.success(t("history.cleared", { count }));
       setSelected(null);
       invalidate();
     },
-    onError: (error) => toast.fromError(error, "清空失败"),
+    onError: (error) => toast.fromError(error, t("history.clearFailed")),
   });
 
   const exportRecords = useMutation({
     mutationFn: (payload: { path: string; includeFrames: boolean }) =>
       exportCallRecords(filter, payload.path, payload.includeFrames),
-    onError: (error) => toast.fromError(error, "导出失败"),
+    onError: (error) => toast.fromError(error, t("history.exportFailed")),
   });
 
   function removeTargetFromUrl() {
@@ -149,7 +153,7 @@ export function History() {
 
   function replay(record: CallRecord) {
     if (record.method === "probe") {
-      toast.error("探测记录不支持重放");
+      toast.error(t("history.replayProbe"));
       return;
     }
     const serversData = servers.data ?? [];
@@ -157,12 +161,12 @@ export function History() {
       servers.isSuccess &&
       !serversData.some((s) => s.id === record.server_id)
     ) {
-      toast.error("该记录所属服务器已删除，无法重放");
+      toast.error(t("history.replayServerDeleted"));
       return;
     }
     const server = serversData.find((s) => s.id === record.server_id);
     if (server && server.state.state !== "ready") {
-      toast.error(`服务器「${server.name}」未连接，请先连接后再重放`);
+      toast.error(t("history.replayNotConnected", { name: server.name }));
       return;
     }
     setReplay({
@@ -177,7 +181,9 @@ export function History() {
   return (
     <section className="flex h-full flex-col">
       <div className="mb-3 flex items-center gap-3">
-        <h2 className="text-xl font-semibold text-slate-800">历史</h2>
+        <h2 className="text-xl font-semibold text-slate-800">
+          {t("history.title")}
+        </h2>
         <ServerSelect
           servers={servers.data ?? []}
           value={filter.server_id ?? ""}
@@ -185,11 +191,11 @@ export function History() {
             setFilter({ ...filter, server_id: id || null, target: null });
             removeTargetFromUrl();
           }}
-          placeholder="全部服务器"
+          placeholder={t("history.allServers")}
           groupByStatus={false}
           allowDisabled
           className="rounded border border-slate-200 px-2 py-1 text-xs"
-          ariaLabel="按服务器筛选"
+          ariaLabel={t("history.serverFilterAria")}
         />
         <select
           className="rounded border border-slate-200 px-2 py-1 text-xs"
@@ -198,10 +204,10 @@ export function History() {
             setFilter({ ...filter, status: e.target.value || null })
           }
         >
-          <option value="">全部状态</option>
-          <option value="ok">成功</option>
-          <option value="error">失败</option>
-          <option value="canceled">取消</option>
+          <option value="">{t("history.allStatuses")}</option>
+          <option value="ok">{t("history.statusOk")}</option>
+          <option value="error">{t("history.statusError")}</option>
+          <option value="canceled">{t("history.statusCanceled")}</option>
         </select>
         <select
           className="rounded border border-slate-200 px-2 py-1 text-xs"
@@ -216,9 +222,9 @@ export function History() {
             })
           }
         >
-          <option value="manual">手工调用</option>
-          <option value="test">测试调用</option>
-          <option value="all">全部来源</option>
+          <option value="manual">{t("history.originManual")}</option>
+          <option value="test">{t("history.originTest")}</option>
+          <option value="all">{t("history.originAll")}</option>
         </select>
         <select
           className="rounded border border-slate-200 px-2 py-1 text-xs"
@@ -232,7 +238,7 @@ export function History() {
             removeTargetFromUrl();
           }}
         >
-          <option value="">全部方法</option>
+          <option value="">{t("history.allMethods")}</option>
           {Object.entries(CALL_METHOD_LABEL).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
@@ -241,7 +247,7 @@ export function History() {
         </select>
         <input
           className="w-48 rounded border border-slate-200 px-2 py-1 text-xs"
-          placeholder="关键词（target/服务器）"
+          placeholder={t("history.keywordPlaceholder")}
           value={keywordDraft}
           onChange={(e) => setKeywordDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -257,7 +263,7 @@ export function History() {
             setFilter({ ...filter, keyword: keywordDraft || null })
           }
         >
-          搜索
+          {t("history.search")}
         </button>
         <div className="ml-auto flex items-center gap-2">
           <button
@@ -265,21 +271,25 @@ export function History() {
             className="rounded border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50"
             onClick={() => setExportOpen(true)}
           >
-            导出 JSON
+            {t("history.exportJson")}
           </button>
           <button
             type="button"
             className="rounded border border-red-100 px-2 py-1 text-xs text-red-500 hover:bg-red-50"
             onClick={() => {
-              const scope = filter.target
-                ? `接口「${filter.target}」的`
-                : "当前筛选条件下的";
-              if (window.confirm(`确定清空${scope}全部历史记录？`)) {
-                clear.mutate();
-              }
+              void (async () => {
+                const scope = filter.target
+                  ? t("history.clearScopeTarget", {
+                      target: filter.target,
+                    })
+                  : t("history.clearScopeFilter");
+                if (await confirmAction(t("history.clearConfirm", { scope }))) {
+                  clear.mutate();
+                }
+              })();
             }}
           >
-            清空
+            {t("history.clear")}
           </button>
         </div>
       </div>
@@ -287,12 +297,12 @@ export function History() {
       {filter.target ? (
         <div className="mb-2 flex items-center gap-2 text-[11px] text-slate-500">
           <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-slate-600">
-            接口：
+            {t("history.targetLabel")}
             <span className="max-w-80 truncate font-mono">{filter.target}</span>
             <button
               type="button"
               className="ml-1 rounded px-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-              aria-label="清除接口筛选"
+              aria-label={t("history.clearTargetAria")}
               onClick={clearTarget}
             >
               ×
@@ -304,10 +314,12 @@ export function History() {
       <div className="flex min-h-0 flex-1 gap-4">
         <div className="w-96 shrink-0 overflow-y-auto rounded-lg border border-slate-200 bg-white">
           {records.isLoading ? (
-            <div className="p-3 text-xs text-slate-400">加载中…</div>
+            <div className="p-3 text-xs text-slate-400">
+              {t("history.loading")}
+            </div>
           ) : (records.data?.items ?? []).length === 0 ? (
             <div className="p-3 text-xs text-slate-400">
-              暂无记录（调用接口后自动记录）
+              {t("history.empty")}
             </div>
           ) : (
             (records.data?.items ?? []).map((record) => (
@@ -327,15 +339,17 @@ export function History() {
                     {record.target}
                   </span>
                   <span
-                    className={`ml-auto ${STATUS_LABEL[record.status]?.className ?? ""}`}
+                    className={`ml-auto ${STATUS_KEY[record.status]?.className ?? ""}`}
                   >
-                    {STATUS_LABEL[record.status]?.text ?? record.status}
+                    {STATUS_KEY[record.status]
+                      ? t(STATUS_KEY[record.status].key)
+                      : record.status}
                   </span>
                 </div>
                 <div className="mt-0.5 text-slate-400">
                   {record.server_name} · {record.duration_ms}ms ·{" "}
-                  {new Date(record.created_at).toLocaleString()}
-                  {record.truncated ? " · 结果已截断" : ""}
+                  {formatDate(record.created_at)}
+                  {record.truncated ? t("history.truncatedSuffix") : ""}
                 </div>
               </button>
             ))
@@ -345,14 +359,18 @@ export function History() {
         <div className="min-w-0 flex-1 overflow-y-auto">
           {!selected ? (
             <EmptyState
-              title="选择一条记录"
-              description="查看详情、载入重放或删除。"
+              title={t("history.selectTitle")}
+              description={t("history.selectDescription")}
             />
           ) : detail.isPending ? (
-            <div className="text-sm text-slate-400">加载详情中…</div>
+            <div className="text-sm text-slate-400">
+              {t("history.loadingDetail")}
+            </div>
           ) : detail.isError ? (
             <div className="space-y-2">
-              <div className="text-sm text-red-500">详情加载失败</div>
+              <div className="text-sm text-red-500">
+                {t("history.detailFailed")}
+              </div>
               <div className="break-all text-xs text-slate-500">
                 {errorText(detail.error)}
               </div>
@@ -362,7 +380,7 @@ export function History() {
                 disabled={detail.isFetching}
                 onClick={() => void detail.refetch()}
               >
-                {detail.isFetching ? "重试中…" : "重试"}
+                {detail.isFetching ? t("history.retrying") : t("history.retry")}
               </button>
             </div>
           ) : detail.data ? (
@@ -375,7 +393,7 @@ export function History() {
                     if (detail.data) replay(detail.data);
                   }}
                 >
-                  载入调用台重放
+                  {t("history.replay")}
                 </button>
                 <button
                   type="button"
@@ -383,16 +401,20 @@ export function History() {
                   disabled={detail.data.method === "probe"}
                   title={
                     detail.data.method === "probe"
-                      ? "探测记录不支持保存为用例"
-                      : "保存到测试套件"
+                      ? t("history.saveAsCaseDisabled")
+                      : t("history.saveAsCaseHint")
                   }
                   onClick={() => {
                     setSaveSuiteId("");
-                    setSaveName(`${detail.data?.target ?? ""} · 来自历史`);
+                    setSaveName(
+                      t("history.fromHistoryName", {
+                        target: detail.data?.target ?? "",
+                      }),
+                    );
                     setSaveOpen(true);
                   }}
                 >
-                  保存为用例
+                  {t("history.saveAsCase")}
                 </button>
                 <button
                   type="button"
@@ -401,23 +423,23 @@ export function History() {
                     if (selected) remove.mutate(selected);
                   }}
                 >
-                  删除
+                  {t("history.delete")}
                 </button>
                 <span className="text-slate-400">
                   {detail.data.server_name} ·{" "}
                   {CALL_METHOD_LABEL[detail.data.method]} ·{" "}
-                  {new Date(detail.data.created_at).toLocaleString()}
+                  {formatDate(detail.data.created_at)}
                 </span>
               </div>
               <details className="rounded-lg border border-slate-200 bg-white p-3">
                 <summary className="cursor-pointer text-xs text-slate-500">
-                  请求参数
+                  {t("history.requestParams")}
                 </summary>
                 <div className="mt-2">
                   <JsonViewer
                     value={detail.data.params}
                     defaultMode="tree"
-                    copyLabel="复制参数"
+                    copyLabel={t("history.copyParams")}
                     contentClassName="max-h-48 overflow-auto"
                   />
                 </div>
@@ -425,21 +447,26 @@ export function History() {
               <ResultViewer record={detail.data} />
             </div>
           ) : (
-            <div className="text-sm text-slate-400">暂无详情</div>
+            <div className="text-sm text-slate-400">
+              {t("history.noDetail")}
+            </div>
           )}
         </div>
       </div>
 
       {saveOpen && detail.data ? (
-        <Modal title="保存为测试用例" onClose={() => setSaveOpen(false)}>
+        <Modal
+          title={t("history.saveModalTitle")}
+          onClose={() => setSaveOpen(false)}
+        >
           <div className="space-y-3 text-sm">
-            <Field label="目标套件">
+            <Field label={t("history.targetSuite")}>
               <select
                 className="w-full rounded border border-slate-200 px-2 py-1.5"
                 value={saveSuiteId}
                 onChange={(event) => setSaveSuiteId(event.target.value)}
               >
-                <option value="">请选择套件</option>
+                <option value="">{t("history.selectSuite")}</option>
                 {(saveSuites.data ?? []).map((suite) => (
                   <option key={suite.id} value={suite.id}>
                     {suite.name}
@@ -447,7 +474,7 @@ export function History() {
                 ))}
               </select>
             </Field>
-            <Field label="用例名称">
+            <Field label={t("history.caseName")}>
               <input
                 className="w-full rounded border border-slate-200 px-2 py-1.5"
                 value={saveName}
@@ -455,7 +482,7 @@ export function History() {
               />
             </Field>
             <p className="text-[11px] text-slate-400">
-              仅保存参数与基础期望；可在“测试”页继续补充断言。
+              {t("history.saveHint")}
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -463,7 +490,7 @@ export function History() {
                 className="rounded border border-slate-200 px-3 py-1.5 text-xs hover:bg-slate-50"
                 onClick={() => setSaveOpen(false)}
               >
-                取消
+                {t("history.cancel")}
               </button>
               <button
                 type="button"
@@ -471,7 +498,7 @@ export function History() {
                 disabled={!saveSuiteId || saveCase.isPending}
                 onClick={() => saveCase.mutate()}
               >
-                {saveCase.isPending ? "保存中…" : "保存"}
+                {saveCase.isPending ? t("history.saving") : t("history.save")}
               </button>
             </div>
           </div>
@@ -481,7 +508,7 @@ export function History() {
       {exportOpen ? (
         <ExportPreviewDialog
           key={includeFrames ? "frames" : "default"}
-          title="导出历史记录"
+          title={t("history.exportTitle")}
           defaultFilename={`mcptester-history-${new Date()
             .toISOString()
             .slice(0, 16)
@@ -499,7 +526,7 @@ export function History() {
                 checked={includeFrames}
                 onChange={(event) => setIncludeFrames(event.target.checked)}
               />
-              包含原始帧与多轮记录（体积会明显增大，上限 50MB，导出为明文）
+              {t("history.includeFrames")}
             </label>
           }
         />

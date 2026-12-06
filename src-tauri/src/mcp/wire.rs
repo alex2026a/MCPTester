@@ -25,6 +25,8 @@ use rmcp::transport::Transport;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::i18n;
+
 /// 原始帧单帧上限（请求/响应各自）
 pub const FRAME_MAX_BYTES: usize = 512 * 1024;
 /// 在途 capture 条数上限
@@ -576,10 +578,12 @@ fn bounded(value: Value, max_bytes: usize) -> (Value, bool) {
         end -= 1;
     }
     (
-        Value::String(format!(
-            "{}…（报文已截断，完整长度 {} 字节）",
-            &text[..end],
-            text.len()
+        Value::String(i18n::ta(
+            "wire.truncated",
+            &[
+                ("text", text[..end].to_string()),
+                ("bytes", text.len().to_string()),
+            ],
         )),
         true,
     )

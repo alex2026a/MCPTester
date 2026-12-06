@@ -20,6 +20,7 @@ use rmcp::service::{RxJsonRpcMessage, TxJsonRpcMessage};
 use tokio::sync::watch;
 use url::Url;
 
+use crate::i18n;
 use crate::mcp::error::McpError;
 use crate::mcp::handler::EventHub;
 use crate::mcp::models::HttpConfig;
@@ -38,11 +39,11 @@ pub fn build_sse(
     hub: &Arc<EventHub>,
 ) -> Result<SseTransport, McpError> {
     let base = Url::parse(&cfg.url).map_err(|e| McpError::Config {
-        message: format!("URL 非法：{e}"),
+        message: i18n::ta("transport.sse_url_invalid", &[("error", e.to_string())]),
     })?;
     if base.scheme() != "http" && base.scheme() != "https" {
         return Err(McpError::Config {
-            message: "SSE 传输仅支持 http/https URL".to_string(),
+            message: i18n::t("transport.sse_scheme"),
         });
     }
 
@@ -53,7 +54,7 @@ pub fn build_sse(
         };
         let name = reqwest::header::HeaderName::from_bytes(kv.key.as_bytes()).map_err(|e| {
             McpError::Config {
-                message: format!("请求头名称非法「{}」：{e}", kv.key),
+                message: i18n::ta("transport.http_header_invalid", &[("key", kv.key.clone()), ("error", e.to_string())]),
             }
         })?;
 
@@ -63,7 +64,7 @@ pub fn build_sse(
                 let v =
                     reqwest::header::HeaderValue::from_str(&normalized.header_value()).map_err(
                         |e| McpError::Config {
-                            message: format!("Authorization 头值非法：{e}"),
+                            message: i18n::ta("transport.authorization_invalid", &[("error", e.to_string())]),
                         },
                     )?;
                 headers.insert(name, v);
@@ -72,7 +73,7 @@ pub fn build_sse(
         }
 
         let value = reqwest::header::HeaderValue::from_str(value).map_err(|e| McpError::Config {
-            message: format!("请求头值非法「{}」：{e}", kv.key),
+            message: i18n::ta("transport.header_value_invalid", &[("key", kv.key.clone()), ("error", e.to_string())]),
         })?;
         headers.insert(name, value);
     }
@@ -83,7 +84,7 @@ pub fn build_sse(
         builder = builder.danger_accept_invalid_certs(true);
     }
     let client = builder.build().map_err(|e| McpError::TransportFailed {
-        message: format!("HTTP 客户端创建失败：{e}"),
+        message: i18n::ta("transport.http_client_failed", &[("error", e.to_string())]),
     })?;
 
     let (out_tx, out_rx) = mpsc::channel::<TxJsonRpcMessage<RoleClient>>(64);
@@ -126,7 +127,7 @@ fn spawn_reader(
             Err(e) => {
                 hub.push_notification(
                     "mcp/transport-error",
-                    serde_json::json!({ "message": format!("SSE 连接失败：{e}") }),
+                    serde_json::json!({ "message": i18n::ta("transport.sse_connect_failed", &[("error", e.to_string())]) }),
                 );
                 return;
             }
@@ -134,7 +135,7 @@ fn spawn_reader(
         if !response.status().is_success() {
             hub.push_notification(
                 "mcp/transport-error",
-                serde_json::json!({ "message": format!("SSE 连接失败：HTTP {}", response.status()) }),
+                serde_json::json!({ "message": i18n::ta("transport.sse_connect_status", &[("status", response.status().to_string())]) }),
             );
             return;
         }
@@ -150,7 +151,7 @@ fn spawn_reader(
                 Err(e) => {
                     hub.push_notification(
                         "mcp/transport-error",
-                        serde_json::json!({ "message": format!("SSE 流读取失败：{e}") }),
+                        serde_json::json!({ "message": i18n::ta("transport.sse_stream_failed", &[("error", e.to_string())]) }),
                     );
                     break;
                 }
@@ -171,7 +172,7 @@ fn spawn_reader(
                         Err(e) => {
                             hub.push_notification(
                                 "mcp/transport-error",
-                                serde_json::json!({ "message": format!("endpoint 地址解析失败：{e}") }),
+                                serde_json::json!({ "message": i18n::ta("transport.sse_endpoint_parse", &[("error", e.to_string())]) }),
                             );
                         }
                     }
@@ -192,14 +193,14 @@ fn spawn_reader(
                             if in_tx.try_send(message).is_err() {
                                 hub.push_notification(
                                     "mcp/transport-error",
-                                    serde_json::json!({ "message": "SSE 接收缓冲已满，消息被丢弃" }),
+                                    serde_json::json!({ "message": i18n::t("transport.sse_buffer_full") }),
                                 );
                             }
                         }
                         Err(e) => {
                             hub.push_notification(
                                 "mcp/notice",
-                                serde_json::json!({ "message": format!("无法解析 SSE 消息：{e}") }),
+                                serde_json::json!({ "message": i18n::ta("transport.sse_parse_failed", &[("error", e.to_string())]) }),
                             );
                         }
                     }
@@ -209,7 +210,7 @@ fn spawn_reader(
         // 流结束：丢弃发送端 → 服务层感知传输关闭
         hub.push_notification(
             "mcp/transport-error",
-            serde_json::json!({ "message": "SSE 事件流已关闭" }),
+            serde_json::json!({ "message": i18n::t("transport.sse_closed") }),
         );
     })
 }
@@ -233,7 +234,7 @@ fn spawn_sender(
                 None => {
                     hub.push_notification(
                         "mcp/transport-error",
-                        serde_json::json!({ "message": "SSE endpoint 未就绪，消息发送失败" }),
+                        serde_json::json!({ "message": i18n::t("transport.sse_endpoint_not_ready") }),
                     );
                     break;
                 }
@@ -243,7 +244,7 @@ fn spawn_sender(
                 Err(e) => {
                     hub.push_notification(
                         "mcp/transport-error",
-                        serde_json::json!({ "message": format!("消息序列化失败：{e}") }),
+                        serde_json::json!({ "message": i18n::ta("transport.sse_serialize_failed", &[("error", e.to_string())]) }),
                     );
                     continue;
                 }
@@ -255,14 +256,14 @@ fn spawn_sender(
                     if !(status.is_success() || status.as_u16() == 202) {
                         hub.push_notification(
                             "mcp/transport-error",
-                            serde_json::json!({ "message": format!("消息发送失败：HTTP {status}") }),
+                            serde_json::json!({ "message": i18n::ta("transport.sse_send_status", &[("status", status.to_string())]) }),
                         );
                     }
                 }
                 Err(e) => {
                     hub.push_notification(
                         "mcp/transport-error",
-                        serde_json::json!({ "message": format!("消息发送失败：{e}") }),
+                        serde_json::json!({ "message": i18n::ta("transport.sse_send_failed", &[("error", e.to_string())]) }),
                     );
                     break;
                 }

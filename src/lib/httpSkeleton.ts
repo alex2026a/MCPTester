@@ -5,6 +5,7 @@
  * `Mcp-Session-Id` / 协议版本。头、URL query、body 都会强制脱敏。
  */
 
+import { translate } from "../i18n";
 import type { ServerConfig } from "../types/models";
 import { looksLikeSecret, redactSensitive } from "./sensitive";
 
@@ -79,15 +80,11 @@ function isModernVersion(version: string): boolean {
 }
 
 function protocolNote(protocolVersion: string): string[] {
-  if (isModernVersion(protocolVersion)) {
-    return [
-      "# 现代世代：先 server/discover；后续请求携带 Mcp-Session-Id 与 MCP-Protocol-Version",
-      "# 敏感头/URL/body 已脱敏；以下仅为请求骨架，不可直接运行",
-    ];
-  }
   return [
-    "# 旧世代：先 initialize；后续请求携带 Mcp-Session-Id",
-    "# 敏感头/URL/body 已脱敏；以下仅为请求骨架，不可直接运行",
+    isModernVersion(protocolVersion)
+      ? translate("httpSkeleton.modernNote")
+      : translate("httpSkeleton.legacyNote"),
+    translate("httpSkeleton.redactedNote"),
   ];
 }
 
@@ -139,7 +136,7 @@ export function buildHttpSkeleton(
   }
 
   const lines = [
-    "# MCP Streamable HTTP 请求骨架（bash / Git Bash；PowerShell 请用 curl.exe）",
+    translate("httpSkeleton.title"),
     ...protocolNote(protocolVersion),
     `curl --request POST \\`,
     `  --url ${shellQuote(maskUrl(server.http.url))} \\`,

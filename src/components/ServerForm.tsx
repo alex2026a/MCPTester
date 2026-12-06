@@ -1,6 +1,8 @@
 import { useId, useMemo, useState } from "react";
 import { ErrorDetailDialog } from "./ErrorDetailDialog";
 import { JsonViewer } from "./JsonViewer";
+import { translate, useT } from "../i18n";
+import type { MessageKey } from "../i18n/types";
 import { toErrorInfo, type ErrorInfo } from "../lib/errors";
 import {
   COMMON_HEADER_NAMES,
@@ -52,16 +54,25 @@ function parseAuthorizeParams(text: string): {
     if (!line || line.startsWith("#")) continue;
     const index = line.indexOf("=");
     if (index <= 0) {
-      return { params: [], error: `授权参数「${line}」缺少 key=value 格式` };
+      return {
+        params: [],
+        error: translate("servers.form.authorizeMissingFormat", { line }),
+      };
     }
     const key = line.slice(0, index).trim();
     const value = line.slice(index + 1).trim();
     if (!key) {
-      return { params: [], error: `授权参数「${line}」的 key 不能为空` };
+      return {
+        params: [],
+        error: translate("servers.form.authorizeEmptyKey", { line }),
+      };
     }
     const lower = key.toLowerCase();
     if (seen.has(lower)) {
-      return { params: [], error: `授权参数「${key}」重复` };
+      return {
+        params: [],
+        error: translate("servers.form.authorizeDuplicate", { key }),
+      };
     }
     seen.add(lower);
     params.push({ key, value });
@@ -75,10 +86,10 @@ function formatAuthorizeParams(params: OAuthParam[] | undefined): string {
     .join("\n");
 }
 
-const TRANSPORTS: { value: TransportKind; label: string }[] = [
-  { value: "stdio", label: "stdio（本地进程）" },
-  { value: "streamable_http", label: "Streamable HTTP" },
-  { value: "sse", label: "遗留 HTTP+SSE（旧协议）" },
+const TRANSPORTS: { value: TransportKind; labelKey: MessageKey }[] = [
+  { value: "stdio", labelKey: "servers.form.transportStdio" },
+  { value: "streamable_http", labelKey: "servers.form.transportHttp" },
+  { value: "sse", labelKey: "servers.form.transportSse" },
 ];
 
 /** 本地地址未显式指定端口时给出提示（v0.1.2；对应真实案例：URL 漏写 :8000） */
@@ -133,6 +144,7 @@ function KeyValueEditor({
   isItemDisabled?: (item: KeyValue) => boolean;
   disabledHint?: string;
 }) {
+  const { t } = useT();
   const listId = useId();
   return (
     <div className="space-y-1">
@@ -141,9 +153,9 @@ function KeyValueEditor({
         const disabled = isItemDisabled?.(item) ?? false;
         const placeholder = item.secret
           ? masked
-            ? "已配置（留空=不修改；输入即替换）"
-            : "敏感值（留空表示不修改）"
-          : "值";
+            ? t("servers.form.keyValueConfigured")
+            : t("servers.form.keyValueSensitive")
+          : t("servers.form.keyValueValue");
         return (
           <div key={index} className="space-y-1">
             <div className="flex items-center gap-2">
@@ -181,7 +193,7 @@ function KeyValueEditor({
                     onChange(next);
                   }}
                 />
-                敏感
+                {t("servers.form.keyValueSensitiveLabel")}
               </label>
               {disabled ? null : (
                 <button
@@ -189,7 +201,7 @@ function KeyValueEditor({
                   className="text-xs text-slate-400 hover:text-red-500"
                   onClick={() => onChange(items.filter((_, i) => i !== index))}
                 >
-                  删除
+                  {t("servers.form.keyValueDelete")}
                 </button>
               )}
             </div>
@@ -206,7 +218,7 @@ function KeyValueEditor({
           onChange([...items, { key: "", value: "", secret: false }])
         }
       >
-        + 添加
+        {t("servers.form.keyValueAdd")}
       </button>
       {suggestions ? (
         <datalist id={listId}>
@@ -237,6 +249,7 @@ export function ServerForm({
   /** 便携模式或配置文件来源：凭据明文保存在本地数据库 */
   plaintextCredentials?: boolean;
 }) {
+  const { t } = useT();
   const [name, setName] = useState(initial?.name ?? "");
   const [transport, setTransport] = useState<TransportKind>(
     initial?.transport ?? "stdio",
@@ -319,7 +332,7 @@ export function ServerForm({
 
   function applyPastedHeaders() {
     if (pasteParsed.items.length === 0) {
-      toast.error("没有可添加的请求头", {
+      toast.error(translate("servers.form.noHeaders"), {
         message: pasteParsed.errors[0] ?? undefined,
       });
       return;
@@ -328,33 +341,41 @@ export function ServerForm({
     setHttp({ ...http, headers: merged.headers });
     setPasteOpen(false);
     setPasteText("");
-    toast.success(`已添加 ${merged.added} 项，更新 ${merged.updated} 项`, {
-      message:
-        pasteParsed.errors.length > 0
-          ? `${pasteParsed.errors.length} 行未解析，请检查`
-          : undefined,
-    });
+    toast.success(
+      translate("servers.form.headersAdded", {
+        added: merged.added,
+        updated: merged.updated,
+      }),
+      {
+        message:
+          pasteParsed.errors.length > 0
+            ? translate("servers.form.unparsed", {
+                count: pasteParsed.errors.length,
+              })
+            : undefined,
+      },
+    );
   }
 
   /** 校验并构建草稿（保存 / 测试连接共用） */
   function buildDraft(): ServerDraft | null {
     setError(null);
     if (!name.trim()) {
-      setError("服务器名称不能为空");
+      setError(translate("servers.form.nameRequired"));
       return null;
     }
     const isStdio = transport === "stdio";
     const isOauth = !isStdio && authMode === "oauth";
     if (isStdio && !stdio.command.trim()) {
-      setError("命令不能为空");
+      setError(translate("servers.form.commandRequired"));
       return null;
     }
     if (!isStdio && !http.url.startsWith("http")) {
-      setError("URL 必须以 http:// 或 https:// 开头");
+      setError(translate("servers.form.urlPrefix"));
       return null;
     }
     if (isOauth && transport === "sse") {
-      setError("OAuth 仅支持 Streamable HTTP，不支持遗留 SSE");
+      setError(translate("servers.form.oauthSse"));
       return null;
     }
     if (isOauth && !clientId.trim() && clientSecret.trim() === "") {
@@ -469,7 +490,7 @@ export function ServerForm({
       const report = await onTest(draft);
       setTestReport(report);
     } catch (err) {
-      toast.fromError(err, "测试连接失败");
+      toast.fromError(err, translate("servers.form.testFailedToast"));
     } finally {
       setTesting(false);
     }
@@ -482,21 +503,21 @@ export function ServerForm({
     <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
       {plaintextCredentials ? (
         <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
-          便携/配置文件来源：请求头与环境变量以明文保存在本地数据库（导出时敏感项仍会脱敏）。
+          {t("servers.form.plaintextWarning")}
         </div>
       ) : null}
       <div className="grid grid-cols-2 gap-4">
         <label className="space-y-1 text-xs text-slate-600">
-          名称
+          {t("servers.form.name")}
           <input
             className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="如：本地 filesystem"
+            placeholder={t("servers.form.namePlaceholder")}
           />
         </label>
         <label className="space-y-1 text-xs text-slate-600">
-          传输类型
+          {t("servers.form.transport")}
           <select
             className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
             value={transport}
@@ -511,7 +532,7 @@ export function ServerForm({
           >
             {TRANSPORTS.map((item) => (
               <option key={item.value} value={item.value}>
-                {item.label}
+                {t(item.labelKey)}
               </option>
             ))}
           </select>
@@ -522,18 +543,18 @@ export function ServerForm({
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-4">
             <label className="space-y-1 text-xs text-slate-600">
-              命令
+              {t("servers.form.command")}
               <input
                 className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
                 value={stdio.command}
                 onChange={(e) =>
                   setStdio({ ...stdio, command: e.target.value })
                 }
-                placeholder="npx / uvx / 可执行文件路径"
+                placeholder={t("servers.form.commandPlaceholder")}
               />
             </label>
             <label className="space-y-1 text-xs text-slate-600">
-              工作目录（可选）
+              {t("servers.form.cwd")}
               <input
                 className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
                 value={stdio.cwd ?? ""}
@@ -544,7 +565,7 @@ export function ServerForm({
             </label>
           </div>
           <label className="block space-y-1 text-xs text-slate-600">
-            参数（每行一个）
+            {t("servers.form.args")}
             <textarea
               className="h-20 w-full rounded border border-slate-200 p-2 font-mono text-xs"
               value={argsText}
@@ -553,15 +574,15 @@ export function ServerForm({
             />
           </label>
           <div className="space-y-1 text-xs text-slate-600">
-            环境变量
+            {t("servers.form.env")}
             <KeyValueEditor
               items={stdio.env}
               onChange={(env) => setStdio({ ...stdio, env })}
-              placeholderKey="名称，如 API_KEY"
+              placeholderKey={t("servers.form.envPlaceholder")}
             />
           </div>
           <label className="space-y-1 text-xs text-slate-600">
-            命令解析方式
+            {t("servers.form.commandResolution")}
             <select
               className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
               value={stdio.shell_wrap}
@@ -572,44 +593,37 @@ export function ServerForm({
                 })
               }
             >
-              <option value="resolve">
-                resolve（推荐：解析全路径后直接启动）
-              </option>
-              <option value="cmd_shell">
-                cmd_shell（经 cmd /C，存在转义风险）
-              </option>
-              <option value="never">never（原样启动，排障用）</option>
+              <option value="resolve">{t("servers.form.resolve")}</option>
+              <option value="cmd_shell">{t("servers.form.cmdShell")}</option>
+              <option value="never">{t("servers.form.never")}</option>
             </select>
           </label>
         </div>
       ) : (
         <div className="space-y-3">
           <label className="block space-y-1 text-xs text-slate-600">
-            MCP 端点 URL
+            {t("servers.form.endpointUrl")}
             <input
               className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
               value={http.url}
               onChange={(e) => setHttp({ ...http, url: e.target.value })}
-              placeholder="https://example.com/mcp 或 http://127.0.0.1:8080/sse"
+              placeholder={t("servers.form.endpointPlaceholder")}
             />
           </label>
           {needsPortHint(http.url) ? (
             <div className="text-[11px] text-amber-600">
-              提示：该本地地址未指定端口（将使用默认端口 80）。本地 MCP
-              服务通常带自定义端口， 如 http://127.0.0.1:8000/mcp
+              {t("servers.form.portHint")}
             </div>
           ) : null}
           {oauthSelected &&
           isInsecureHttpUrl(http.url) &&
           !allowInsecureHttp ? (
             <div className="text-[11px] text-amber-600">
-              OAuth 模式默认要求 https（loopback
-              除外）；如确需在私有网络使用明文测试， 请在下方「高级：手工端点 /
-              issuer」勾选「允许明文 HTTP」。
+              {t("servers.form.oauthInsecureHint")}
             </div>
           ) : null}
           <label className="block space-y-1 text-xs text-slate-600">
-            认证方式
+            {t("servers.form.authMode")}
             <select
               className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
               value={authMode}
@@ -621,10 +635,10 @@ export function ServerForm({
                 }
               }}
             >
-              <option value="none">无 OAuth（可自定义请求头）</option>
-              <option value="header">Authorization 请求头</option>
+              <option value="none">{t("servers.form.authNone")}</option>
+              <option value="header">{t("servers.form.authHeader")}</option>
               <option value="oauth" disabled={transport === "sse"}>
-                OAuth 2.1 / OAuth 2.0 登录（授权码 + PKCE，仅 Streamable HTTP）
+                {t("servers.form.authOAuth")}
               </option>
             </select>
           </label>
@@ -633,16 +647,16 @@ export function ServerForm({
             <div className="space-y-3 rounded-lg border border-sky-200 bg-sky-50/40 p-3">
               <div className="grid grid-cols-2 gap-4">
                 <label className="space-y-1 text-xs text-slate-600">
-                  scopes（空格/逗号分隔，留空=自动）
+                  {t("servers.form.scopes")}
                   <input
                     className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
                     value={scopesText}
                     onChange={(e) => setScopesText(e.target.value)}
-                    placeholder="如 openid profile"
+                    placeholder={t("servers.form.scopesPlaceholder")}
                   />
                 </label>
                 <label className="space-y-1 text-xs text-slate-600">
-                  client_id（留空=动态注册）
+                  {t("servers.form.clientId")}
                   <input
                     className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
                     value={clientId}
@@ -652,7 +666,7 @@ export function ServerForm({
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <label className="space-y-1 text-xs text-slate-600">
-                  回调地址（需与授权服务器登记一致）
+                  {t("servers.form.redirectUri")}
                   <input
                     className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
                     value={redirectUri}
@@ -661,7 +675,7 @@ export function ServerForm({
                   />
                 </label>
                 <label className="space-y-1 text-xs text-slate-600">
-                  client_secret（留空=不修改）
+                  {t("servers.form.clientSecret")}
                   <input
                     type="password"
                     className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
@@ -672,8 +686,8 @@ export function ServerForm({
                     }}
                     placeholder={
                       initial?.http?.oauth?.client_secret
-                        ? "已配置（留空=不修改；输入即替换）"
-                        : "仅预注册机密客户端需要"
+                        ? t("servers.form.clientSecretConfigured")
+                        : t("servers.form.clientSecretOnly")
                     }
                     disabled={clearClientSecret}
                   />
@@ -689,18 +703,17 @@ export function ServerForm({
                       if (e.target.checked) setClientSecret("");
                     }}
                   />
-                  清除客户端密钥
+                  {t("servers.form.clearSecret")}
                 </label>
               ) : null}
               {allowInsecureHttp ? (
                 <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
-                  已允许明文 HTTP：授权码、access token 与 refresh token
-                  可能被同网段截获，仅限隔离测试网。
+                  {t("servers.form.insecureAllowed")}
                 </div>
               ) : null}
               <details className="rounded border border-slate-200 bg-white/70 px-2 py-1">
                 <summary className="cursor-pointer text-xs text-slate-500">
-                  高级：手工端点 / issuer
+                  {t("servers.form.advancedEndpoints")}
                 </summary>
                 <div className="mt-2 grid grid-cols-2 gap-3">
                   <label className="space-y-1 text-xs text-slate-600">
@@ -742,7 +755,7 @@ export function ServerForm({
                     checked={allowMissingIssuer}
                     onChange={(e) => setAllowMissingIssuer(e.target.checked)}
                   />
-                  容忍元数据缺少 issuer（仅不规范服务器）
+                  {t("servers.form.allowMissingIssuer")}
                 </label>
                 <label className="mt-2 flex items-start gap-2 text-xs text-slate-600">
                   <input
@@ -751,30 +764,23 @@ export function ServerForm({
                     checked={allowInsecureHttp}
                     onChange={(e) => setAllowInsecureHttp(e.target.checked)}
                   />
-                  <span>
-                    允许明文 HTTP（资源与授权服务器端点；token
-                    会明文传输，仅限隔离测试网）
-                  </span>
+                  <span>{t("servers.form.allowInsecureHttp")}</span>
                 </label>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  使用私有 IP
-                  的授权服务器可能被自动发现的安全策略拦截；此时请手工填写上方的
-                  authorization/token 端点与 issuer。
+                  {t("servers.form.privateIpHint")}
                 </p>
               </details>
               <details className="rounded border border-slate-200 bg-white/70 px-2 py-1">
                 <summary className="cursor-pointer text-xs text-slate-500">
-                  高级：授权请求参数 / OAuth 请求头
+                  {t("servers.form.advancedParams")}
                 </summary>
                 <label className="mt-2 block space-y-1 text-xs text-slate-600">
-                  授权请求额外参数（一行一个 key=value，空行和 # 注释忽略）
+                  {t("servers.form.authorizeParams")}
                   <textarea
                     className="h-20 w-full resize-y rounded border border-slate-200 px-2 py-1 font-mono text-[11px]"
                     value={authorizeParamsText}
                     onChange={(e) => setAuthorizeParamsText(e.target.value)}
-                    placeholder={
-                      "audience=https://api.example.com\naccess_type=offline\nprompt=consent"
-                    }
+                    placeholder={t("servers.form.authorizeParamsPlaceholder")}
                   />
                 </label>
                 <label className="mt-2 flex items-start gap-2 text-xs text-slate-600">
@@ -786,13 +792,10 @@ export function ServerForm({
                       setForwardHeadersToAuthServer(e.target.checked)
                     }
                   />
-                  <span>
-                    把自定义请求头发往跨源授权服务器（默认只发同源；开启后可能把网关密钥发给第三方
-                    IdP）
-                  </span>
+                  <span>{t("servers.form.forwardHeaders")}</span>
                 </label>
                 <label className="mt-2 block space-y-1 text-xs text-slate-600">
-                  client_metadata_url（CIMD，HTTPS；留空=动态注册）
+                  {t("servers.form.cimd")}
                   <input
                     className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
                     value={clientMetadataUrl}
@@ -801,24 +804,24 @@ export function ServerForm({
                   />
                 </label>
                 <label className="mt-2 block space-y-1 text-xs text-slate-600">
-                  手工端点 token 认证方式
+                  {t("servers.form.tokenAuthMethod")}
                   <select
                     className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
                     value={tokenEndpointAuthMethod}
                     onChange={(e) => setTokenEndpointAuthMethod(e.target.value)}
                   >
-                    <option value="">默认（client_secret_basic）</option>
+                    <option value="">{t("servers.form.tokenAuthDefault")}</option>
                     <option value="client_secret_basic">
                       client_secret_basic
                     </option>
                     <option value="client_secret_post">
                       client_secret_post
                     </option>
-                    <option value="none">none（公共客户端）</option>
+                    <option value="none">{t("servers.form.tokenAuthNone")}</option>
                   </select>
                 </label>
                 <label className="mt-2 block space-y-1 text-xs text-slate-600">
-                  revocation_endpoint（退出登录时撤销授权，可选）
+                  {t("servers.form.revocation")}
                   <input
                     className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
                     value={revocationEndpoint}
@@ -827,43 +830,40 @@ export function ServerForm({
                   />
                 </label>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  已用 DCR/CIMD
-                  登录时，切换注册方式请先在服务器卡片点“清除注册”。
+                  {t("servers.form.switchRegistrationHint")}
                 </p>
               </details>
               <p className="text-[11px] text-slate-500">
-                OAuth 模式会禁用 Authorization
-                行；保存时不会提交该头。其他自定义请求头默认只发往 MCP
-                服务器同源地址。
+                {t("servers.form.oauthHeaderHint")}
               </p>
             </div>
           ) : null}
 
           <div className="space-y-2 text-xs text-slate-600">
             <div className="flex flex-wrap items-center gap-2">
-              <span>请求头</span>
+              <span>{t("servers.form.headers")}</span>
               <button
                 type="button"
                 className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
                 onClick={() => setPasteOpen((value) => !value)}
               >
-                {pasteOpen ? "收起批量粘贴" : "批量粘贴"}
+                {pasteOpen
+                  ? t("servers.form.collapsePaste")
+                  : t("servers.form.paste")}
               </button>
             </div>
             <p className="text-[11px] text-slate-500">
-              请求头作用于该服务器下全部接口；保存后需重连生效。Authorization
-              填「Bearer xxx」或仅 token 均可。
+              {t("servers.form.headersHint")}
             </p>
             {authMode !== "header" ? (
               <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
-                当前认证方式不会发送 Authorization；切回「Authorization
-                请求头」后可编辑并生效。
+                {t("servers.form.authNotSent")}
               </div>
             ) : null}
             {pasteOpen ? (
               <div className="space-y-1 rounded border border-slate-200 bg-slate-50 p-2">
                 <textarea
-                  aria-label="批量粘贴请求头"
+                  aria-label={t("servers.form.pasteAria")}
                   className="h-28 w-full rounded border border-slate-200 p-2 font-mono text-xs"
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
@@ -872,19 +872,31 @@ export function ServerForm({
                   }
                 />
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                  <span>解析：{pasteParsed.items.length} 项</span>
+                  <span>
+                    {t("servers.form.parseSummary", {
+                      count: pasteParsed.items.length,
+                    })}
+                  </span>
                   {pasteParsed.errors.length > 0 ? (
                     <span className="text-red-500">
-                      {pasteParsed.errors.length} 个错误
+                      {t("servers.form.errors", {
+                        count: pasteParsed.errors.length,
+                      })}
                     </span>
                   ) : null}
                   {pasteParsed.warnings.length > 0 ? (
                     <span className="text-amber-600">
-                      {pasteParsed.warnings.length} 个提示
+                      {t("servers.form.warnings", {
+                        count: pasteParsed.warnings.length,
+                      })}
                     </span>
                   ) : null}
                   {pasteParsed.ignored > 0 ? (
-                    <span>忽略 {pasteParsed.ignored} 行</span>
+                    <span>
+                      {t("servers.form.ignored", {
+                        count: pasteParsed.ignored,
+                      })}
+                    </span>
                   ) : null}
                   <button
                     type="button"
@@ -892,7 +904,7 @@ export function ServerForm({
                     disabled={pasteParsed.items.length === 0}
                     onClick={applyPastedHeaders}
                   >
-                    解析并添加
+                    {t("servers.form.parseAdd")}
                   </button>
                   <button
                     type="button"
@@ -902,7 +914,7 @@ export function ServerForm({
                       setPasteText("");
                     }}
                   >
-                    取消
+                    {t("servers.form.cancel")}
                   </button>
                 </div>
                 {pasteParsed.errors.length > 0 ? (
@@ -924,22 +936,22 @@ export function ServerForm({
             <KeyValueEditor
               items={http.headers}
               onChange={(headers) => setHttp({ ...http, headers })}
-              placeholderKey="如 Authorization / X-Api-Key"
+              placeholderKey={t("servers.form.headerPlaceholder")}
               suggestions={COMMON_HEADER_NAMES}
               isItemDisabled={(item) =>
                 authMode !== "header" && isAuthorizationHeader(item)
               }
-              disabledHint="当前认证方式不会发送此头；切回「Authorization 请求头」后可编辑。"
+              disabledHint={t("servers.form.disabledHint")}
             />
             <p className="text-[11px] text-slate-500">
               {authMode === "oauth"
-                ? "OAuth 模式会禁用 Authorization 行；保存时不会提交该头。其他自定义请求头默认只发往 MCP 服务器同源地址。"
-                : "建议勾选「敏感」入凭据库；编辑时留空表示不修改。"}
+                ? t("servers.form.oauthHeaderHint")
+                : t("servers.form.sensitiveHint")}
             </p>
           </div>
           <div className="grid grid-cols-2 gap-4">
             <label className="space-y-1 text-xs text-slate-600">
-              超时覆盖（秒，留空=全局）
+              {t("servers.form.timeoutOverride")}
               <input
                 type="number"
                 className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
@@ -962,7 +974,7 @@ export function ServerForm({
                   setHttp({ ...http, allow_insecure_tls: e.target.checked })
                 }
               />
-              允许不安全 TLS（仅本地自签证书；有安全风险）
+              {t("servers.form.allowInsecureTls")}
             </label>
           </div>
         </div>
@@ -970,15 +982,19 @@ export function ServerForm({
 
       <div className="grid grid-cols-2 gap-4">
         <label className="space-y-1 text-xs text-slate-600">
-          协议版本（高级，留空=自动协商）
+          {t("servers.form.protocolVersion")}
           <select
             className="w-full rounded border border-slate-200 px-2 py-1 text-sm"
             value={pin}
             onChange={(e) => setPin(e.target.value)}
           >
-            <option value="">自动协商（推荐）</option>
-            <option value="2026-07-28">2026-07-28（现代世代）</option>
-            <option value="2025-11-25">2025-11-25（旧世代握手）</option>
+            <option value="">{t("servers.form.autoNegotiate")}</option>
+            <option value="2026-07-28">
+              {t("servers.form.modernVersion")}
+            </option>
+            <option value="2025-11-25">
+              {t("servers.form.legacyVersion")}
+            </option>
           </select>
         </label>
       </div>
@@ -997,19 +1013,25 @@ export function ServerForm({
             <span
               className={testReport.ok ? "text-emerald-700" : "text-red-600"}
             >
-              {testReport.ok ? "✓ 连接测试通过" : "✗ 连接测试失败"}
+              {testReport.ok
+                ? t("servers.form.testPassed")
+                : t("servers.form.testFailed")}
             </span>
             {testReport.ok && testReport.handshake ? (
               <span className="text-slate-500">
-                {testReport.handshake.server_name} v
-                {testReport.handshake.server_version} · 协议{" "}
-                {testReport.handshake.protocol_version}（
-                {testReport.handshake.lifecycle === "modern"
-                  ? "现代世代"
-                  : "旧世代"}
-                ）· 工具 {testReport.tool_count} · 资源{" "}
-                {testReport.resource_count} · 模板 {testReport.template_count} ·
-                提示词 {testReport.prompt_count}
+                {t("servers.form.testHandshake", {
+                  name: testReport.handshake.server_name,
+                  version: testReport.handshake.server_version,
+                  protocol: testReport.handshake.protocol_version,
+                  generation:
+                    testReport.handshake.lifecycle === "modern"
+                      ? t("servers.generation.modern")
+                      : t("servers.generation.legacy"),
+                  tools: testReport.tool_count,
+                  resources: testReport.resource_count,
+                  templates: testReport.template_count,
+                  prompts: testReport.prompt_count,
+                })}
               </span>
             ) : null}
             {!testReport.ok && testReport.error ? (
@@ -1018,7 +1040,7 @@ export function ServerForm({
                 className="rounded border border-red-200 bg-white px-2 py-0.5 text-red-600 hover:bg-red-50"
                 onClick={() => setTestDetail(toErrorInfo(testReport.error))}
               >
-                查看详情
+                {t("servers.form.viewDetails")}
               </button>
             ) : null}
           </div>
@@ -1043,7 +1065,9 @@ export function ServerForm({
           {testReport.wire.length > 0 ? (
             <details className="rounded border border-slate-200 bg-white/70 px-2 py-1">
               <summary className="cursor-pointer text-xs text-slate-500">
-                查看本次报文（{testReport.wire.length} 条）
+                {t("servers.form.wireFrames", {
+                  count: testReport.wire.length,
+                })}
               </summary>
               <div className="mt-2 max-h-64 overflow-auto">
                 <JsonViewer value={testReport.wire} defaultMode="tree" />
@@ -1060,7 +1084,7 @@ export function ServerForm({
           onClick={submit}
           disabled={submitting || testing}
         >
-          {submitting ? "保存中…" : "保存"}
+          {submitting ? t("servers.form.saving") : t("servers.form.save")}
         </button>
         {onTest ? (
           <button
@@ -1069,7 +1093,9 @@ export function ServerForm({
             onClick={() => void runTest()}
             disabled={testing || submitting}
           >
-            {testing ? "测试中…" : "测试连接"}
+            {testing
+              ? t("servers.form.testing")
+              : t("servers.form.testConnection")}
           </button>
         ) : null}
         <button
@@ -1077,10 +1103,10 @@ export function ServerForm({
           className="rounded border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
           onClick={onCancel}
         >
-          取消
+          {t("servers.form.cancel")}
         </button>
         <span className="text-[11px] text-slate-400">
-          测试连接仅验证配置（不保存、不记录历史）
+          {t("servers.form.testHint")}
         </span>
       </div>
 

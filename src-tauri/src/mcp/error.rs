@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n;
+
 /// 连接级错误
 #[derive(Serialize, Clone, Debug, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -95,9 +97,75 @@ pub struct McpErrorInfo {
 }
 
 impl McpError {
-    /// 中文可读消息（UI 直接展示）
+    /// 当前语言的可读消息（UI 直接展示）；`Display` 仍用于日志/测试。
     pub fn message(&self) -> String {
-        self.to_string()
+        match self {
+            McpError::SpawnFailed { message } => i18n::ta(
+                "mcp_error.spawn_failed",
+                &[("message", message.clone())],
+            ),
+            McpError::TransportFailed { message } => i18n::ta(
+                "mcp_error.transport_failed",
+                &[("message", message.clone())],
+            ),
+            McpError::HandshakeFailed { message } => i18n::ta(
+                "mcp_error.handshake_failed",
+                &[("message", message.clone())],
+            ),
+            McpError::UnsupportedProtocolVersion { supported } => {
+                let separator = i18n::t("common.list_separator");
+                i18n::ta(
+                    "mcp_error.unsupported_protocol_version",
+                    &[("supported", supported.join(&separator))],
+                )
+            }
+            McpError::Unauthorized { status, detail } => {
+                let detail = detail
+                    .as_ref()
+                    .map(|value| {
+                        i18n::ta(
+                            "common.detail_suffix",
+                            &[("detail", value.clone())],
+                        )
+                    })
+                    .unwrap_or_default();
+                i18n::ta(
+                    "mcp_error.unauthorized",
+                    &[
+                        ("status", status.to_string()),
+                        ("detail", detail),
+                    ],
+                )
+            }
+            McpError::OAuthRequired { detail, .. } => {
+                let detail = detail
+                    .as_ref()
+                    .map(|value| {
+                        i18n::ta(
+                            "common.detail_suffix",
+                            &[("detail", value.clone())],
+                        )
+                    })
+                    .unwrap_or_default();
+                i18n::ta("mcp_error.oauth_required", &[("detail", detail)])
+            }
+            McpError::UnsupportedClientCapability { capability } => i18n::ta(
+                "mcp_error.unsupported_client_capability",
+                &[("capability", capability.clone())],
+            ),
+            McpError::ConnectTimeout { timeout_secs } => i18n::ta(
+                "mcp_error.connect_timeout",
+                &[("seconds", timeout_secs.to_string())],
+            ),
+            McpError::Config { message } => i18n::ta(
+                "mcp_error.config_error",
+                &[("message", message.clone())],
+            ),
+            McpError::Internal { message } => i18n::ta(
+                "mcp_error.internal_error",
+                &[("message", message.clone())],
+            ),
+        }
     }
 
     /// 错误类别（与 serde tag 一致；供前端错误映射使用）
@@ -140,7 +208,7 @@ impl McpError {
                 if let Some(scope) = required_scope {
                     parts.push(format!("required_scope={scope}"));
                 }
-                (!parts.is_empty()).then(|| parts.join("；"))
+                (!parts.is_empty()).then(|| parts.join(&i18n::t("common.list_separator")))
             }
             _ => None,
         }

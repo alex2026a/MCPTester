@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
+use crate::i18n::{self, Locale};
 use crate::mcp::models::{CapabilitySnapshot, PromptInfo, ResourceInfo, ToolInfo};
 
 use super::contract::{canonical_json, capability_hash, encode_snapshot};
@@ -20,6 +21,7 @@ pub fn generate(
     snapshot: &CapabilitySnapshot,
     samples: &[HistorySample],
     options: &GenerationOptions,
+    locale: Locale,
 ) -> GenerationPreview {
     let mut warnings = Vec::new();
     let mut cases = Vec::new();
@@ -39,12 +41,9 @@ pub fn generate(
             {
                 continue;
             }
-            let mut tool_cases = generate_tool(tool, samples, options, &mut warnings);
+            let mut tool_cases = generate_tool(tool, samples, options, &mut warnings, locale);
             if tool_cases.len() > options.max_cases_per_tool as usize {
-                warnings.push(format!(
-                    "工具 {} 超过每工具上限 {}，已裁剪",
-                    tool.name, options.max_cases_per_tool
-                ));
+                warnings.push(i18n::translate_at(locale, "generator.tools_trimmed", &[("count", tool.name.clone()), ("max", options.max_cases_per_tool.to_string())]));
                 tool_cases.truncate(options.max_cases_per_tool as usize);
             }
             cases.extend(tool_cases);
@@ -67,7 +66,7 @@ pub fn generate(
             {
                 continue;
             }
-            cases.push(resource_case(resource));
+            cases.push(resource_case(resource, locale));
         }
         for template in snapshot.resource_templates.iter().take(10) {
             if options
@@ -79,29 +78,23 @@ pub fn generate(
             }
             match instantiate_template(&template.uri_template) {
                 Some(uri) => cases.push(TestCaseDraft {
-                    name: format!("{} · 模板读取", template.name),
+                    name: i18n::translate_at(locale, "generator.template_read_case", &[("target", template.name.clone())]),
                     description: template.description.clone().unwrap_or_default(),
                     method: TestMethod::ResourcesRead,
                     target: uri,
                     arguments: json!({}),
                     expect: TestExpect::default(),
-                    assertions: vec![shape_assertion(), content_assertion()],
+                    assertions: vec![shape_assertion(locale), content_assertion(locale)],
                     tags: vec!["positive".to_string(), "resource_template".to_string()],
                     priority: TestPriority::P1,
                     risk: TestRisk::ReadOnly,
                     source: TestSource::Schema,
-                    generation_note: Some(format!(
-                        "由模板 {} 实例化",
-                        template.uri_template
-                    )),
+                    generation_note: Some(i18n::translate_at(locale, "generator.template_instantiated", &[("template", template.uri_template.clone())])),
                     enabled: true,
                     timeout_secs: None,
                     retry_count: 0,
                 }),
-                None => warnings.push(format!(
-                    "模板 {} 无法解析变量，已跳过",
-                    template.uri_template
-                )),
+                None => warnings.push(i18n::translate_at(locale, "generator.template_unresolved", &[("template", template.uri_template.clone())])),
             }
         }
         // 固定的非法 URI，保证确定性；没有任何资源时不生成。
@@ -109,7 +102,7 @@ pub fn generate(
             && snapshot.resources.len() < 20
         {
             cases.push(TestCaseDraft {
-                name: "资源 · 非法 URI".to_string(),
+                name: i18n::translate_at(locale, "generator.resource_invalid_uri", &[]),
                 description: String::new(),
                 method: TestMethod::ResourcesRead,
                 target: "mcp://invalid/mcptester".to_string(),
@@ -118,12 +111,12 @@ pub fn generate(
                     outcome: TestOutcome::Rejected,
                     ..Default::default()
                 },
-                assertions: vec![shape_assertion()],
+                assertions: vec![shape_assertion(locale)],
                 tags: vec!["negative:missing_required".to_string(), "resource:invalid_uri".to_string()],
                 priority: TestPriority::P2,
                 risk: TestRisk::ReadOnly,
                 source: TestSource::Schema,
-                generation_note: Some("固定非法资源 URI，验证错误返回".to_string()),
+                generation_note: Some(i18n::translate_at(locale, "generator.resource_invalid_uri_note", &[])),
                 enabled: true,
                 timeout_secs: None,
                 retry_count: 0,
@@ -147,7 +140,7 @@ pub fn generate(
             {
                 continue;
             }
-            let mut prompt_cases = generate_prompt(prompt, options);
+            let mut prompt_cases = generate_prompt(prompt, options, locale);
             cases.append(&mut prompt_cases);
         }
     }
@@ -166,10 +159,7 @@ pub fn generate(
     });
 
     if cases.len() > options.max_total as usize {
-        warnings.push(format!(
-            "用例总数超过上限 {}，已从尾部裁剪",
-            options.max_total
-        ));
+        warnings.push(i18n::translate_at(locale, "generator.cases_trimmed", &[("max", options.max_total.to_string())]));
         cases.truncate(options.max_total as usize);
     }
 
@@ -189,8 +179,9 @@ fn generate_tool(
     samples: &[HistorySample],
     options: &GenerationOptions,
     warnings: &mut Vec<String>,
+    locale: Locale,
 ) -> Vec<TestCaseDraft> {
-    let (risk, risk_warnings) = classify_risk(tool);
+    let (risk, risk_warnings) = classify_risk(tool, locale);
     warnings.extend(risk_warnings);
     let enabled = risk != TestRisk::Destructive || options.allow_destructive;
     let schema = tool
@@ -199,18 +190,18 @@ fn generate_tool(
         .filter(|value| schema::is_usable(value));
     let Some(schema) = schema else {
         return vec![TestCaseDraft {
-            name: format!("{} · 手工占位", tool.name),
+            name: i18n::translate_at(locale, "generator.manual_placeholder", &[("target", tool.name.clone())]),
             description: tool.description.clone().unwrap_or_default(),
             method: TestMethod::ToolsCall,
             target: tool.name.clone(),
             arguments: json!({}),
             expect: TestExpect::default(),
-            assertions: vec![shape_assertion()],
+            assertions: vec![shape_assertion(locale)],
             tags: vec!["positive".to_string(), "needs-review".to_string()],
             priority: TestPriority::P1,
             risk,
             source: TestSource::Schema,
-            generation_note: Some("无可用 inputSchema，参数为空，请人工复核".to_string()),
+            generation_note: Some(i18n::translate_at(locale, "generator.manual_placeholder_note", &[])),
             enabled,
             timeout_secs: None,
             retry_count: 0,
@@ -221,38 +212,35 @@ fn generate_tool(
         .iter()
         .find(|sample| sample.method == TestMethod::ToolsCall && sample.target == tool.name);
     let (mut base_args, source, note) = match history {
-        Some(sample) if schema::validate(schema, &sample.arguments).valid => (
+        Some(sample) if schema::validate(schema, &sample.arguments, locale).valid => (
             sample.arguments.clone(),
             TestSource::History,
-            format!("历史成功调用 {}", sample.record_id),
+            i18n::translate_at(locale, "generator.history_sample", &[("id", sample.record_id.clone())]),
         ),
         Some(_) => {
-            warnings.push(format!(
-                "工具 {} 的历史参数不符合当前 Schema，回退 Schema 生成",
-                tool.name
-            ));
-            let (value, warns) = schema::generate_positive(schema, options.seed);
+            warnings.push(i18n::translate_at(locale, "generator.history_invalid", &[("tool", tool.name.clone())]));
+            let (value, warns) = schema::generate_positive(schema, options.seed, locale);
             warnings.extend(warns);
-            (value, TestSource::Schema, "由 inputSchema 生成".to_string())
+            (value, TestSource::Schema, i18n::translate_at(locale, "generator.schema_generated", &[]))
         }
         None => {
-            let (value, warns) = schema::generate_positive(schema, options.seed);
+            let (value, warns) = schema::generate_positive(schema, options.seed, locale);
             warnings.extend(warns);
-            (value, TestSource::Schema, "由 inputSchema 生成".to_string())
+            (value, TestSource::Schema, i18n::translate_at(locale, "generator.schema_generated", &[]))
         }
     };
     if !base_args.is_object() {
-        warnings.push(format!("工具 {} 生成参数不是对象，已改用空对象", tool.name));
+        warnings.push(i18n::translate_at(locale, "generator.schema_not_object", &[("tool", tool.name.clone())]));
         base_args = json!({});
     }
 
     let mut cases = Vec::new();
     cases.push(tool_case(
         tool,
-        format!("{} · 正向基线", tool.name),
+        i18n::translate_at(locale, "generator.positive_baseline", &[("target", tool.name.clone())]),
         base_args.clone(),
         TestExpect::default(),
-        positive_assertions(tool),
+        positive_assertions(tool, locale),
         vec!["positive".to_string()],
         TestPriority::P0,
         risk.clone(),
@@ -265,21 +253,21 @@ fn generate_tool(
         && let Some(Value::Object(properties)) = schema.get("properties")
         && !properties.is_empty()
         && optional_exists(schema, properties)
-        && let Some((args, warns)) = schema::generate_with_optional(schema, options.seed)
+        && let Some((args, warns)) = schema::generate_with_optional(schema, options.seed, locale)
     {
         warnings.extend(warns);
         if args != base_args {
             cases.push(tool_case(
                 tool,
-                format!("{} · 全部可选字段", tool.name),
+                i18n::translate_at(locale, "generator.all_optional", &[("target", tool.name.clone())]),
                 args,
                 TestExpect::default(),
-                positive_assertions(tool),
+                positive_assertions(tool, locale),
                 vec!["positive".to_string(), "positive:optional".to_string()],
                 TestPriority::P1,
                 risk.clone(),
                 TestSource::Schema,
-                "包含全部可选字段".to_string(),
+                i18n::translate_at(locale, "generator.all_optional_note", &[]),
                 enabled,
             ));
         }
@@ -294,6 +282,7 @@ fn generate_tool(
             enabled,
             options,
             warnings,
+            locale,
         ));
     }
     if options.include_negative && options.profile != GenerationProfile::Smoke {
@@ -304,6 +293,7 @@ fn generate_tool(
             &risk,
             enabled,
             warnings,
+            locale,
         ));
     }
     cases
@@ -342,8 +332,8 @@ fn tool_case(
     }
 }
 
-fn positive_assertions(tool: &ToolInfo) -> Vec<TestAssertion> {
-    let mut assertions = vec![shape_assertion()];
+fn positive_assertions(tool: &ToolInfo, locale: Locale) -> Vec<TestAssertion> {
+    let mut assertions = vec![shape_assertion(locale)];
     if tool.output_schema.is_some() {
         assertions.push(TestAssertion {
             id: "output_schema".to_string(),
@@ -355,7 +345,7 @@ fn positive_assertions(tool: &ToolInfo) -> Vec<TestAssertion> {
             op: None,
             expected: None,
             value_ms: None,
-            message: Some("outputSchema 校验".to_string()),
+            message: Some(i18n::translate_at(locale, "generator.output_schema_assertion", &[])),
             ignore_paths: Vec::new(),
             schema: None,
             schema_ref: Some("output_schema".to_string()),
@@ -364,7 +354,7 @@ fn positive_assertions(tool: &ToolInfo) -> Vec<TestAssertion> {
     assertions
 }
 
-fn shape_assertion() -> TestAssertion {
+fn shape_assertion(locale: Locale) -> TestAssertion {
     TestAssertion {
         id: "mcp_shape".to_string(),
         kind: AssertionKind::McpShape,
@@ -375,14 +365,14 @@ fn shape_assertion() -> TestAssertion {
         op: None,
         expected: None,
         value_ms: None,
-        message: Some("MCP 结果基本形状".to_string()),
+        message: Some(i18n::translate_at(locale, "generator.shape_assertion", &[])),
         ignore_paths: Vec::new(),
         schema: None,
         schema_ref: None,
     }
 }
 
-fn content_assertion() -> TestAssertion {
+fn content_assertion(locale: Locale) -> TestAssertion {
     TestAssertion {
         id: "content_non_empty".to_string(),
         kind: AssertionKind::Content,
@@ -393,7 +383,7 @@ fn content_assertion() -> TestAssertion {
         op: Some("regex".to_string()),
         expected: Some(Value::String(".+".to_string())),
         value_ms: None,
-        message: Some("内容非空".to_string()),
+        message: Some(i18n::translate_at(locale, "generator.content_assertion", &[])),
         ignore_paths: Vec::new(),
         schema: None,
         schema_ref: None,
@@ -411,6 +401,7 @@ fn optional_exists(schema: &Value, properties: &Map<String, Value>) -> bool {
         .any(|key| !required.contains(key.as_str()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn boundary_cases(
     tool: &ToolInfo,
     schema: &Value,
@@ -419,6 +410,7 @@ fn boundary_cases(
     enabled: bool,
     options: &GenerationOptions,
     warnings: &mut Vec<String>,
+    locale: Locale,
 ) -> Vec<TestCaseDraft> {
     let mut cases = Vec::new();
     for (path, field_schema) in collect_fields(schema) {
@@ -427,18 +419,18 @@ fn boundary_cases(
         };
         if let Some(min) = object.get("minimum").and_then(Value::as_f64) {
             push_boundary(
-                &mut cases, tool, base, &path, json!(min), "min", true, risk, enabled,
+                &mut cases, tool, base, &path, json!(min), "min", true, risk, enabled, locale,
             );
             push_boundary(
-                &mut cases, tool, base, &path, json!(min - 1.0), "min-1", false, risk, enabled,
+                &mut cases, tool, base, &path, json!(min - 1.0), "min-1", false, risk, enabled, locale,
             );
         }
         if let Some(max) = object.get("maximum").and_then(Value::as_f64) {
             push_boundary(
-                &mut cases, tool, base, &path, json!(max), "max", true, risk, enabled,
+                &mut cases, tool, base, &path, json!(max), "max", true, risk, enabled, locale,
             );
             push_boundary(
-                &mut cases, tool, base, &path, json!(max + 1.0), "max+1", false, risk, enabled,
+                &mut cases, tool, base, &path, json!(max + 1.0), "max+1", false, risk, enabled, locale,
             );
         }
         if let Some(min) = object.get("minLength").and_then(Value::as_u64) {
@@ -452,7 +444,7 @@ fn boundary_cases(
                 "minLength",
                 true,
                 risk,
-                enabled,
+                enabled, locale,
             );
             if min > 0 {
                 let text = "a".repeat((min - 1).min(4096) as usize);
@@ -465,7 +457,7 @@ fn boundary_cases(
                     "minLength-1",
                     false,
                     risk,
-                    enabled,
+                    enabled, locale,
                 );
             }
         }
@@ -480,7 +472,7 @@ fn boundary_cases(
                 "maxLength",
                 true,
                 risk,
-                enabled,
+                enabled, locale,
             );
             if max < 4096 {
                 let text = "a".repeat((max + 1).min(4096) as usize);
@@ -493,7 +485,7 @@ fn boundary_cases(
                     "maxLength+1",
                     false,
                     risk,
-                    enabled,
+                    enabled, locale,
                 );
             }
         }
@@ -508,7 +500,7 @@ fn boundary_cases(
                     &format!("enum{index}"),
                     true,
                     risk,
-                    enabled,
+                    enabled, locale,
                 );
             }
             push_boundary(
@@ -520,7 +512,7 @@ fn boundary_cases(
                 "enum-invalid",
                 false,
                 risk,
-                enabled,
+                enabled, locale,
             );
         }
         if let Some(min) = object.get("minItems").and_then(Value::as_u64)
@@ -536,7 +528,7 @@ fn boundary_cases(
                 "minItems",
                 true,
                 risk,
-                enabled,
+                enabled, locale,
             );
         }
         if let Some(max) = object.get("maxItems").and_then(Value::as_u64)
@@ -552,7 +544,7 @@ fn boundary_cases(
                 "maxItems",
                 true,
                 risk,
-                enabled,
+                enabled, locale,
             );
             let items = vec![Value::Null; (max + 1) as usize];
             push_boundary(
@@ -564,15 +556,12 @@ fn boundary_cases(
                 "maxItems+1",
                 false,
                 risk,
-                enabled,
+                enabled, locale,
             );
         }
     }
     if cases.len() > options.max_cases_per_tool as usize {
-        warnings.push(format!(
-            "工具 {} 边界用例超过上限，已裁剪",
-            tool.name
-        ));
+        warnings.push(i18n::translate_at(locale, "generator.boundary_trimmed", &[("tool", tool.name.clone())]));
         cases.truncate(options.max_cases_per_tool as usize);
     }
     cases
@@ -589,6 +578,7 @@ fn push_boundary(
     valid: bool,
     risk: &TestRisk,
     enabled: bool,
+    locale: Locale,
 ) {
     let mut arguments = base.clone();
     if !set_path(&mut arguments, path, value.clone()) {
@@ -597,7 +587,7 @@ fn push_boundary(
     let field = path.join(".");
     cases.push(tool_case(
         tool,
-        format!("{} · 边界 · {field}={}", tool.name, compact(&value)),
+        i18n::translate_at(locale, "generator.boundary_case", &[("target", tool.name.clone()), ("field", field.clone()), ("value", compact(&value))]),
         arguments,
         if valid {
             TestExpect::default()
@@ -607,7 +597,7 @@ fn push_boundary(
                 ..Default::default()
             }
         },
-        vec![shape_assertion()],
+        vec![shape_assertion(locale)],
         vec![
             if valid {
                 "boundary:min".to_string()
@@ -623,7 +613,7 @@ fn push_boundary(
         },
         risk.clone(),
         TestSource::Schema,
-        format!("{field} 的 {label} 边界"),
+        i18n::translate_at(locale, "generator.boundary_note", &[("field", field.clone()), ("label", label.to_string())]),
         enabled,
     ));
 }
@@ -635,6 +625,7 @@ fn negative_cases(
     risk: &TestRisk,
     enabled: bool,
     warnings: &mut Vec<String>,
+    locale: Locale,
 ) -> Vec<TestCaseDraft> {
     let mut cases = Vec::new();
     let required: Vec<String> = schema
@@ -650,10 +641,10 @@ fn negative_cases(
         cases.push(negative_case(
             tool,
             args,
-            format!("缺少必填字段 {key}"),
+            i18n::translate_at(locale, "generator.missing_required", &[("key", key.clone())]),
             "negative:missing_required",
             risk,
-            enabled,
+            enabled, locale,
         ));
     }
     for (path, field_schema) in collect_fields(schema) {
@@ -671,10 +662,11 @@ fn negative_cases(
             cases.push(negative_case(
                 tool,
                 type_args,
-                format!("字段 {} 类型错误", path.join(".")),
+                i18n::translate_at(locale, "generator.wrong_type", &[("field", path.join("."))]),
                 "negative:type",
                 risk,
                 enabled,
+                locale,
             ));
         }
         if kind != "null"
@@ -685,10 +677,11 @@ fn negative_cases(
                 cases.push(negative_case(
                     tool,
                     null_args,
-                    format!("字段 {} 为 null", path.join(".")),
+                    i18n::translate_at(locale, "generator.null_field", &[("field", path.join("."))]),
                     "negative:null",
                     risk,
                     enabled,
+                    locale,
                 ));
             }
         }
@@ -704,16 +697,17 @@ fn negative_cases(
             cases.push(negative_case(
                 tool,
                 args,
-                "额外字段".to_string(),
+                i18n::translate_at(locale, "generator.extra_field", &[]),
                 "negative:additional_property",
                 risk,
                 enabled,
+                locale,
             ));
         }
     }
     cases.sort_by(|left, right| left.name.cmp(&right.name));
     if cases.len() > 12 {
-        warnings.push(format!("工具 {} 负向用例超过上限，已裁剪", tool.name));
+        warnings.push(i18n::translate_at(locale, "generator.negative_trimmed", &[("tool", tool.name.clone())]));
         cases.truncate(12);
     }
     cases
@@ -726,16 +720,17 @@ fn negative_case(
     tag: &str,
     risk: &TestRisk,
     enabled: bool,
+    locale: Locale,
 ) -> TestCaseDraft {
     tool_case(
         tool,
-        format!("{} · 负向 · {note}", tool.name),
+        i18n::translate_at(locale, "generator.negative_case", &[("target", tool.name.clone()), ("note", note.clone())]),
         arguments,
         TestExpect {
             outcome: TestOutcome::Rejected,
             ..Default::default()
         },
-        vec![shape_assertion()],
+        vec![shape_assertion(locale)],
         vec![tag.to_string(), "negative".to_string()],
         TestPriority::P1,
         risk.clone(),
@@ -793,7 +788,11 @@ fn wrong_type(kind: &str) -> Value {
     }
 }
 
-fn generate_prompt(prompt: &PromptInfo, options: &GenerationOptions) -> Vec<TestCaseDraft> {
+fn generate_prompt(
+    prompt: &PromptInfo,
+    options: &GenerationOptions,
+    locale: Locale,
+) -> Vec<TestCaseDraft> {
     let required: Map<String, Value> = prompt
         .arguments
         .iter()
@@ -806,36 +805,36 @@ fn generate_prompt(prompt: &PromptInfo, options: &GenerationOptions) -> Vec<Test
             .or_insert_with(|| Value::String("test".to_string()));
     }
     let mut cases = vec![TestCaseDraft {
-        name: format!("{} · 正向基线", prompt.name),
+        name: i18n::translate_at(locale, "generator.prompt_baseline", &[("target", prompt.name.clone())]),
         description: prompt.description.clone().unwrap_or_default(),
         method: TestMethod::PromptsGet,
         target: prompt.name.clone(),
         arguments: Value::Object(required.clone()),
         expect: TestExpect::default(),
-        assertions: vec![shape_assertion(), content_assertion()],
+        assertions: vec![shape_assertion(locale), content_assertion(locale)],
         tags: vec!["positive".to_string(), "prompt".to_string()],
         priority: TestPriority::P1,
         risk: TestRisk::ReadOnly,
         source: TestSource::Schema,
-        generation_note: Some("必填参数最小集合".to_string()),
+        generation_note: Some(i18n::translate_at(locale, "generator.required_minimal", &[])),
         enabled: true,
         timeout_secs: None,
         retry_count: 0,
     }];
     if all != required && options.profile != GenerationProfile::Smoke {
         cases.push(TestCaseDraft {
-            name: format!("{} · 全部参数", prompt.name),
+            name: i18n::translate_at(locale, "generator.all_args", &[("target", prompt.name.clone())]),
             description: prompt.description.clone().unwrap_or_default(),
             method: TestMethod::PromptsGet,
             target: prompt.name.clone(),
             arguments: Value::Object(all),
             expect: TestExpect::default(),
-            assertions: vec![shape_assertion(), content_assertion()],
+            assertions: vec![shape_assertion(locale), content_assertion(locale)],
             tags: vec!["positive".to_string(), "prompt".to_string()],
             priority: TestPriority::P2,
             risk: TestRisk::ReadOnly,
             source: TestSource::Schema,
-            generation_note: Some("全部参数".to_string()),
+            generation_note: Some(i18n::translate_at(locale, "generator.all_args_note", &[])),
             enabled: true,
             timeout_secs: None,
             retry_count: 0,
@@ -845,7 +844,7 @@ fn generate_prompt(prompt: &PromptInfo, options: &GenerationOptions) -> Vec<Test
         let mut missing = required.clone();
         missing.remove(&first.name);
         cases.push(TestCaseDraft {
-            name: format!("{} · 负向 · 缺少 {}", prompt.name, first.name),
+            name: i18n::translate_at(locale, "generator.prompt_negative", &[("target", prompt.name.clone()), ("arg", first.name.clone())]),
             description: prompt.description.clone().unwrap_or_default(),
             method: TestMethod::PromptsGet,
             target: prompt.name.clone(),
@@ -854,12 +853,12 @@ fn generate_prompt(prompt: &PromptInfo, options: &GenerationOptions) -> Vec<Test
                 outcome: TestOutcome::Rejected,
                 ..Default::default()
             },
-            assertions: vec![shape_assertion()],
+            assertions: vec![shape_assertion(locale)],
             tags: vec!["negative:missing_required".to_string(), "prompt".to_string()],
             priority: TestPriority::P1,
             risk: TestRisk::ReadOnly,
             source: TestSource::Schema,
-            generation_note: Some(format!("缺少必填参数 {}", first.name)),
+            generation_note: Some(i18n::translate_at(locale, "generator.missing_prompt_arg", &[("arg", first.name.clone())])),
             enabled: true,
             timeout_secs: None,
             retry_count: 0,
@@ -868,20 +867,20 @@ fn generate_prompt(prompt: &PromptInfo, options: &GenerationOptions) -> Vec<Test
     cases
 }
 
-fn resource_case(resource: &ResourceInfo) -> TestCaseDraft {
+fn resource_case(resource: &ResourceInfo, locale: Locale) -> TestCaseDraft {
     TestCaseDraft {
-        name: format!("{} · 读取", resource.name),
+        name: i18n::translate_at(locale, "generator.resource_read", &[("target", resource.name.clone())]),
         description: resource.description.clone().unwrap_or_default(),
         method: TestMethod::ResourcesRead,
         target: resource.uri.clone(),
         arguments: json!({}),
         expect: TestExpect::default(),
-        assertions: vec![shape_assertion(), content_assertion()],
+        assertions: vec![shape_assertion(locale), content_assertion(locale)],
         tags: vec!["positive".to_string(), "resource".to_string()],
         priority: TestPriority::P1,
         risk: TestRisk::ReadOnly,
         source: TestSource::Schema,
-        generation_note: Some(format!("读取已列资源 {}", resource.uri)),
+        generation_note: Some(i18n::translate_at(locale, "generator.resource_read_note", &[("uri", resource.uri.clone())])),
         enabled: true,
         timeout_secs: None,
         retry_count: 0,
@@ -928,7 +927,7 @@ fn instantiate_template(template: &str) -> Option<String> {
     Some(output)
 }
 
-pub fn classify_risk(tool: &ToolInfo) -> (TestRisk, Vec<String>) {
+pub fn classify_risk(tool: &ToolInfo, locale: Locale) -> (TestRisk, Vec<String>) {
     let mut warnings = Vec::new();
     let annotations = tool.annotations.as_ref().and_then(Value::as_object);
     let has_bool = annotations
@@ -951,17 +950,11 @@ pub fn classify_risk(tool: &ToolInfo) -> (TestRisk, Vec<String>) {
     }
     if read_only == Some(true) {
         if hard {
-            warnings.push(format!(
-                "工具 {} 标注只读但名称含破坏性动词，风险降为 unknown",
-                tool.name
-            ));
+            warnings.push(i18n::translate_at(locale, "generator.risk_downgraded", &[("tool", tool.name.clone())]));
             return (TestRisk::Unknown, warnings);
         }
         if destructive == Some(true) {
-            warnings.push(format!(
-                "工具 {} 同时标注 readOnlyHint=true 与 destructiveHint=true",
-                tool.name
-            ));
+            warnings.push(i18n::translate_at(locale, "generator.risk_conflict", &[("tool", tool.name.clone())]));
         }
         return (TestRisk::ReadOnly, warnings);
     }
@@ -1096,8 +1089,8 @@ mod tests {
             "additionalProperties": false
         }));
         let options = GenerationOptions::default();
-        let first = generate(&snapshot(tool.clone()), &[], &options);
-        let second = generate(&snapshot(tool), &[], &options);
+        let first = generate(&snapshot(tool.clone()), &[], &options, Locale::ZhCn);
+        let second = generate(&snapshot(tool), &[], &options, Locale::ZhCn);
         assert_eq!(first.cases.len(), second.cases.len());
         assert_eq!(
             first
@@ -1128,6 +1121,7 @@ mod tests {
             }))),
             &[],
             &GenerationOptions::default(),
+            Locale::ZhCn,
         );
         let (_, parsed) = parse_snapshot(&preview.capability_snapshot).expect("预览快照应可解析");
         assert_eq!(capability_hash(&parsed), preview.capability_hash);
@@ -1140,6 +1134,7 @@ mod tests {
             &snapshot(tool(json!({}))),
             &[],
             &GenerationOptions::default(),
+            Locale::ZhCn,
         );
         assert_eq!(preview.cases.len(), 1);
         assert!(preview.cases[0].generation_note.as_deref().unwrap().contains("无可用"));
@@ -1150,7 +1145,7 @@ mod tests {
         let mut tool = tool(json!({"type": "object"}));
         tool.name = "delete_file".to_string();
         tool.annotations = Some(json!({"destructiveHint": true}));
-        let preview = generate(&snapshot(tool), &[], &GenerationOptions::default());
+        let preview = generate(&snapshot(tool), &[], &GenerationOptions::default(), Locale::ZhCn);
         assert_eq!(preview.stats.destructive, 1);
         assert!(!preview.cases[0].enabled);
     }

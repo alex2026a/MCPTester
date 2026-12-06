@@ -9,6 +9,8 @@ import { useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Markdown } from "./Markdown";
 import { formatBytes } from "./format";
+import { useT } from "../../i18n";
+import type { MessageKey } from "../../i18n/types";
 import type { McpBlock, McpView } from "./mcpView";
 
 const MAX_TEXT_CHARS = 300_000;
@@ -45,7 +47,8 @@ function truncateText(text: string): { text: string; truncated: boolean } {
   return { text: text.slice(0, MAX_TEXT_CHARS), truncated: true };
 }
 
-function CopyButton({ text, label = "复制" }: { text: string; label?: string }) {
+function CopyButton({ text, label }: { text: string; label?: string }) {
+  const { t } = useT();
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -61,7 +64,7 @@ function CopyButton({ text, label = "复制" }: { text: string; label?: string }
           .catch(() => {});
       }}
     >
-      {copied ? "已复制" : label}
+      {copied ? t("jsonView.copied") : (label ?? t("jsonView.copy"))}
     </button>
   );
 }
@@ -98,13 +101,14 @@ function TextBlock({
   role?: string;
   markdown: boolean;
 }) {
+  const { t, formatNumber } = useT();
   const shown = truncateText(text);
   const asMarkdown = markdown && MARKDOWN_HINT.test(text);
   return (
     <BlockShell
       title={role ? `text · ${role}` : "text"}
-      meta={`${text.length} 字符`}
-      actions={<CopyButton text={text} label="复制文本" />}
+      meta={t("jsonView.textChars", { count: formatNumber(text.length) })}
+      actions={<CopyButton text={text} label={t("jsonView.copyText")} />}
     >
       {asMarkdown ? (
         <Markdown text={text} />
@@ -115,7 +119,9 @@ function TextBlock({
       )}
       {shown.truncated ? (
         <div className="mt-1 text-[10px] text-amber-600">
-          内容过长，仅显示前 {MAX_TEXT_CHARS.toLocaleString()} 字符（原文页签可查看完整内容）
+          {t("jsonView.textTruncated", {
+            count: formatNumber(MAX_TEXT_CHARS),
+          })}
         </div>
       ) : null}
     </BlockShell>
@@ -131,6 +137,7 @@ function MediaBlock({
   mimeType: string;
   data: string;
 }) {
+  const { t } = useT();
   const dataUri = `data:${mimeType};base64,${data}`;
   const bytes = Math.max(0, Math.floor((data.length * 3) / 4));
   const inline = data.length <= MAX_INLINE_BASE64;
@@ -138,16 +145,16 @@ function MediaBlock({
     <BlockShell
       title={kind === "image" ? "image" : "audio"}
       meta={`${mimeType} · ${formatBytes(bytes)}`}
-      actions={<CopyButton text={dataUri} label="复制 data URI" />}
+      actions={<CopyButton text={dataUri} label={t("jsonView.copyDataUri")} />}
     >
       {!inline ? (
         <div className="text-[11px] text-slate-500">
-          媒体过大（{formatBytes(bytes)}），已取消内嵌预览。
+          {t("jsonView.mediaTooLarge", { size: formatBytes(bytes) })}
         </div>
       ) : kind === "image" ? (
         <img
           src={dataUri}
-          alt="工具返回图片"
+          alt={t("jsonView.imageAlt")}
           className="max-h-96 max-w-full rounded border border-slate-200 object-contain"
         />
       ) : (
@@ -158,6 +165,7 @@ function MediaBlock({
 }
 
 function ResourceBlock({ block }: { block: Extract<McpBlock, { kind: "resource" }> }) {
+  const { t, formatNumber } = useT();
   const mimeType = block.mimeType;
   const decoded =
     block.text === undefined &&
@@ -175,8 +183,12 @@ function ResourceBlock({ block }: { block: Extract<McpBlock, { kind: "resource" 
       meta={[block.uri, mimeType].filter(Boolean).join(" · ")}
       actions={
         <>
-          {block.uri ? <CopyButton text={block.uri} label="复制 URI" /> : null}
-          {block.blob ? <CopyButton text={block.blob} label="复制 base64" /> : null}
+          {block.uri ? (
+            <CopyButton text={block.uri} label={t("jsonView.copyUri")} />
+          ) : null}
+          {block.blob ? (
+            <CopyButton text={block.blob} label={t("jsonView.copyBase64")} />
+          ) : null}
         </>
       }
     >
@@ -186,15 +198,19 @@ function ResourceBlock({ block }: { block: Extract<McpBlock, { kind: "resource" 
         </pre>
       ) : block.blob ? (
         <div className="text-[11px] text-slate-500">
-          二进制内容 · {formatBytes(Math.floor((block.blob.length * 3) / 4))}（
-          {mimeType ?? "未知类型"}）
+          {t("jsonView.binaryContent", {
+            size: formatBytes(Math.floor((block.blob.length * 3) / 4)),
+            type: mimeType ?? t("jsonView.unknownType"),
+          })}
         </div>
       ) : (
-        <div className="text-[11px] text-slate-400">（无内容）</div>
+        <div className="text-[11px] text-slate-400">{t("jsonView.empty")}</div>
       )}
       {shown?.truncated ? (
         <div className="mt-1 text-[10px] text-amber-600">
-          内容过长，仅显示前 {MAX_TEXT_CHARS.toLocaleString()} 字符。
+          {t("jsonView.textTruncatedShort", {
+            count: formatNumber(MAX_TEXT_CHARS),
+          })}
         </div>
       ) : null}
     </BlockShell>
@@ -202,6 +218,7 @@ function ResourceBlock({ block }: { block: Extract<McpBlock, { kind: "resource" 
 }
 
 function LinkBlock({ block }: { block: Extract<McpBlock, { kind: "link" }> }) {
+  const { t } = useT();
   const external = /^https?:\/\//i.test(block.uri);
   return (
     <BlockShell
@@ -209,14 +226,14 @@ function LinkBlock({ block }: { block: Extract<McpBlock, { kind: "link" }> }) {
       meta={[block.uri, block.mimeType].filter(Boolean).join(" · ")}
       actions={
         <>
-          <CopyButton text={block.uri} label="复制 URI" />
+          <CopyButton text={block.uri} label={t("jsonView.copyUri")} />
           {external ? (
             <button
               type="button"
               className="shrink-0 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-50"
               onClick={() => void openUrl(block.uri).catch(() => {})}
             >
-              打开
+              {t("jsonView.open")}
             </button>
           ) : null}
         </>
@@ -231,6 +248,7 @@ function LinkBlock({ block }: { block: Extract<McpBlock, { kind: "link" }> }) {
 }
 
 function JsonBlock({ label, value }: { label: string; value: unknown }) {
+  const { t, formatNumber } = useT();
   const text = (() => {
     try {
       return JSON.stringify(value, null, 2) ?? "null";
@@ -242,15 +260,15 @@ function JsonBlock({ label, value }: { label: string; value: unknown }) {
   return (
     <BlockShell
       title={label}
-      meta={`${text.length} 字符`}
-      actions={<CopyButton text={text} label="复制 JSON" />}
+      meta={t("jsonView.textChars", { count: formatNumber(text.length) })}
+      actions={<CopyButton text={text} label={t("jsonView.copyJson")} />}
     >
       <pre className="max-h-80 overflow-auto whitespace-pre font-mono text-[11px] leading-5">
         {shown.text.slice(0, MAX_JSON_CHARS)}
       </pre>
       {text.length > MAX_JSON_CHARS ? (
         <div className="mt-1 text-[10px] text-amber-600">
-          内容较长，仅显示前 12 万字符（结构页签可查看完整内容）。
+          {t("jsonView.jsonTruncated")}
         </div>
       ) : null}
     </BlockShell>
@@ -283,10 +301,10 @@ const ERROR_TONE_CLASS: Record<ErrorTone, string> = {
   neutral: "border-slate-200 bg-slate-50 text-slate-600",
 };
 
-const ERROR_TONE_LABEL: Record<ErrorTone, string> = {
-  error: "工具返回错误（isError = true）",
-  warning: "工具返回错误（isError = true，按用例配置降级为警告）",
-  neutral: "工具返回错误（isError = true，符合用例期望）",
+const ERROR_TONE_KEY: Record<ErrorTone, MessageKey> = {
+  error: "jsonView.errorTone.error",
+  warning: "jsonView.errorTone.warning",
+  neutral: "jsonView.errorTone.neutral",
 };
 
 export function McpContentView({
@@ -298,17 +316,18 @@ export function McpContentView({
   markdown: boolean;
   errorTone?: ErrorTone;
 }) {
+  const { t } = useT();
   return (
     <div className="space-y-2">
       {view.isError ? (
         <div
           className={`rounded border px-2 py-1.5 text-xs ${ERROR_TONE_CLASS[errorTone]}`}
         >
-          {ERROR_TONE_LABEL[errorTone]}
+          {t(ERROR_TONE_KEY[errorTone])}
         </div>
       ) : null}
       {view.blocks.length === 0 ? (
-        <div className="text-[11px] text-slate-400">（无内容）</div>
+        <div className="text-[11px] text-slate-400">{t("jsonView.empty")}</div>
       ) : (
         view.blocks.map((block, index) => (
           <BlockView key={index} block={block} markdown={markdown} />

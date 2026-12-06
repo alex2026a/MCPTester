@@ -5,12 +5,40 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Explorer } from "./Explorer";
+import { applyLocale } from "../stores/locale";
 import { useDraftStore } from "../stores/drafts";
+import { useInterfaceSelectionStore } from "../stores/interfaceSelection";
 import { useReplayStore } from "../stores/replay";
 import { useToastStore } from "../stores/toast";
-import type { CapabilitySnapshot, ServerSummary } from "../types/models";
+import type {
+  CapabilitySnapshot,
+  InterfaceUsage,
+  ServerSummary,
+} from "../types/models";
 
 const invokeMock = vi.mocked(invoke);
+
+// 真实 CodeMirror 由 JsonEditor.test.tsx 覆盖；这里用 textarea 保持交互测试稳定。
+vi.mock("../components/JsonEditor", async () => {
+  const { createElement } = await import("react");
+  return {
+    JsonEditor: (props: {
+      value: string;
+      onChange: (value: string) => void;
+      onBlur?: () => void;
+      ariaLabel: string;
+      invalid?: boolean;
+    }) =>
+      createElement("textarea", {
+        "aria-label": props.ariaLabel,
+        value: props.value,
+        onChange: (event: { target: { value: string } }) =>
+          props.onChange(event.target.value),
+        onBlur: props.onBlur,
+        "aria-invalid": props.invalid ? true : undefined,
+      }),
+  };
+});
 
 const server: ServerSummary = {
   id: "srv-1",
@@ -84,6 +112,15 @@ function renderExplorer() {
   );
 }
 
+const echoUsage: InterfaceUsage = {
+  server_id: "srv-1",
+  category: "tools",
+  interface_key: "echo",
+  last_used_at: "2026-11-21T10:00:00.000Z",
+  use_count: 1,
+  pinned_at: null,
+};
+
 const defaultInvoke = ((cmd: string) => {
   switch (cmd) {
     case "list_servers":
@@ -105,6 +142,31 @@ const defaultInvoke = ((cmd: string) => {
       });
     case "get_capabilities":
       return Promise.resolve(snapshot);
+    case "get_settings":
+      return Promise.resolve({
+        locale: "zh-CN",
+        request_timeout_secs: 30,
+        connect_timeout_secs: 15,
+        history_retention_days: 30,
+        history_max_rows: 10000,
+        stderr_buffer_lines: 2000,
+        notification_buffer_lines: 1000,
+        auto_reconnect: true,
+        auto_refresh_on_list_changed: true,
+        test_call_retention_days: 30,
+        test_call_max_rows: 5000,
+        test_run_retention_days: 90,
+        test_run_max_rows: 100,
+        load_run_retention_days: 30,
+        load_run_max_rows: 50,
+        explorer_recent_limit: 10,
+      });
+    case "list_interface_usage":
+      return Promise.resolve([]);
+    case "record_interface_usage":
+    case "set_interface_pinned":
+    case "clear_interface_usage":
+      return Promise.resolve(undefined);
     case "preview_capability_export":
       return Promise.resolve(
         "server_name,server_id,category\r\nMock Server,srv-1,tool\r\n",
@@ -161,12 +223,26 @@ function mockCapabilities(next: CapabilitySnapshot) {
 beforeEach(() => {
   invokeMock.mockReset();
   useDraftStore.getState().clearAll();
+  useInterfaceSelectionStore.getState().clearAll();
   useReplayStore.getState().setReplay(null);
   useToastStore.setState({ toasts: [] });
   invokeMock.mockImplementation(defaultInvoke);
 });
 
 describe("Explorer 历史重放", () => {
+  it("英文界面渲染接口页", async () => {
+    applyLocale("en-US");
+    renderExplorer();
+
+    expect(
+      await screen.findByRole("heading", { name: "Explorer" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Refresh interfaces" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Tools/ })).toBeInTheDocument();
+  });
+
   it("启动配置的默认服务器优先于列表第一项", async () => {
     const second: ServerSummary = {
       ...server,
@@ -195,7 +271,7 @@ describe("Explorer 历史重放", () => {
         case "get_capabilities":
           return Promise.resolve({ ...snapshot, server_id: "srv-2" });
         default:
-          return Promise.reject(new Error(`未 mock 的命令：${cmd}`));
+          return defaultInvoke(cmd);
       }
     }) as typeof invoke);
 
@@ -292,7 +368,7 @@ describe("Explorer 能力降级与事件面板", () => {
             ],
           });
         default:
-          return Promise.reject(new Error(`未 mock 的命令：${cmd}`));
+          return defaultInvoke(cmd);
       }
     }) as typeof invoke);
 
@@ -329,7 +405,7 @@ describe("Explorer 能力降级与事件面板", () => {
             auto_connect: false,
           });
         default:
-          return Promise.reject(new Error(`未 mock 的命令：${cmd}`));
+          return defaultInvoke(cmd);
       }
     }) as typeof invoke);
 
@@ -382,6 +458,58 @@ describe("Explorer 参数校验", () => {
           id: "srv-1",
           name: "echo",
           arguments: { text: "hello" },
+        }),
+      ),
+    );
+  });
+
+  it("JSON 模式生成必填骨架，空可选参数发送前确认", async () => {
+    mockCapabilities({
+      ...snapshot,
+      tools: [
+        {
+          ...snapshot.tools[0],
+          input_schema: {
+            type: "object",
+            properties: {
+              text: { type: "string" },
+              note: { type: "string" },
+            },
+            required: ["text"],
+          },
+        },
+      ],
+    });
+    renderExplorer();
+
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await screen.findByLabelText("text");
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const textarea = screen.getByLabelText("参数 JSON");
+    expect(textarea).toHaveValue(JSON.stringify({ text: "" }, null, 2));
+
+    await userEvent.click(screen.getByRole("button", { name: "发送调用" }));
+    expect(screen.getByText("缺少必填参数「text」")).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("call_tool", expect.anything());
+
+    fireEvent.change(textarea, {
+      target: { value: '{"text":"hi","note":null}' },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "发送调用" }));
+    expect(screen.getByText(/可选参数「note」为空/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "仍要发送" }),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("call_tool", expect.anything());
+
+    await userEvent.click(screen.getByRole("button", { name: "仍要发送" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "call_tool",
+        expect.objectContaining({
+          id: "srv-1",
+          name: "echo",
+          arguments: { text: "hi", note: null },
         }),
       ),
     );
@@ -772,5 +900,263 @@ describe("Explorer 接口导出（v0.6.1）", () => {
       await screen.findByText(/该工具会将 1 个参数作为/),
     ).toBeInTheDocument();
     expect(screen.getByText("HTTP 头")).toBeInTheDocument();
+  });
+});
+
+describe("Explorer 收藏与选择恢复（v0.8.2 P1）", () => {
+  it("收藏后进入收藏组，取消后回到最近使用", async () => {
+    let pinned = false;
+    invokeMock.mockImplementation(((cmd: string, args?: unknown) => {
+      if (cmd === "list_interface_usage") {
+        return Promise.resolve(
+          pinned
+            ? [{ ...echoUsage, pinned_at: "2026-11-21T11:00:00.000Z" }]
+            : [],
+        );
+      }
+      if (cmd === "set_interface_pinned") {
+        pinned = Boolean((args as { pinned?: boolean } | undefined)?.pinned);
+        return Promise.resolve(undefined);
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+
+    await screen.findByRole("button", { name: /echo/ });
+    await userEvent.click(screen.getByRole("button", { name: "收藏" }));
+
+    expect(invokeMock).toHaveBeenCalledWith("set_interface_pinned", {
+      serverId: "srv-1",
+      category: "tools",
+      key: "echo",
+      pinned: true,
+    });
+    expect(await screen.findByText("收藏")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "取消收藏" }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "取消收藏" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "set_interface_pinned",
+        expect.objectContaining({ pinned: false }),
+      ),
+    );
+  });
+
+  it("收藏失败回滚并提示", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "set_interface_pinned") {
+        return Promise.reject(new Error("pin failed"));
+      }
+      if (cmd === "list_interface_usage") return Promise.resolve([]);
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+
+    await screen.findByRole("button", { name: /echo/ });
+    await userEvent.click(screen.getByRole("button", { name: "收藏" }));
+
+    await waitFor(() =>
+      expect(
+        useToastStore
+          .getState()
+          .toasts.some((item) => item.title === "更新收藏失败"),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "收藏" })).toBeInTheDocument(),
+    );
+  });
+
+  it("切换页签恢复上次打开的接口与草稿", async () => {
+    renderExplorer();
+
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await userEvent.type(await screen.findByLabelText("text"), "hello");
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Prompts/ }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /greet/ }));
+
+    await userEvent.click(screen.getByRole("button", { name: /^Tools/ }));
+
+    const input = await screen.findByLabelText("text");
+    expect(input).toHaveValue("hello");
+  });
+
+  it("无服务器时点击页签不崩溃", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "list_servers") return Promise.resolve([]);
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+
+    expect(await screen.findByText("还没有服务器")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /^Prompts/ }));
+    expect(screen.getByText("还没有服务器")).toBeInTheDocument();
+  });
+});
+
+describe("Explorer 最近使用（v0.8.2 P0）", () => {
+  it("显示最近使用分组，调用后记录 used", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "list_interface_usage") {
+        return Promise.resolve([echoUsage]);
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+
+    expect(await screen.findByText("最近使用")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /echo/ })).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole("button", { name: /echo/ }));
+    await userEvent.type(await screen.findByLabelText("text"), "hello");
+    await userEvent.click(screen.getByRole("button", { name: "发送调用" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("record_interface_usage", {
+        serverId: "srv-1",
+        category: "tools",
+        key: "echo",
+        event: "used",
+      }),
+    );
+  });
+
+  it("call_tool 失败时仍立即进入最近使用", async () => {
+    let usageCalls = 0;
+    invokeMock.mockImplementation(((cmd: string) => {
+      switch (cmd) {
+        case "list_interface_usage":
+          usageCalls += 1;
+          return Promise.resolve(usageCalls === 1 ? [] : [echoUsage]);
+        case "call_tool":
+          return Promise.reject(new Error("call failed"));
+        default:
+          return defaultInvoke(cmd);
+      }
+    }) as typeof invoke);
+
+    renderExplorer();
+
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await userEvent.type(await screen.findByLabelText("text"), "hello");
+    await userEvent.click(screen.getByRole("button", { name: "发送调用" }));
+
+    expect(await screen.findByText("最近使用")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "record_interface_usage",
+        expect.objectContaining({ key: "echo", event: "used" }),
+      ),
+    );
+  });
+
+  it("最近使用条数为 0 时隐藏分组", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      switch (cmd) {
+        case "list_interface_usage":
+          return Promise.resolve([echoUsage]);
+        case "get_settings":
+          return Promise.resolve({
+            locale: "zh-CN",
+            request_timeout_secs: 30,
+            connect_timeout_secs: 15,
+            history_retention_days: 30,
+            history_max_rows: 10000,
+            stderr_buffer_lines: 2000,
+            notification_buffer_lines: 1000,
+            auto_reconnect: true,
+            auto_refresh_on_list_changed: true,
+            test_call_retention_days: 30,
+            test_call_max_rows: 5000,
+            test_run_retention_days: 90,
+            test_run_max_rows: 100,
+            load_run_retention_days: 30,
+            load_run_max_rows: 50,
+            explorer_recent_limit: 0,
+          });
+        default:
+          return defaultInvoke(cmd);
+      }
+    }) as typeof invoke);
+
+    renderExplorer();
+
+    await screen.findByRole("button", { name: /echo/ });
+    expect(screen.queryByText("最近使用")).not.toBeInTheDocument();
+    expect(screen.queryByText("其他")).not.toBeInTheDocument();
+  });
+});
+
+describe("Explorer 参数草稿（v0.8.3）", () => {
+  it("非法 JSON 与 JSON 模式跨接口恢复", async () => {
+    renderExplorer();
+
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await screen.findByLabelText("text");
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.change(screen.getByLabelText("参数 JSON"), {
+      target: { value: "{" },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /^Prompts/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Tools/ }));
+
+    expect(await screen.findByLabelText("参数 JSON")).toHaveValue("{");
+    expect(screen.getByText(/第 1 行/)).toBeInTheDocument();
+  });
+
+  it("JSON 模式清空后切走再回来为空", async () => {
+    renderExplorer();
+
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await screen.findByLabelText("text");
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    await userEvent.click(screen.getByTitle("清空当前参数"));
+
+    await userEvent.click(screen.getByRole("button", { name: /^Prompts/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Tools/ }));
+
+    expect(await screen.findByLabelText("text")).toBeInTheDocument();
+    expect(screen.queryByLabelText("参数 JSON")).not.toBeInTheDocument();
+  });
+
+  it("Prompt 草稿跨页签恢复", async () => {
+    renderExplorer();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Prompts/ }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /greet/ }));
+    await userEvent.type(await screen.findByLabelText("who"), "Ada");
+
+    await userEvent.click(screen.getByRole("button", { name: /^Tools/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Prompts/ }));
+
+    expect(await screen.findByLabelText("who")).toHaveValue("Ada");
+  });
+
+  it("模板变量草稿跨页签恢复", async () => {
+    renderExplorer();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /资源模板/ }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /files/ }));
+    await userEvent.type(await screen.findByLabelText("path"), "a.txt");
+
+    await userEvent.click(screen.getByRole("button", { name: /^Tools/ }));
+    await userEvent.click(screen.getByRole("button", { name: /资源模板/ }));
+
+    expect(await screen.findByLabelText("path")).toHaveValue("a.txt");
   });
 });

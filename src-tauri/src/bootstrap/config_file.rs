@@ -13,6 +13,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::bootstrap::state as bootstrap_state;
+use crate::i18n;
 use crate::commands::AppState;
 use crate::commands::import_export::{SecretHints, build_draft_with_options, detect_entries};
 use crate::commands::server::{
@@ -205,9 +206,15 @@ pub(crate) fn seed_file(state: &AppState, path: &Path, include_applied: bool) ->
         Some(
             failed
                 .iter()
-                .map(|issue| format!("{}：{}", issue.key, issue.reason))
+                .map(|issue| {
+                    format!(
+                        "{}{}",
+                        issue.key,
+                        i18n::ta("common.detail_suffix", &[("detail", issue.reason.clone())])
+                    )
+                })
                 .collect::<Vec<_>>()
-                .join("；"),
+                .join(&i18n::t("common.list_separator")),
         )
     };
     let options = document.options.clone();
@@ -288,7 +295,7 @@ pub(crate) fn seed_file(state: &AppState, path: &Path, include_applied: bool) ->
             let mut all_failed = failed;
             all_failed.push(SeedIssue {
                 key: "__db__".to_string(),
-                reason: format!("写入数据库失败：{error}"),
+                reason: i18n::ta("bootstrap.db_write_failed", &[("error", error.to_string())]),
             });
             SeedReport {
                 status: "error".to_string(),
@@ -450,33 +457,48 @@ pub fn spawn_auto_connect(app: AppHandle) {
 
 fn parse_config(text: &str) -> Result<ConfigDocument, String> {
     let root: Value = serde_json::from_str(text).map_err(|error| {
-        format!(
-            "JSON 解析失败（第 {} 行第 {} 列）：{error}",
-            error.line(),
-            error.column()
+        i18n::ta(
+            "bootstrap.json_parse_failed",
+            &[
+                ("line", error.line().to_string()),
+                ("column", error.column().to_string()),
+                ("error", error.to_string()),
+            ],
         )
     })?;
     let options = match root.get("mcptester") {
         Some(value) => serde_json::from_value(value.clone())
-            .map_err(|error| format!("mcptester 配置无效：{error}"))?,
+            .map_err(|error| i18n::ta("bootstrap.invalid_config", &[("error", error.to_string())]))?,
         None => ConfigOptions::default(),
     };
     if options.version != 1 {
-        return Err(format!(
-            "不支持的配置版本：{}（当前仅支持 1）",
-            options.version
+        return Err(i18n::ta(
+            "bootstrap.unsupported_version",
+            &[("version", options.version.to_string())],
         ));
     }
     let entries = detect_entries(&root)
-        .ok_or_else(|| "无法识别格式（需为 servers 或 mcpServers 结构）".to_string())?;
+        .ok_or_else(|| i18n::t("bootstrap.unknown_format"))?;
     Ok(ConfigDocument { options, entries })
 }
 
 fn read_config_text(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path)
-        .map_err(|error| format!("读取配置文件失败「{}」：{error}", path.display()))?;
+        .map_err(|error| i18n::ta(
+            "bootstrap.read_failed",
+            &[
+                ("path", path.display().to_string()),
+                ("error", error.to_string()),
+            ],
+        ))?;
     let text = String::from_utf8(bytes)
-        .map_err(|error| format!("配置文件不是有效 UTF-8「{}」：{error}", path.display()))?;
+        .map_err(|error| i18n::ta(
+            "bootstrap.utf8_failed",
+            &[
+                ("path", path.display().to_string()),
+                ("error", error.to_string()),
+            ],
+        ))?;
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
 }
 

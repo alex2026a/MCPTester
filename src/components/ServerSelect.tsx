@@ -1,3 +1,4 @@
+import { useT } from "../i18n";
 import { groupServers, serverOptionLabel } from "../lib/serverOrder";
 import type { ServerSummary } from "../types/models";
 
@@ -26,10 +27,11 @@ export function ServerSelect({
   placeholder,
   groupByStatus = true,
   className,
-  ariaLabel = "选择服务器",
+  ariaLabel,
   disabled,
   allowDisabled = false,
 }: ServerSelectProps) {
+  const { t } = useT();
   const groups = groupByStatus ? groupServers(servers) : null;
 
   return (
@@ -37,7 +39,7 @@ export function ServerSelect({
       className={className ?? DEFAULT_CLASS}
       value={value}
       onChange={(event) => onChange(event.target.value)}
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? t("servers.selectPlaceholder")}
       disabled={disabled}
     >
       {placeholder ? <option value="">{placeholder}</option> : null}
@@ -45,7 +47,10 @@ export function ServerSelect({
         ? groups.map((group) => (
             <optgroup
               key={group.key}
-              label={`${group.label}（${group.servers.length}）`}
+              label={t("servers.groupLabel", {
+                label: group.label,
+                count: group.servers.length,
+              })}
             >
               {group.servers.map((server) => (
                 <option

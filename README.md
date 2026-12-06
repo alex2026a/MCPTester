@@ -5,13 +5,12 @@
 <h1 align="center">MCP Tester</h1>
 
 <p align="center">
-  <strong>MCP 服务接口测试工具</strong><br />
-  在桌面端连接任意 MCP Server，像调试 HTTP 接口一样浏览能力、填参调用、查看报文并重放历史。<br />
-  <sub>A desktop MCP client for Windows — connect, explore, invoke, inspect, and replay.</sub>
+  <strong>A desktop client for testing MCP servers</strong><br />
+  Connect to any MCP server, inspect its capabilities, invoke tools with generated forms, watch JSON-RPC traffic, and replay past calls.
 </p>
 
 <p align="center">
-  <strong>简体中文</strong> · <a href="README.en.md">English</a>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
@@ -19,199 +18,232 @@
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" alt="React 19" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white" alt="Rust 2024" /></a>
   <a href="https://modelcontextprotocol.io/"><img src="https://img.shields.io/badge/MCP-2026--07--28-6E56CF" alt="MCP 2026-07-28" /></a>
-  <a href="#系统要求"><img src="https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white" alt="Windows 10/11" /></a>
-  <a href="../../releases"><img src="https://img.shields.io/badge/version-0.5.0-2F6FEB" alt="version 0.5.0" /></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white" alt="Windows 10/11" /></a>
+  <a href="../../releases"><img src="https://img.shields.io/badge/version-0.8.0-2F6FEB" alt="version 0.8.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22C55E" alt="MIT License" /></a>
 </p>
 
 <p align="center">
-  <a href="#核心功能">核心功能</a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#使用指南">使用指南</a> ·
-  <a href="#认证与-oauth">认证与 OAuth</a> ·
-  <a href="#启动配置">启动配置</a> ·
-  <a href="#数据与便携模式">数据与便携模式</a> ·
-  <a href="#安全设计">安全设计</a> ·
-  <a href="#本地开发">本地开发</a>
+  <a href="#features">Features</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#7-load-testing">Load Testing</a> ·
+  <a href="#interface-language">Interface Language</a> ·
+  <a href="#authentication-and-oauth">Authentication and OAuth</a> ·
+  <a href="#startup-configuration">Startup Configuration</a> ·
+  <a href="#data-and-portable-mode">Data and Portable Mode</a> ·
+  <a href="#security">Security</a> ·
+  <a href="#development">Development</a>
 </p>
 
-MCP Tester 是一个面向 **Model Context Protocol（MCP）** 的桌面调试工具。它把服务器管理、接口枚举、Schema 表单调用、JSON-RPC 报文观察、调用历史重放和回归测试放在同一个界面里，适合调试本地 `stdio` 服务、远程 `Streamable HTTP` 服务以及遗留 `HTTP + SSE` 服务。
+MCP Tester is a desktop debugging tool for the **Model Context Protocol (MCP)**. It combines server management, capability discovery, schema-driven invocation, JSON-RPC wire inspection, call replay, regression testing, and load testing in a single UI. It is designed for local `stdio` servers, remote `Streamable HTTP` servers, and legacy `HTTP + SSE` servers.
 
 > [!NOTE]
-> 当前版本为 **v0.7.2**，以 Windows 为主要发布平台；项目仍在快速迭代中。
+> Current version: **v0.8.0**. Windows is the primary release target. The UI ships in Simplified Chinese and English, and fresh installs default to English. The project is under active development.
 
-## 核心功能
+## Features
 
-| 模块 | 能力 |
+| Area | What you can do |
 | --- | --- |
-| **服务器管理** | 添加、编辑、删除 `stdio`、`Streamable HTTP`、`HTTP + SSE` 服务器；拖动排序；连接、断开、重连、健康探测；保存前可「测试连接」，逐步查看握手、协议版本与接口数量。 |
-| **认证与 OAuth** | 支持无认证、`Authorization` 请求头与 OAuth 2.1 授权码 + PKCE；动态客户端注册（DCR）、CIMD 与预注册客户端；token 刷新、撤销、补充授权与诊断。 |
-| **接口浏览器** | 枚举 Tools、Resources、Resource Templates、Prompts；按名称、描述或 URI 搜索；服务端推送列表变更时自动刷新。 |
-| **Schema 表单** | 根据工具的 `inputSchema` 生成表单，支持必填、类型、枚举校验；可切换原始 JSON 编辑；校验不通过时可显式选择「仍要发送」；按接口保留未发送草稿。 |
-| **调用与取消** | 发起 `tools/call`、`resources/read`、`prompts/get`；在途调用可取消；资源模板自动提取并校验变量；`Ctrl+Enter` 发送；「最近参数」一键回填。 |
-| **结果查看** | 按 MCP 内容块渲染文本、Markdown、图片、音频、资源、链接与结构化 JSON；渲染 / 结构 / 原文三视图，请求 / 响应页签与原始 JSON-RPC 帧；复制请求、响应、成对内容、Markdown、参数、文本摘要与 HTTP 请求骨架，可选脱敏。 |
-| **链路观察** | 事件面板把 JSON-RPC 请求与响应按 id 配对，展示耗时、大小与错误状态；支持按方法、关键词、仅错误筛选，支持暂停、跟随最新与导出。同时查看服务端通知和 stdio `stderr`。 |
-| **历史与重放** | 调用记录落 SQLite；按服务器、方法、状态、关键词与接口筛选；一键载入调用台重放；支持复制参数、删除、清空与导出 JSON（可选原始帧）。 |
-| **测试与报告** | 测试套件与用例管理；按 Schema、历史或 LLM 生成用例；运行、取消、断言与失败分类；基线对比、覆盖率、契约漂移；报告导出 HTML / JSON / JUnit / Markdown。 |
-| **导入导出** | 识别 Claude Desktop / Cursor 的 `mcpServers` 与 VS Code 的 `servers` 格式；导出服务器配置时敏感值统一替换为占位符。 |
-| **启动配置** | 通过 `mcptester.config.json` 预置服务器、默认服务器与自动连接；只补缺失项，不覆盖用户修改。 |
-| **便携与安全** | 安装版凭据进入系统凭据库；便携模式数据随程序目录；日志字段级脱敏；超过 1 MB 的结果自动落盘。 |
+| **Server management** | Add, edit, and delete `stdio`, `Streamable HTTP`, and `HTTP + SSE` servers; reorder them by drag; connect, disconnect, reconnect, and probe; test a connection before saving with a step-by-step handshake, protocol version, and capability counts; paste headers in bulk (`Name: value`, `Name=value`, cURL `-H` / `--header`) with automatic secret detection. |
+| **Interface language** | Complete Simplified Chinese and English copy, switched instantly from Settings; the UI, errors, reports, LLM prompts, copied content, and date / number formats follow the selected language; fresh installs default to English, while installs with existing data or legacy settings stay in Chinese. |
+| **Authentication and OAuth** | No auth, `Authorization` headers, or OAuth 2.1 authorization code + PKCE; dynamic client registration (DCR), CIMD, and pre-registered clients; token refresh, revocation, step-up authorization, and diagnostics. |
+| **API explorer** | Enumerate Tools, Resources, Resource Templates, and Prompts; pin frequently used interfaces and group the list into pinned / recently used / others, with a configurable number of recent entries; switch the search scope between names only and names plus content (descriptions, arguments, and field names), with name-match / content-match groups and highlighting; automatically refresh when the server sends a list-changed notification. |
+| **Schema forms** | Generate forms from a tool's `inputSchema`, with required, type, and enum validation; JSON mode uses CodeMirror with syntax highlighting, error diagnostics, find / replace, folding, go-to-line, and top-level schema completion, plus fill-required / insert-optional / format actions; "Required first" only reorders the visible fields; explicitly choose "Send anyway" when validation fails; keep unsent drafts per target, including form values, raw JSON, and mode. |
+| **Invocation and cancellation** | Call `tools/call`, `resources/read`, and `prompts/get`; cancel in-flight calls; extract and validate URI template variables; send with `Ctrl+Enter`; refill from recent parameters. |
+| **Server input requests** | Support modern-generation MRTR and legacy elicitation; servers can request form or URL input, and multi-round interactions can be accepted, declined, or handled later; timeouts, pending-request counts, and per-round request counts are capped; input is written to local history. |
+| **Result viewer** | Render MCP content blocks including text, Markdown, images, audio, resources, links, and structured JSON; rendered / tree / raw views, response / request tabs, and original JSON-RPC frames; copy requests, responses, pairs, Markdown, parameters, text digests, and HTTP request skeletons, with optional redaction. |
+| **Traffic inspector** | Pair JSON-RPC requests and responses by id, with duration, size, and status; filter by method, keyword, or errors; pause, follow the latest traffic, and export. View server notifications and stdio `stderr` in separate tabs. |
+| **History and replay** | Persist calls in SQLite; filter by server, method, status, keyword, or target; replay a call in the Explorer with one click; copy parameters, delete, clear, or export history as JSON (optionally including raw frames). |
+| **Tests and reports** | Manage suites and cases; generate cases from schemas, history, or an LLM; run, cancel, assert, and classify failures; baseline comparison, coverage, and contract drift; export reports as HTML / JSON / JUnit / Markdown. |
+| **Load testing** | Run closed-loop load tests with a suite's cases as the operation set: staged VU levels (each stage can define a linear entry ramp), per-VU or shared sessions, think time and timeouts, share- or weight-based operation mix; a live dashboard with RPS, p95 / p99, error rate, and active VUs, with stage-colored charts; automatic aborts on error rate, p99, repeated transport errors, or idle timeouts; runs are persisted and can be exported as JSON. |
+| **Interface export** | Export a connected server's capabilities as an interface list CSV, parameter detail CSV, or capability snapshot JSON; the interface list CSV can optionally include full schemas, and CSV files use a UTF-8 BOM and CRLF so Excel opens them directly. |
+| **Import and export** | Recognize Claude Desktop / Cursor `mcpServers` and VS Code `servers` formats; mask secrets when exporting server configuration. |
+| **Startup configuration** | Pre-seed servers, a default server, and auto-connect through `mcptester.config.json`; add missing entries without overwriting user changes. |
+| **Portable and secure** | Store credentials in the OS keychain for installed builds; keep portable data beside the executable; redact sensitive log fields; spill large results to disk. |
 
-几个设计目标：
+Design goals:
 
-- **可观察**：不只看调用结果，还能看到完整的 JSON-RPC 往返、原始帧、通知和进程输出。
-- **可复现**：参数与结果可回放，测试用例带随机种子与基线，便于定位偶发问题和验证修复。
-- **可迁移**：服务器配置可在 MCP Tester 与 Claude Desktop / Cursor / VS Code 的配置格式之间导入导出。
+- **Observable**: see the full JSON-RPC round trip, raw frames, notifications, and process output, not just the final result.
+- **Reproducible**: replay parameters and results, and keep test cases seeded and baseline-compared, to investigate intermittent failures and verify fixes.
+- **Portable**: import and export server configuration between MCP Tester, Claude Desktop, Cursor, and VS Code formats.
 
-## 快速开始
+## Quick Start
 
-### 下载安装
+### Download
 
-前往 [Releases](../../releases) 下载最新版本。
+Download the latest build from [Releases](../../releases).
 
-| 发行形态 | 适用场景 | 数据与凭据 |
+| Build | Best for | Data and credentials |
 | --- | --- | --- |
-| **MSI 安装版** | 日常使用，支持标准安装与卸载 | 数据在系统用户目录；敏感值存入系统凭据库 |
-| **便携版 ZIP** | 免安装、随身携带、隔离环境 | 数据在解压目录的 `data/`；敏感值与 OAuth token 明文保存在本地数据库 |
+| **MSI installer** | Daily use, standard install and uninstall | Data in the user data directory; secrets in the OS keychain |
+| **Portable ZIP** | No installation, removable media, isolated environments | Data in `data/` next to the executable; secrets and OAuth tokens stored as plaintext in the local database |
 
 > [!WARNING]
-> 便携版会把请求头、环境变量、OAuth refresh token 与 client secret 以明文写入 `data/mcptester.db`。请勿把包含真实凭据的便携目录对外分发。当前 MSI 未做代码签名，首次运行时 Windows 可能显示 SmartScreen 提示。
+> Portable builds store headers, environment variables, OAuth refresh tokens, and client secrets as plaintext in `data/mcptester.db`. Do not share a portable folder containing real credentials. The MSI is currently unsigned, so Windows SmartScreen may warn on first launch.
 
-### 系统要求
+### Requirements
 
-| 依赖 | 要求 |
+| Requirement | Details |
 | --- | --- |
-| 操作系统 | Windows 10 / 11（x64） |
-| WebView2 | Windows 11 已内置；Windows 10 可能需要安装 WebView2 Runtime |
-| Node.js | 20 或更高版本 |
-| pnpm | 9 或更高版本（仓库使用 `pnpm-lock.yaml`） |
-| Rust | stable，需支持 edition 2024 |
-| 构建工具 | Visual Studio Build Tools（勾选「使用 C++ 的桌面开发」） |
+| Operating system | Windows 10 / 11 (x64) |
+| WebView2 | Built into Windows 11; Windows 10 may require the WebView2 Runtime |
+| Node.js | 20 or newer |
+| pnpm | 9 or newer (the repository uses `pnpm-lock.yaml`) |
+| Rust | Stable, with edition 2024 support |
+| Build tools | Visual Studio Build Tools with "Desktop development with C++" |
 
-### 从源码运行
+### Run from source
 
 ```bash
 pnpm install
 pnpm tauri dev
 ```
 
-首次启动会下载并编译 Rust 依赖，耗时取决于网络和机器性能。
+The first run downloads and compiles Rust dependencies, which can take a while depending on your network and machine.
 
-### 构建与便携版
+### Build and package
 
 ```bash
-pnpm build        # TypeScript 类型检查 + 前端构建
-pnpm tauri build  # 生成 MSI
+pnpm build        # TypeScript type-check + frontend build
+pnpm tauri build  # build the MSI
 ```
 
-MSI 产物位于 `src-tauri/target/release/bundle/msi/`。仓库同时提供带归档与校验的构建脚本：
+The MSI is written to `src-tauri/target/release/bundle/msi/`. The repository also ships a build script with archiving and verification:
 
-| 命令 | 构建档位 | 产物 |
+| Command | Profile | Output |
 | --- | --- | --- |
-| `pnpm release` | 速度优先（thin LTO、`codegen-units=16`、`opt-level=3`） | `artifacts/<version>/` |
-| `pnpm release:size` | 体积优先（fat LTO、`codegen-units=1`、`opt-level=s`） | `artifacts-size/<version>/` |
-| `pnpm portable` / `pnpm msi` | 仅生成对应形态 | `artifacts/<version>/` |
+| `pnpm release` | Speed-first (thin LTO, `codegen-units=16`, `opt-level=3`) | `artifacts/<version>/` |
+| `pnpm release:size` | Size-first (fat LTO, `codegen-units=1`, `opt-level=s`) | `artifacts-size/<version>/` |
+| `pnpm portable` / `pnpm msi` | Build only the selected form | `artifacts/<version>/` |
 
-体积优先档需要全量重编，耗时明显更长，适合对外分发；日常开发建议使用默认档位。
+The size-first profile requires a full rebuild and takes noticeably longer; it is intended for distribution builds. Use the default profile for day-to-day development.
 
-如需手动制作便携版：
+To build a portable copy manually:
 
 ```powershell
 pnpm tauri build --no-bundle
-# 复制 src-tauri/target/release/mcptester.exe 到目标目录
-# 在同目录创建空文件 mcptester.portable 即启用便携模式
+# Copy src-tauri/target/release/mcptester.exe to a target folder
+# Create an empty mcptester.portable file next to it to enable portable mode
 ```
 
-## 使用指南
+## Usage
 
-### 1. 添加并连接服务器
+### 1. Add and connect a server
 
-- 在「服务器」页点击「新建服务器」。
-- `stdio`：填写命令、参数（每行一个）、环境变量和工作目录。命令解析方式建议保持 `resolve`；`cmd_shell` 存在转义风险；`never` 主要用于排障。
-- `HTTP / SSE`：填写 MCP 端点 URL、请求头、超时覆盖；仅本地自签证书场景才建议勾选「允许不安全 TLS」。
-- 认证方式三选一：**无认证**、**Authorization 请求头**（支持完整 `Bearer xxx` 或裸 token）、**OAuth 2.1**（仅 `Streamable HTTP`，详见[认证与 OAuth](#认证与-oauth)）。
-- 「测试连接」只验证配置，不保存、不写历史；保存后点击「连接」，再到「接口」页枚举能力。
-- 服务器较多时可拖动左侧手柄排序；接口页、历史页与测试页的服务器选择器会按连接状态分组，组内沿用该顺序。
+- Open **Servers** and click **New server**.
+- `stdio`: provide the command, one argument per line, environment variables, and working directory. Keep the command resolution mode on `resolve`; `cmd_shell` has escaping risks; `never` is mainly for troubleshooting.
+- `HTTP / SSE`: provide the MCP endpoint URL, headers, and an optional timeout override. Enable "Allow insecure TLS" only for local self-signed certificates.
+- Paste headers in bulk with **Bulk paste**: `Name: value`, `Name=value`, `-H 'Name: value'`, `--header`, or a whole cURL command. Duplicate keys, invalid names, and reserved headers (`Host`, `Content-Length`, and so on) are reported, and sensitive keys are marked automatically.
+- Choose one of three authentication modes: **None**, **Authorization header** (a full `Bearer xxx` value or a bare token), or **OAuth 2.1** (`Streamable HTTP` only; see [Authentication and OAuth](#authentication-and-oauth)).
+- **Test connection** validates the configuration without saving it or writing history. After saving, click **Connect**, then open **Explorer** to discover capabilities.
+- With several servers, drag the handle to reorder them; server pickers in Explorer, History, and Tests group by connection state and keep this order within each group.
 
-### 2. 浏览与调用接口
+### 2. Explore and invoke
 
-- 进入「接口」页，选择已连接的服务器，必要时点击「刷新接口」。
-- 顶部页签分别对应 Tools、Resources、Resource Templates、Prompts，左侧列表支持关键字搜索。
-- 调用工具时，表单会依据 JSON Schema 生成；也可以切换到 JSON 模式直接编辑参数。
-- 必填项缺失或类型不符时默认拦截发送，可显式点击「仍要发送」跳过前端校验；JSON 解析失败时不会提供该选项。
-- 「最近参数」会列出同一服务器、同一接口的历史调用，可一键回填并撤销；切换接口时会保留尚未发送的草稿（仅本次运行有效）。
-- `Ctrl+Enter` 发送当前调用；资源模板会自动提取 `{变量}`，填写完整后才能读取；在途调用可以点击「取消」。
+- Open **Explorer**, select a connected server, and refresh capabilities if needed.
+- Tabs cover Tools, Resources, Resource Templates, and Prompts; press `Ctrl+F` / `Cmd+F` to focus the search box and `Esc` to clear it.
+- The interface list is grouped into pinned / recently used / others. Use the star on the right to pin or unpin an entry; recently used entries are ordered by the last manual invocation (failures and cancellations count), and the rest keep the server order. The number of recent entries is configurable in Settings (0 disables it, default 10, max 50), and clearing recent usage keeps pinned entries.
+- The search scope can be limited to names (interface name and URI) or extended to names plus content (descriptions, argument names, and field names). Hits are grouped into name matches and content matches with highlighting; when nothing matches, you can switch to the full-content search from the empty state.
+- Tool forms are generated from the JSON Schema; switch to JSON mode to edit arguments directly. JSON mode is powered by CodeMirror with syntax highlighting, line/column error diagnostics, find / replace, folding, and go-to-line, and completes top-level fields plus enum / boolean values from the schema; the toolbar offers fill-required, insert-optional, and format actions, and the parameter reference panel can insert fields.
+- **Required first** reorders the form so required fields come first while keeping the server's declaration order inside each group; the preference lives in memory for the current run only.
+- Missing required fields or type mismatches block sending by default. Choose **Send anyway** to bypass client-side validation; this option is not offered when JSON parsing fails.
+- **Recent parameters** lists past calls for the same server and target, and refills them with one click and an undo action. Unsent drafts are kept per target for the current session, including form values, raw JSON, and mode.
+- Press `Ctrl+Enter` to send. Resource templates extract `{variables}` and require all values before reading. In-flight calls can be cancelled.
+- If the server requests input during a call (MRTR / elicitation), an input panel appears: form mode renders schema-driven controls and masks sensitive fields, while URL mode can open the link. Multi-round requests can be accepted, declined, or handled later, and expire on timeout.
+- **Export interfaces** in the toolbar exports the current server as an **interface list (CSV)**, **parameter details (CSV)**, or **capability snapshot (JSON)**; the interface list can include full schemas. The server must be connected, and the output contains interface metadata only, never headers or credentials.
 
-### 3. 查看结果
+### 3. Inspect results
 
-- 结果头部展示状态、耗时、协议版本、传输类型、时间和大小。
-- 「渲染」按 MCP 内容块展示；「结构」提供 JSON 树；「原文」保留原始响应。
-- 结果区可在「响应 / 请求」之间切换；请求与响应优先展示线上原始 JSON-RPC 帧，缺失或超限时按调用记录重建，并标记「原始帧 / 部分原始 / 重建」。
-- 复制菜单支持：请求、响应、请求和响应（Markdown）、请求和响应（JSON）、请求参数、响应（JSON-RPC）、HTTP 请求骨架与文本摘要；可开启「脱敏复制」，参数中的敏感字段会提前提示。
-- HTTP 请求骨架仅适用于 `Streamable HTTP`，会省略 `Mcp-Session-Id` 等会话信息，并对 URL、请求头与 body 脱敏。
-- 结果超过 1 MB 时数据库只保留前 1 MB，完整内容落在 `data/results/<record-id>.json`，可在结果区打开；读取超过 10 MB 的完整结果前会二次确认。
+- The result header shows status, duration, protocol version, transport, timestamp, and size.
+- **Rendered** displays MCP content blocks; **Tree** shows the JSON structure; **Raw** preserves the original response.
+- Switch between **Response** and **Request**. Requests and responses prefer the original JSON-RPC frames captured on the wire; when frames are missing or too large, they are reconstructed from the call record and marked as "raw / partial / reconstructed".
+- Multi-round calls (MRTR) show a **Rounds** tab for inspecting each round's request and response; when server input exists, an **Input** tab is also shown.
+- The copy menu offers request, response, request+response (Markdown), request+response (JSON), request parameters, response (JSON-RPC), all rounds (JSON), server inputs, HTTP request skeleton, and text digest. Enable **redacted copy** to mask sensitive values; the UI warns about sensitive parameter fields before copying.
+- The HTTP request skeleton is available for `Streamable HTTP` only and intentionally omits session details such as `Mcp-Session-Id`; URLs, headers, and bodies are redacted.
+- Results larger than 1 MB are truncated in the database. The full payload is written to `data/results/<record-id>.json` and can be opened from the result view; reading more than 10 MB of full content asks for confirmation first.
 
-### 4. 观察链路
+### 4. Inspect traffic
 
-- 在接口页底部展开「事件面板」。
-- 「报文」页签按 JSON-RPC id 配对请求与响应，显示方向、耗时、大小和状态，可按方法、关键词或「仅错误」筛选。
-- 支持暂停、跟随最新、清空与导出；服务端通知和 stdio `stderr` 分别位于独立页签。
-- 服务端发送 `*/list_changed` 通知时，接口列表会自动刷新。
+- Expand the **Event panel** at the bottom of the Explorer.
+- The **Wire** tab pairs requests and responses by JSON-RPC id and shows direction, duration, size, and status. Filter by method, keyword, or errors.
+- Pause, follow the latest traffic, clear, or export the wire log. Server notifications and stdio `stderr` have their own tabs.
+- When the server sends a `*/list_changed` notification, the capability list refreshes automatically.
 
-### 5. 历史与重放
+### 5. History and replay
 
-- 「历史」页记录每次工具调用、资源读取、提示词获取和探测。
-- 可按服务器、方法、状态、关键词与接口筛选，查看完整参数与结果；筛选条件会同步到 URL，便于从其他页面直接定位。
-- 点击「载入调用台重放」会回到接口页，自动定位服务器、接口并回填参数；也可复制参数后手工使用。
-- 支持删除单条、按当前筛选清空以及导出 JSON；导出时可勾选「包含原始帧」（体积明显增大，上限 50 MB）。
-- 保留天数与最大条数可在设置页调整。
+- **History** records tool calls, resource reads, prompt requests, and probes.
+- Filter by server, method, status, keyword, or target, then inspect the full parameters and result. Filters are mirrored in the URL so other pages can link to a specific view.
+- **Load in Explorer** returns to the Explorer, selects the server and target, and fills in the original arguments. Parameters can also be copied for manual use.
+- Delete individual records, clear the current filter, or export history as JSON. Exports can optionally include raw frames (significantly larger, capped at 50 MB).
+- Retention days and maximum row count are configurable in Settings.
 
-### 6. 测试与报告
+### 6. Tests and reports
 
-- 「测试」页按服务器管理套件与用例；套件必须绑定一个 MCP 服务器。用例支持 `tools/call`、`resources/read`、`prompts/get`，带优先级、风险等级与启用开关。
-- 「生成用例」可按 **快速冒烟 / 标准回归 / 彻底检查** 三档生成，选择是否包含边界值、负向用例、资源、提示词与历史参数；破坏性工具默认跳过。生成结果先预览，勾选后保存，随机种子保证可复现。
-- 「LLM 辅助」只导出接口定义（不含凭据与历史参数），把提示词交给任意模型后，将返回的 JSON 导入并人工复核。
-- 运行时可选单用例超时与环境错误重试次数，支持运行套件、运行选中用例、取消与进度展示。
-- 「测试报告」页汇总通过/失败/跳过数量、耗时、失败分类与覆盖率；可设为基线、与其他运行对比、重跑失败用例。
-- 「契约漂移」会对比当前接口快照与套件基线，提示新增、删除或变更的接口。
-- 报告可导出 HTML、JSON、JUnit XML 或 Markdown，并可选择是否包含敏感数据。
+- **Tests** manages suites and cases per server; a suite must be bound to one MCP server. Cases support `tools/call`, `resources/read`, and `prompts/get`, with priority, risk level, and an enabled flag.
+- **Generate cases** offers three profiles: **smoke**, **standard regression**, and **thorough**. Choose whether to include boundary values, negative cases, resources, prompts, and historical parameters; destructive tools are skipped by default. Generated cases are previewed, selected, and saved with a fixed seed for reproducibility.
+- **LLM assist** exports only interface definitions (no credentials or history parameters). Send the prompt to any model, then import the returned JSON and review the cases manually.
+- Runs support per-case timeouts and retries for environment errors, and can execute a whole suite or selected cases with progress and cancellation.
+- **Reports** summarizes pass/fail/skip counts, duration, failure classification, and coverage. You can set a baseline, compare runs, and rerun failed cases.
+- **Contract drift** compares the current capability snapshot with the suite baseline and lists added, removed, or changed capabilities.
+- Reports can be exported as HTML, JSON, JUnit XML, or Markdown, optionally including sensitive data.
+- The enabled cases of a suite can be used directly as the operation set for [load testing](#7-load-testing).
 
-### 7. 导入与导出
+### 7. Load testing
 
-- 导入支持 **Claude Desktop / Cursor** 的 `{ "mcpServers": { ... } }` 和 **VS Code** 的 `{ "servers": { ... } }`。
-- 可以从文件导入，也可以直接粘贴 JSON。
-- 导入时按「键名优先 + 值模式兜底」识别敏感项；安装版写入系统凭据库，便携版随数据目录保存。
-- 导出支持 `claude` 与 `vscode` 两种格式，所有敏感值统一替换为 `${MCPTESTER_SECRET}`。
+- The **Load Test** page selects a suite per server; the operation set is the suite's enabled, non-destructive cases.
+- **New load test** configures staged VU levels (up to 12 stages with a fixed target and entry ramp per stage), the session mode (per-VU sessions or one shared session), think time, and request timeout, plus a call share or relative weight per operation (up to 50 operations, weights 1–1000).
+- Each stage can define an entry ramp in seconds: 0 switches instantly; a value greater than 0 moves linearly from the previous stage's target to this stage's target during the first N seconds and then holds. The ramp cannot exceed the stage duration; stage boundaries do not interrupt in-flight calls, and the dialog previews the load curve.
+- Risk controls: read-only cases run directly; `write` and `unknown` cases require explicit authorization; `destructive` cases are excluded. A server marked as production (a `prod` / `production` / `生产` tag) requires an extra confirmation before the run starts.
+- Concurrency limits are protective, not performance guarantees: HTTP 100, SSE 20, stdio 20, shared sessions 100, and OAuth servers with per-VU sessions 5. A single stage can last at most 3600 seconds and a whole run at most 7200 seconds.
+- While running, the dashboard shows RPS, p95 / p99, error rate, active VUs, completed calls, and recent errors, with stage-colored trend charts. You can stop at any time; in-flight calls are closed down with their sessions.
+- Error-rate and p99 abort thresholds are optional; repeated transport errors and long periods without progress also abort the run, and the reason is recorded.
+- Results include success rate, throughput, latency percentiles, error classes (timeout, transport, auth, tool errors, and so on), a per-operation summary, and error samples, and can be exported as JSON.
+- Runs are stored in SQLite alongside test reports; retention days and the maximum number of runs are configurable in Settings.
 
-## 认证与 OAuth
+### 8. Import and export
 
-服务器表单提供三种认证方式：
+- Import **Claude Desktop / Cursor** `{ "mcpServers": { ... } }` and **VS Code** `{ "servers": { ... } }` configurations.
+- Import from a file or paste JSON directly.
+- Sensitive values are detected by key name first, then by value pattern. Installed builds store them in the OS keychain; portable builds keep them in the data directory.
+- Export in `claude` or `vscode` format. All sensitive server configuration values are replaced with `${MCPTESTER_SECRET}`.
 
-| 方式 | 适用场景 | 说明 |
+## Interface Language
+
+- **Settings → Interface language** switches between **Simplified Chinese** and **English** immediately; no restart is required.
+- Fresh installs default to English; when existing servers, history, or legacy settings are detected, the app keeps Chinese and writes the resolved locale back to Settings.
+- UI copy, backend errors and suggestions, test reports (HTML / JUnit / Markdown), LLM prompts, copied content, and date / number / percentage formats all follow the selected language.
+- If switching fails, the app rolls back to the previous language and shows the reason, so the frontend and backend never end up in different languages.
+
+## Authentication and OAuth
+
+The server form offers three authentication modes:
+
+| Mode | Best for | Notes |
 | --- | --- | --- |
-| **无认证** | 本地或内网服务 | 不发送 `Authorization` |
-| **Authorization 请求头** | 已有 Bearer Token / API Key | 完整 `Bearer xxx` 或裸 token 均可 |
-| **OAuth 2.1** | 支持 MCP 授权规范的远程服务 | 授权码 + PKCE，仅支持 `Streamable HTTP` |
+| **None** | Local or intranet servers | No `Authorization` header is sent |
+| **Authorization header** | Existing Bearer tokens or API keys | Full `Bearer xxx` or a bare token |
+| **OAuth 2.1** | Remote servers following the MCP authorization spec | Authorization code + PKCE, `Streamable HTTP` only |
 
-OAuth 登录流程：
+OAuth login flow:
 
-1. 选择 OAuth 2.1，填写 scopes（留空时按授权服务器元数据自动选择），按需填写 `client_id`、`client_secret` 与回调地址。
-2. 保存后在服务器卡片点击「登录」。应用会启动本地回调监听（默认 `http://127.0.0.1:33318/oauth/callback`）并打开系统浏览器。
-3. 授权完成后 token 自动写入；连接返回 401 时提示登录，返回 403 `insufficient_scope` 时展示缺少的 scope 与「补充授权」按钮。
-4. 卡片菜单提供「诊断」「退出登录」「清除注册」。诊断面板可查看端点、注册方式、PKCE、scope 与过期时间，并可强制刷新 token 或临时查看 access token。
+1. Select OAuth 2.1, enter scopes (leave empty to let the authorization server metadata choose), and optionally fill in `client_id`, `client_secret`, and the redirect URI.
+2. After saving, click **Login** on the server card. The app starts a loopback callback listener (default `http://127.0.0.1:33318/oauth/callback`) and opens the system browser.
+3. When authorization completes, tokens are stored automatically. A 401 prompts you to log in; a 403 `insufficient_scope` shows the missing scope and a **Grant more scopes** action.
+4. The card menu offers **Diagnostics**, **Log out**, and **Clear registration**. Diagnostics shows endpoints, registration mode, PKCE, scopes, and expiry, and lets you force a token refresh or temporarily reveal the access token.
 
-互操作选项（高级）：
+Interoperability options (advanced):
 
-- 元数据发现不可用时，可手工填写 authorization / token / registration / issuer / revocation 端点；不规范的服务器可容忍缺少 issuer。
-- 客户端注册支持 **DCR**（默认）、**CIMD**（`client_metadata_url`）与预注册 `client_id`；已用 DCR/CIMD 登录时，切换注册方式需先「清除注册」。
-- 可指定 token 端点认证方式（`client_secret_basic` / `client_secret_post` / `none`）。
-- 授权请求可附加额外参数（每行 `key=value`），但不能覆盖 `state`、PKCE、`client_id` 等保留参数。
-- 自定义请求头默认只发往 MCP 服务器同源地址；显式开启后才会转发到跨源授权服务器，请确认不会泄露网关密钥。
-- OAuth 模式会忽略 `Authorization` 请求头；未启用刷新令牌的授权仅本次会话有效，重启后需重新登录。
+- If metadata discovery fails, enter the authorization / token / registration / issuer / revocation endpoints manually. Non-compliant servers can tolerate a missing issuer.
+- Client registration supports **DCR** (default), **CIMD** (`client_metadata_url`), and a pre-registered `client_id`. To switch registration modes after logging in with DCR/CIMD, clear the registration first.
+- You can pin the token endpoint auth method (`client_secret_basic`, `client_secret_post`, or `none`).
+- Extra authorization request parameters can be added one `key=value` per line; reserved parameters such as `state`, PKCE, and `client_id` cannot be overridden.
+- Custom headers are sent only to the same origin as the MCP server by default. Forwarding them to a cross-origin authorization server must be enabled explicitly; confirm this will not leak gateway secrets.
+- OAuth mode ignores the `Authorization` header. Authorizations without a refresh token last for the current session only and require logging in again after a restart.
 
-## 启动配置
+## Startup Configuration
 
-可以在程序启动时预置服务器。示例文件见 [`mcptester.config.example.json`](mcptester.config.example.json)：
+You can pre-seed servers at startup. See [`mcptester.config.example.json`](mcptester.config.example.json) for a complete example:
 
 ```json
 {
@@ -224,7 +256,7 @@ OAuth 登录流程：
   },
   "servers": {
     "local-dev": {
-      "name": "本地开发",
+      "name": "Local dev",
       "type": "http",
       "url": "http://127.0.0.1:8080/mcp",
       "headers": {
@@ -233,7 +265,7 @@ OAuth 登录流程：
       "timeout_secs": 30
     },
     "filesystem": {
-      "name": "本地文件系统",
+      "name": "Local filesystem",
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:\\data"],
@@ -244,95 +276,101 @@ OAuth 登录流程：
 }
 ```
 
-**查找顺序**
+**Discovery order**
 
-1. 命令行参数 `--config <path>`
-2. 环境变量 `MCPTESTER_CONFIG`
-3. 可执行文件所在目录下的 `mcptester.config.json`
-4. 数据目录下的 `mcptester.config.json`
-5. Tauri 资源目录下的 `mcptester.config.json`
+1. Command-line argument `--config <path>`
+2. Environment variable `MCPTESTER_CONFIG`
+3. `mcptester.config.json` next to the executable
+4. `mcptester.config.json` in the data directory
+5. `mcptester.config.json` in the Tauri resource directory
 
-**应用规则**
+**Application rules**
 
-- 只补充尚未应用过的服务器，**永不覆盖**已有配置。
-- 已删除的预置服务器不会自动复活；可在设置页点击「重新应用配置」补回缺失项。
-- `autoConnect` 与 `defaultServer` 只在首次 seed 或手动重新应用时生效。
-- `secretHeaders` / `secretEnv` 用于把额外的键名标记为敏感项；值写成 `${MCPTESTER_SECRET}` 表示「待配置」，不会写入数据库或凭据库。
-- 由配置文件预置的服务器，其请求头和环境变量会以明文保存在本地 SQLite；导出时仍会脱敏。
-- OAuth 配置不通过启动配置文件预置，请在服务器编辑页登录后保存；已有 OAuth 服务器仍可参与 `autoConnect`。
+- Only missing servers are added. Existing configuration is **never overwritten**.
+- A deleted pre-seeded server does not come back automatically. Use **Reapply configuration** in Settings to restore missing entries.
+- `autoConnect` and `defaultServer` are applied only on the first seed or when configuration is manually reapplied.
+- `secretHeaders` and `secretEnv` mark additional keys as sensitive. A value of `${MCPTESTER_SECRET}` means "to be configured" and is not written to the database or keychain.
+- Servers seeded from the configuration file keep their headers and environment variables as plaintext in local SQLite; exports still mask them.
+- OAuth configuration is not seeded from the startup file. Log in and save from the server editor instead; existing OAuth servers can still participate in `autoConnect`.
 
 > [!IMPORTANT]
-> 不要把含真实凭据的 `mcptester.config.json` 提交到版本库。仓库中的 `.gitignore` 已忽略该文件，仅保留示例文件。
+> Do not commit a `mcptester.config.json` containing real credentials. The repository's `.gitignore` ignores this file and keeps only the example.
 
-## 数据与便携模式
+## Data and Portable Mode
 
-| 模式 | 触发方式 | 数据目录 | 凭据存储 |
+| Mode | How it is enabled | Data directory | Credential storage |
 | --- | --- | --- | --- |
-| **安装模式** | 默认 | `%APPDATA%\com.mcptester.desktop` | 系统凭据库（含 OAuth token） |
-| **便携模式** | 可执行文件旁存在 `mcptester.portable` | `<程序目录>\data` | 本地数据库明文（含 OAuth token） |
-| **自定义目录** | 设置 `MCPTESTER_DATA_DIR` | 指定目录（相对路径按程序目录解析） | 由便携标记决定 |
+| **Installed** | Default | `%APPDATA%\com.mcptester.desktop` | OS keychain (including OAuth tokens) |
+| **Portable** | `mcptester.portable` next to the executable | `<program directory>\data` | Plaintext in the local database (including OAuth tokens) |
+| **Custom** | Set `MCPTESTER_DATA_DIR` | The specified directory (relative paths resolve against the program directory) | Determined by the portable marker |
 
-如果便携目录不可写，应用会回退到用户数据目录，并在设置页提示本次运行未启用便携凭据策略。
+If the portable directory is not writable, the app falls back to the user data directory and reports in Settings that portable credential handling is disabled for this run.
 
-常见文件：
+Common files:
 
-| 路径 | 内容 |
+| Path | Contents |
 | --- | --- |
-| `mcptester.db` | 服务器配置、OAuth 凭据、设置、调用历史与测试报告 |
-| `results/` | 超过 1 MB 的完整调用结果 |
-| `logs/` | 按天滚动的运行日志 |
-| `mcptester.config.json` | 可选的启动配置 |
+| `mcptester.db` | Server configuration, OAuth credentials, settings, call history, test reports, load-test runs, and interface usage (pins / recent) |
+| `results/` | Full results for payloads larger than 1 MB |
+| `logs/` | Daily rolling application logs |
+| `mcptester.config.json` | Optional startup configuration |
 
-安装模式的日志默认位于 `%LOCALAPPDATA%\com.mcptester.desktop\logs`；完整路径以设置页显示为准。
+Logs for installed builds default to `%LOCALAPPDATA%\com.mcptester.desktop\logs`; the exact paths are shown in Settings.
 
-## 安全设计
+## Security
 
-- **凭据隔离**：安装模式下敏感请求头、环境变量、OAuth refresh token 与 client secret 写入操作系统凭据库（Windows Credential Manager / macOS Keychain / Linux Secret Service），SQLite 只保存引用索引。
-- **OAuth 边界**：access token 不落库；退出登录会清除本地 token，配置撤销端点时同时尝试远程撤销；`403 insufficient_scope` 只申请缺失的 scope。
-- **掩码编辑**：界面只展示 `Beare****5678` 形式的掩码；编辑时留空表示不修改，输入新值才会替换，避免把掩码误写回凭据库。
-- **导出脱敏**：导出服务器配置时，敏感值统一替换为 `${MCPTESTER_SECRET}`，不会带出明文。历史记录导出保留原始请求与响应；测试报告导出默认不包含敏感数据。分享前请自行确认内容。
-- **复制脱敏**：复制菜单提供「脱敏复制」；参数、JSON-RPC 帧、HTTP 请求骨架与文本摘要会对 Bearer Token、JWT、`sk-` 密钥、URL token 参数和 userinfo 打码。
-- **日志脱敏**：按精确字段名匹配敏感字段，并对 Bearer Token、JWT、`sk-` 密钥、URL token 参数和 URL userinfo 做值模式打码；`stderr` 与通知只进入内存缓冲，不写入日志文件。
-- **本机优先**：应用不包含遥测或云端同步，服务器配置、调用历史、测试报告和响应内容只保存在本机。
-- **显式风险开关**：「允许不安全 TLS」仅用于本地自签证书，默认关闭；跨源 OAuth 请求头转发默认关闭；便携模式的明文凭据风险会在界面中明确提示。
+- **Credential isolation**: In installed mode, sensitive headers, environment variables, OAuth refresh tokens, and client secrets are stored in the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service). SQLite stores only reference indexes.
+- **OAuth boundaries**: Access tokens are not persisted. Logging out clears local tokens and attempts remote revocation when a revocation endpoint is configured. A `403 insufficient_scope` requests only the missing scope.
+- **Masked editing**: The UI displays masked values such as `Beare****5678`. Leaving the field blank keeps the existing secret; entering a new value replaces it, preventing masks from being written back to the credential store.
+- **Masked exports**: Exporting server configuration replaces sensitive values with `${MCPTESTER_SECRET}`. History exports preserve the original requests and responses; report exports exclude sensitive data by default. Review both before sharing.
+- **Redacted copy**: The copy menu offers redacted copy. Parameters, JSON-RPC frames, HTTP request skeletons, and text digests mask Bearer tokens, JWTs, `sk-` keys, URL token parameters, and URL userinfo.
+- **Log redaction**: Sensitive fields are matched by exact name, and value patterns such as Bearer tokens, JWTs, `sk-` keys, URL token parameters, and URL userinfo are redacted. `stderr` and notifications stay in memory buffers and are not written to log files.
+- **Local-first**: The app contains no telemetry or cloud sync. Server configuration, call history, test reports, and response content stay on the local machine.
+- **Load-test boundaries**: Load tests use isolated temporary sessions that are not registered with the connection manager and do not write to the wire log. Read-only cases run directly, `write` / `unknown` cases require explicit authorization, `destructive` cases are blocked, production-tagged servers require a second confirmation, and concurrency and duration are hard-capped.
+- **Interface exports**: Interface lists, parameter details, and capability snapshots contain interface metadata and schemas only, never headers, environment variables, or credentials.
+- **Interactive input**: Input requested by a server is written to local history. Form mode masks sensitive fields; JSON mode does not. Pending requests are capped by count, timeout, and per-round limits.
+- **Explicit risk switches**: "Allow insecure TLS" is intended only for local self-signed certificates and is off by default. Cross-origin OAuth header forwarding is off by default. Portable-mode plaintext credentials are clearly flagged in the UI.
 
-## 协议支持
+## Protocol Support
 
-| 世代 | 协议版本 | 协商方式 |
+| Generation | Protocol versions | Negotiation |
 | --- | --- | --- |
-| **现代世代** | `2026-07-28` | `server/discover` |
-| **旧世代** | `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05` | `initialize` 握手 |
+| **Modern** | `2026-07-28` | `server/discover` |
+| **Legacy** | `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` | `initialize` handshake |
 
-默认自动协商：优先尝试现代世代，失败后回退到最新的旧世代版本。也可以在服务器配置中固定 `2026-07-28` 或 `2025-11-25`。
+Automatic negotiation is the default: try the modern generation first, then fall back to the latest legacy version. You can pin a server to `2026-07-28` or `2025-11-25`.
 
-已支持的交互包括：
+Supported interactions include:
 
-- `tools/list`、`tools/call`
-- `resources/list`、`resources/read`、`resources/templates/list`
-- `prompts/list`、`prompts/get`
-- `subscriptions/listen`（现代世代列表变更通知）
-- 旧世代 `ping` 健康探测；现代世代使用幂等枚举探测
-- 调用取消与在途请求中止
-- OAuth 2.1 授权码 + PKCE，含 RFC 9728 资源元数据、RFC 8414 授权服务器元数据、DCR 与 CIMD 客户端注册
+- `tools/list`, `tools/call`
+- `resources/list`, `resources/read`, `resources/templates/list`
+- `prompts/list`, `prompts/get`
+- `subscriptions/listen` for modern list-changed notifications
+- Legacy `ping` health checks; modern generation uses an idempotent capability listing as a probe
+- Call cancellation and in-flight request aborts
+- OAuth 2.1 authorization code + PKCE, including RFC 9728 resource metadata, RFC 8414 authorization server metadata, DCR, and CIMD client registration
+- `x-mcp-header` parameter headers (`2026-07-28` + `Streamable HTTP` + `tools/call`, top-level `string` / `integer` / `boolean` arguments only)
+- Server input requests: modern-generation MRTR rounds and legacy elicitation (form / URL)
 
 > [!NOTE]
-> `HTTP + SSE` 是 MCP 规范中已弃用的旧传输，仅为兼容旧服务器保留。新项目建议使用 `Streamable HTTP`。
+> `HTTP + SSE` is a deprecated MCP transport kept for compatibility with older servers. New servers should use `Streamable HTTP`.
 
-## 技术架构
+## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph FE["前端 · React 19 + TypeScript"]
-        UI["Servers / Explorer / History / Tests / Reports / Settings"]
+    subgraph FE["Frontend · React 19 + TypeScript"]
+        UI["Servers / Explorer / History / Tests / Reports / LoadTest / Settings"]
         STATE["TanStack Query + Zustand"]
         UI <--> STATE
     end
 
-    subgraph BE["后端 · Rust / Tauri 2"]
+    subgraph BE["Backend · Rust / Tauri 2"]
         CMD["Tauri Commands"]
         MGR["Connection Manager"]
         OAUTH["OAuth 2.1 Service"]
         TEST["Test Runner"]
+        LOAD["Load Engine"]
         WIRE["JSON-RPC Wire Log"]
         DB[("SQLite")]
         KEY[("OS Keychain")]
@@ -343,8 +381,10 @@ flowchart LR
     CMD --> MGR
     CMD --> OAUTH
     CMD --> TEST
+    CMD --> LOAD
     MGR --> WIRE
     TEST --> MGR
+    LOAD -.->|isolated sessions| SERVER
     OAUTH --> KEY
     CMD --> DB
     CMD --> LOG
@@ -357,21 +397,24 @@ flowchart LR
     SSE --> SERVER
 ```
 
-| 层 | 选型 |
+| Layer | Technology |
 | --- | --- |
-| 桌面框架 | Tauri 2 |
-| 前端 | React 19、TypeScript、Vite、Tailwind CSS |
-| 路由与状态 | React Router、TanStack Query、Zustand |
-| 后端 | Rust 2024、Tokio、rmcp 3.5 |
-| 认证 | OAuth 2.1（oauth2 5.0）、reqwest 0.13 |
-| 凭据 | keyring-core + 平台原生凭据库（含 OAuth token） |
-| 存储 | SQLite（rusqlite，bundled） |
-| 日志 | tracing + tracing-appender（按天滚动） |
-| 测试 | Vitest、Testing Library、cargo test、内置 mock MCP server、OAuth 流程集成测试 |
+| Desktop shell | Tauri 2 |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS |
+| Routing and state | React Router, TanStack Query, Zustand |
+| Backend | Rust 2024, Tokio, rmcp 3.5 |
+| Authentication | OAuth 2.1 (oauth2 5.0), reqwest 0.13 |
+| Credentials | keyring-core with native platform stores (including OAuth tokens) |
+| Storage | SQLite (rusqlite, bundled) |
+| Logging | tracing + tracing-appender (daily rolling) |
+| Interface language | In-app i18n (zh-CN / en-US) with a shared key structure across the frontend catalog and Rust strings |
+| JSON editing | CodeMirror 6 (syntax diagnostics, top-level schema completion, find and replace) |
+| Load testing | Built-in closed-loop VU engine (Tokio tasks, watch-based cancellation, stage schedule, rolling-window percentiles) |
+| Testing | Vitest, Testing Library, cargo test, built-in mock MCP server, OAuth and load-test flow integration tests |
 
-## 本地开发
+## Development
 
-### 质量校验
+### Quality checks
 
 ```bash
 pnpm lint
@@ -382,28 +425,28 @@ cargo test --features mock-server
 cargo clippy --all-targets
 ```
 
-### 内置 Mock Server
+### Built-in mock server
 
-仓库自带一个确定性的 mock MCP 服务器，覆盖工具调用、资源、资源模板、提示词、列表变更通知、双世代协商与 OAuth 登录。
+The repository includes a deterministic mock MCP server covering tool calls, resources, resource templates, prompts, list-changed notifications, both protocol generations, and OAuth login.
 
 ```bash
 cd src-tauri
 cargo run --features mock-server --bin mock-mcp-server -- --transport http --port 18080
 ```
 
-然后在应用中添加服务器，URL 填 `http://127.0.0.1:18080/mcp`。
+Then add a server in the app with the URL `http://127.0.0.1:18080/mcp`.
 
-常用参数：
+Useful flags:
 
 - `--transport stdio|http|sse`
 - `--era both|modern|legacy`
 - `--port 18080`
-- `--fastmcp-compat --token mock-token`：模拟 FastMCP / Python 服务端的鉴权与会话行为
-- `--oauth`：启用 OAuth 2.1 模拟；可配合 `--oauth-no-refresh`、`--oauth-dcr-secret`、`--oauth-token-ttl <秒>`、`--oauth-cimd`、`--oauth-require-authorize-param key=value` 覆盖注册方式、token 有效期与授权参数校验
+- `--fastmcp-compat --token mock-token`: emulate FastMCP / Python server authentication and session behavior
+- `--oauth`: enable the OAuth 2.1 mock; combine with `--oauth-no-refresh`, `--oauth-dcr-secret`, `--oauth-token-ttl <seconds>`, `--oauth-cimd`, and `--oauth-require-authorize-param key=value` to vary registration, token lifetime, and authorization parameter checks
 
 ### Probe CLI
 
-不启动桌面界面时，可以用 `probe` 直接连接并调用。该工具默认不参与 release 构建，需要显式开启 `dev-tools`：
+You can connect and invoke without opening the desktop UI. The probe is excluded from release builds by default and requires the `dev-tools` feature:
 
 ```bash
 cd src-tauri
@@ -413,53 +456,60 @@ cargo run --features dev-tools --bin probe -- \
   --args '{"text":"hello"}'
 ```
 
-`--stdio` 模式可用于调试本地进程型服务器。
+Use `--stdio` to debug local process-based servers.
 
-## 项目结构
+## Project Structure
 
 ```text
 .
-├─ src/                         # React 前端
-│  ├─ pages/                    # 服务器 / 接口 / 历史 / 测试 / 报告 / 设置
-│  ├─ components/               # Schema 表单、结果与报文查看器、OAuth 弹窗、事件面板
-│  ├─ api/                      # Tauri IPC 封装
-│  ├─ stores/                   # 重放、草稿与 Toast 状态
-│  └─ i18n/                     # 中文文案
+├─ src/                         # React frontend
+│  ├─ pages/                    # Servers / Explorer / History / Tests / Reports / Load Test / Settings
+│  ├─ components/               # Schema forms, CodeMirror JSON editor, result and wire viewers, OAuth dialogs, event panel
+│  │  └─ loadtest/              # Load-test profiles, load curve, live dashboard, and run results
+│  ├─ api/                      # Tauri IPC wrappers
+│  ├─ stores/                   # Replay, drafts, locale, interface selection, and toast state
+│  └─ i18n/                     # Simplified Chinese / English copy
 ├─ src-tauri/
-│  ├─ src/mcp/                  # 连接、传输、模型、报文日志
-│  │  └─ oauth/                 # OAuth 2.1 登录、注册身份与凭据存储
-│  ├─ src/commands/             # Tauri 命令
-│  ├─ src/storage/              # SQLite 仓储与迁移
-│  ├─ src/testing/              # 测试生成、断言、覆盖率、契约与报告
-│  ├─ src/bootstrap/            # 目录解析、启动配置
+│  ├─ locales/                  # Backend zh-CN / en-US strings
+│  ├─ src/i18n.rs               # Backend i18n: errors, reports, and prompts
+│  ├─ src/mcp/                  # Connections, transports, models, wire log
+│  │  └─ oauth/                 # OAuth 2.1 login, client identity, credential storage
+│  ├─ src/commands/             # Tauri commands
+│  ├─ src/storage/              # SQLite repositories and migrations
+│  ├─ src/testing/              # Test generation, assertions, coverage, contracts, reports
+│  ├─ src/loadtest/             # Load engine, sessions, metrics, and validation
+│  ├─ src/bootstrap/            # Path resolution and startup configuration
 │  ├─ src/bin/                  # mock-mcp-server / probe
-│  └─ tests/                    # MCP 客户端与 OAuth 集成测试
+│  └─ tests/                    # MCP client, OAuth, and load-test integration tests
 ├─ LICENSE
 ├─ mcptester.config.example.json
 ├─ package.json
 ├─ README.md
-└─ README.en.md
+└─ README.zh-CN.md
 ```
 
-## 已知限制
+## Known Limitations
 
-- 当前仅配置并发布 Windows MSI；macOS / Linux 的代码路径尚未打包验证。
-- 界面文案目前只有中文，`i18n` 目录已为多语言预留结构。
-- 掉线后的自动重连仍在开发中；当前通过页面顶部的「重连」按钮恢复。
-- OAuth 仅支持授权码 + PKCE 与 Streamable HTTP，暂不支持设备码、客户端凭据模式，也不适用于遗留 `HTTP + SSE`。
-- 超过 1 MB 的调用结果在数据库中只保留前 1 MB，完整内容需从 `results/` 打开。
-- 旧版 `HTTP + SSE` 传输仅用于兼容，部分新服务器可能不再支持。
+- Only the Windows MSI is configured and released; macOS and Linux code paths are not packaged or verified yet.
+- The UI currently supports Simplified Chinese and English only; more languages are not available yet.
+- JSON mode completion covers top-level fields and enum / boolean values only; nested fields must be entered manually.
+- Automatic reconnect after a disconnect is still under development; use the **Reconnect** button at the top of the page for now.
+- OAuth supports authorization code + PKCE over Streamable HTTP only. Device code and client credentials flows are not implemented, and legacy `HTTP + SSE` is not supported for OAuth.
+- Results larger than 1 MB are truncated to the first 1 MB in the database; open `results/` for the full payload.
+- The legacy `HTTP + SSE` transport is compatibility-only; some newer servers may no longer support it.
+- Load tests use a closed-loop fixed / staged VU model. Open-loop constant-rate traffic, warm-up sampling, and distributed execution are not implemented; the concurrency caps are protective limits, not a statement about server capacity.
+- Load-test operations use the fixed arguments stored in each case; parameters are not mutated or randomized at runtime.
 
 ## Roadmap
 
-- [ ] macOS / Linux 打包与签名
-- [ ] 自动重连与连接保活
-- [ ] 英文界面
-- [ ] OAuth 设备码与企业 SSO 场景
-- [ ] CI 与自动发布
+- [ ] macOS / Linux packaging and signing
+- [ ] Automatic reconnect and connection keep-alive
+- [x] English UI (v0.8.0)
+- [ ] OAuth device code and enterprise SSO scenarios
+- [ ] CI and automated releases
 
-## 许可证
+## License
 
-本项目基于 [MIT License](LICENSE) 开源。
+Released under the [MIT License](LICENSE).
 
 Copyright © 2026 alex2026a

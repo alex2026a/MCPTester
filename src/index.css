@@ -4,8 +4,8 @@
 
 :root {
   font-family:
-    "Microsoft YaHei UI",
     "Segoe UI",
+    "Microsoft YaHei UI",
     system-ui,
     -apple-system,
     sans-serif;
@@ -14,6 +14,16 @@
   color-scheme: light dark;
   color: #1e293b;
   background-color: #f8fafc;
+}
+
+/* 中文优先使用雅黑；英文默认 Segoe UI。 */
+html[lang^="zh"] {
+  font-family:
+    "Microsoft YaHei UI",
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    sans-serif;
 }
 
 html,

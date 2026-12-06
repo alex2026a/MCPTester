@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { previewLoadTest, startLoadTest } from "../../api/loadtest";
+import { useT, type TFunction } from "../../i18n";
+import type { MessageKey } from "../../i18n/types";
+import { confirmAction } from "../../lib/confirm";
 import { toast } from "../../stores/toast";
 import type { TestCase, TestRisk } from "../../types/testing";
 import type {
@@ -12,9 +15,7 @@ import {
   MAX_LOAD_OPERATIONS,
   SHARE_UNITS,
   equalShares,
-  formatPercentValue,
   formatShareDraft,
-  formatUnitsAsPercent,
   normalizeShares,
   parseShareDraft,
   sharesToPercents,
@@ -22,6 +23,7 @@ import {
   type ShareInputMode,
 } from "../../lib/loadAllocation";
 import { Field, Modal } from "../testing/SuiteDialog";
+import { StageProfileChart } from "./StageProfileChart";
 
 interface Props {
   serverId: string;
@@ -29,14 +31,18 @@ interface Props {
   suiteName: string;
   cases: TestCase[];
   onClose: () => void;
-  onStarted: (runId: string, profileName: string) => void;
+  onStarted: (
+    runId: string,
+    profileName: string,
+    stages: LoadStage[],
+  ) => void;
 }
 
-const RISK_LABEL: Record<TestRisk, string> = {
-  read_only: "只读",
-  write: "写",
-  unknown: "未知",
-  destructive: "破坏性",
+const RISK_KEY: Record<TestRisk, MessageKey> = {
+  read_only: "profileDialog.riskReadOnly",
+  write: "profileDialog.riskWrite",
+  unknown: "profileDialog.riskUnknown",
+  destructive: "profileDialog.riskDestructive",
 };
 
 const RISK_CLASS: Record<TestRisk, string> = {
@@ -67,29 +73,59 @@ function initialEntries(cases: TestCase[]): Record<string, AllocationEntry> {
         item.id,
         {
           enabled: index >= 0,
-          draft: index >= 0 ? formatShareDraft(shares[index], "percent") : "0.0",
+          draft:
+            index >= 0 ? formatShareDraft(shares[index], "percent") : "0.0",
         },
       ];
     }),
   );
 }
 
-function validateLocal(profile: LoadProfile): string | null {
-  if (!profile.name.trim()) return "压测名称不能为空";
-  if (profile.stages.length === 0) return "至少需要一个阶段";
-  if (profile.stages.some((stage) => stage.duration_secs <= 0)) {
-    return "阶段时长必须大于 0";
+function validateLocal(profile: LoadProfile, t: TFunction): string | null {
+  if (!profile.name.trim()) return t("profileDialog.nameRequired");
+  if (profile.stages.length === 0) return t("profileDialog.stageRequired");
+  if (
+    profile.stages.some(
+      (stage) =>
+        !Number.isFinite(stage.duration_secs) ||
+        !Number.isInteger(stage.duration_secs) ||
+        stage.duration_secs <= 0,
+    )
+  ) {
+    return t("profileDialog.durationPositive");
   }
-  if (profile.stages.some((stage) => stage.target_vus <= 0)) {
-    return "阶段目标 VU 必须大于 0";
+  if (
+    profile.stages.some(
+      (stage) =>
+        !Number.isFinite(stage.target_vus) ||
+        !Number.isInteger(stage.target_vus) ||
+        stage.target_vus <= 0,
+    )
+  ) {
+    return t("profileDialog.targetVusPositive");
+  }
+  const badRampIndex = profile.stages.findIndex(
+    (stage) =>
+      !Number.isFinite(stage.ramp_secs) ||
+      !Number.isInteger(stage.ramp_secs) ||
+      stage.ramp_secs < 0 ||
+      stage.ramp_secs > stage.duration_secs,
+  );
+  if (badRampIndex >= 0) {
+    return t("profileDialog.stageRampRange", {
+      index: badRampIndex + 1,
+      max: profile.stages[badRampIndex].duration_secs,
+    });
   }
   const total = profile.stages.reduce(
     (sum, stage) => sum + stage.duration_secs,
     0,
   );
-  if (total > MAX_TOTAL_SECS) return "总时长不能超过 7200 秒";
+  if (total > MAX_TOTAL_SECS) {
+    return t("profileDialog.totalTooLong", { max: MAX_TOTAL_SECS });
+  }
   if (profile.think_time_min_ms > profile.think_time_max_ms) {
-    return "think time 最小值不能大于最大值";
+    return t("profileDialog.thinkOrder");
   }
   if (
     profile.abort_error_rate !== null &&
@@ -97,15 +133,17 @@ function validateLocal(profile: LoadProfile): string | null {
       profile.abort_error_rate < 0 ||
       profile.abort_error_rate > 1)
   ) {
-    return "错误率中止阈值必须在 0–1";
+    return t("profileDialog.abortErrorRange");
   }
   if (
     profile.abort_p99_ms !== null &&
     (!Number.isFinite(profile.abort_p99_ms) || profile.abort_p99_ms <= 0)
   ) {
-    return "p99 中止阈值必须大于 0";
+    return t("profileDialog.abortP99Positive");
   }
-  if (profile.operations.length === 0) return "至少选择一个用例";
+  if (profile.operations.length === 0) {
+    return t("profileDialog.operationRequired");
+  }
   return null;
 }
 
@@ -118,11 +156,13 @@ export function ProfileDialog({
   onClose,
   onStarted,
 }: Props) {
-  const [name, setName] = useState(`${suiteName} 压测`);
-  const [sessionMode, setSessionMode] =
-    useState<LoadSessionMode>("per_vu");
+  const { t, formatPercent } = useT();
+  const [name, setName] = useState(
+    t("profileDialog.defaultName", { suite: suiteName }),
+  );
+  const [sessionMode, setSessionMode] = useState<LoadSessionMode>("per_vu");
   const [stages, setStages] = useState<LoadStage[]>([
-    { duration_secs: 60, target_vus: 10 },
+    { duration_secs: 60, target_vus: 10, ramp_secs: 0 },
   ]);
   const [thinkMin, setThinkMin] = useState(0);
   const [thinkMax, setThinkMax] = useState(0);
@@ -171,20 +211,25 @@ export function ProfileDialog({
   function allocationError(): string | null {
     if (selectedCases.length === 0) return null;
     if (selectedCases.length > MAX_LOAD_OPERATIONS) {
-      return `最多选择 ${MAX_LOAD_OPERATIONS} 个用例（当前 ${selectedCases.length}）`;
+      return t("profileDialog.maxSelected", {
+        max: MAX_LOAD_OPERATIONS,
+        count: selectedCases.length,
+      });
     }
     if (selectedUnits.every((unit) => unit === 0)) {
       return mode === "percent"
-        ? "已选用例占比不能全部为 0"
-        : "已选用例权重不能全部为 0";
+        ? t("profileDialog.percentZero")
+        : t("profileDialog.weightZero");
     }
     if (selectedUnits.some((unit) => unit < 1 || unit > SHARE_UNITS)) {
       return mode === "percent"
-        ? "已选用例占比必须在 0.1%–100.0%"
-        : "权重必须在 1–1000";
+        ? t("profileDialog.percentRange")
+        : t("profileDialog.weightRange");
     }
     if (mode === "percent" && totalUnits !== SHARE_UNITS) {
-      return `已选用例占比合计必须为 100.0%（当前 ${formatUnitsAsPercent(totalUnits)}）`;
+      return t("profileDialog.percentSum", {
+        current: formatPercent(totalUnits / SHARE_UNITS),
+      });
     }
     return null;
   }
@@ -200,31 +245,25 @@ export function ProfileDialog({
       operations: cases
         .filter(
           (item) =>
-            entries[item.id]?.enabled &&
-            caseRisk(item) !== "destructive",
+            entries[item.id]?.enabled && caseRisk(item) !== "destructive",
         )
         .map((item) => ({
           case_id: item.id,
           weight: Math.min(
             SHARE_UNITS,
-            Math.max(
-              1,
-              parseShareDraft(entries[item.id]?.draft ?? "", mode),
-            ),
+            Math.max(1, parseShareDraft(entries[item.id]?.draft ?? "", mode)),
           ),
         })),
       allow_write: allowWrite,
       allow_unknown: allowUnknown,
-      abort_error_rate: abortErrorRate.trim()
-        ? Number(abortErrorRate)
-        : null,
+      abort_error_rate: abortErrorRate.trim() ? Number(abortErrorRate) : null,
       abort_p99_ms: abortP99.trim() ? Number(abortP99) : null,
       seed: 20261112,
     };
   }
 
   const profile = buildProfile();
-  const localError = validateLocal(profile) ?? allocationError();
+  const localError = validateLocal(profile, t) ?? allocationError();
   const previewOperations = preview?.operations ?? [];
   const riskReady =
     previewQuery.isSuccess &&
@@ -241,18 +280,13 @@ export function ProfileDialog({
 
   const start = useMutation({
     mutationFn: () =>
-      startLoadTest(
-        serverId,
-        suiteId,
-        buildProfile(),
-        confirmProduction,
-      ),
+      startLoadTest(serverId, suiteId, buildProfile(), confirmProduction),
     onSuccess: (runId) => {
-      toast.info("压测已开始");
-      onStarted(runId, profile.name);
+      toast.info(t("profileDialog.started"));
+      onStarted(runId, profile.name, stages);
       onClose();
     },
-    onError: (error) => toast.fromError(error, "启动压测失败"),
+    onError: (error) => toast.fromError(error, t("profileDialog.startFailed")),
   });
 
   const productionNeedsConfirm =
@@ -260,23 +294,27 @@ export function ProfileDialog({
     (allowWrite || allowUnknown) &&
     !confirmProduction;
   const canStart =
-    !localError &&
-    !productionNeedsConfirm &&
-    !start.isPending &&
-    riskReady;
+    !localError && !productionNeedsConfirm && !start.isPending && riskReady;
   const startDisabledReason =
     localError ??
     (previewQuery.isFetching
-      ? "风险评估中…"
+      ? t("profileDialog.riskEvaluating")
       : previewQuery.isError || previewQuery.isRefetchError
-        ? "风险评估失败，请重试"
+        ? t("profileDialog.riskFailed")
         : !riskReady
-          ? "风险预览未就绪"
+          ? t("profileDialog.riskNotReady")
           : productionNeedsConfirm
-            ? "请确认生产服务器压测授权"
+            ? t("profileDialog.productionConfirm")
             : undefined);
 
-  const advancedSummary = `think ${thinkMin}–${thinkMax}ms · 超时 ${timeoutSecs}s · 错误率 ${abortErrorRate.trim() || "关闭"}`;
+  const advancedSummary = t("profileDialog.advancedSummary", {
+    min: thinkMin,
+    max: thinkMax,
+    timeout: timeoutSecs,
+    rate: abortErrorRate.trim()
+      ? abortErrorRate
+      : t("profileDialog.advancedSummaryOff"),
+  });
   const totalSecs = profile.stages.reduce(
     (sum, stage) => sum + stage.duration_secs,
     0,
@@ -288,36 +326,42 @@ export function ProfileDialog({
   const footerStatus =
     localError ??
     (previewQuery.isFetching
-      ? "风险评估中…"
+      ? t("profileDialog.riskEvaluating")
       : previewQuery.isError || previewQuery.isRefetchError
-        ? "风险预览不可用，请重试"
+        ? t("profileDialog.riskUnavailable")
         : !riskReady
-          ? "风险预览未就绪"
+          ? t("profileDialog.riskNotReady")
           : productionNeedsConfirm
-            ? "请确认生产服务器压测授权"
-            : `${selectedCases.length} 个用例 · 总时长 ${totalSecs} 秒 · 最大 ${maxVus} VU`);
+            ? t("profileDialog.productionConfirm")
+            : t("profileDialog.footerSummary", {
+                count: selectedCases.length,
+                secs: totalSecs,
+                vus: maxVus,
+              }));
 
   const weightModeDisabled =
     selectedCases.length > 0 &&
     !(
-      selectedUnits.every(
-        (unit) => unit >= 1 && unit <= SHARE_UNITS,
-      ) && totalUnits === SHARE_UNITS
+      selectedUnits.every((unit) => unit >= 1 && unit <= SHARE_UNITS) &&
+      totalUnits === SHARE_UNITS
     );
   const percentModeDisabled =
     selectedCases.length > 0 &&
     (totalUnits <= 0 || selectedUnits.some((unit) => unit < 0));
   const percentTotalValid =
     totalUnits === SHARE_UNITS &&
-    selectedUnits.every(
-      (unit) => unit >= 1 && unit <= SHARE_UNITS,
-    );
+    selectedUnits.every((unit) => unit >= 1 && unit <= SHARE_UNITS);
 
   function updateStage(index: number, patch: Partial<LoadStage>) {
     setStages((current) =>
-      current.map((stage, itemIndex) =>
-        itemIndex === index ? { ...stage, ...patch } : stage,
-      ),
+      current.map((stage, itemIndex) => {
+        if (itemIndex !== index) return stage;
+        const next: LoadStage = { ...stage, ...patch };
+        if (!Number.isFinite(next.duration_secs)) next.duration_secs = 0;
+        if (!Number.isFinite(next.target_vus)) next.target_vus = 0;
+        if (!Number.isFinite(next.ramp_secs)) next.ramp_secs = 0;
+        return next;
+      }),
     );
   }
 
@@ -346,9 +390,7 @@ export function ProfileDialog({
     options?: { equalizeZero?: boolean },
   ): Record<string, AllocationEntry> {
     const selected = cases.filter(
-      (item) =>
-        current[item.id]?.enabled &&
-        caseRisk(item) !== "destructive",
+      (item) => current[item.id]?.enabled && caseRisk(item) !== "destructive",
     );
     if (selected.length === 0) return current;
     const units = selected.map((item) =>
@@ -376,8 +418,7 @@ export function ProfileDialog({
       if (enabled) {
         const selected = cases.filter(
           (item) =>
-            current[item.id]?.enabled &&
-            caseRisk(item) !== "destructive",
+            current[item.id]?.enabled && caseRisk(item) !== "destructive",
         );
         if (selected.length >= MAX_LOAD_OPERATIONS) {
           return current;
@@ -390,9 +431,7 @@ export function ProfileDialog({
           ...entry,
           enabled,
           draft:
-            enabled && units <= 0
-              ? formatShareDraft(1, mode)
-              : entry.draft,
+            enabled && units <= 0 ? formatShareDraft(1, mode) : entry.draft,
         },
       };
       return mode === "percent" ? rebalance(next) : next;
@@ -411,8 +450,7 @@ export function ProfileDialog({
         );
       }
       const eligible = cases.filter(
-        (item) =>
-          item.enabled && caseRisk(item) !== "destructive",
+        (item) => item.enabled && caseRisk(item) !== "destructive",
       );
       const selectedIds = new Set(
         cases
@@ -438,7 +476,7 @@ export function ProfileDialog({
               draft:
                 selected && units <= 0
                   ? formatShareDraft(1, mode)
-                  : entry?.draft ?? formatShareDraft(0, mode),
+                  : (entry?.draft ?? formatShareDraft(0, mode)),
             },
           ];
         }),
@@ -451,9 +489,7 @@ export function ProfileDialog({
   function equalize() {
     setEntries((current) => {
       const selected = cases.filter(
-        (item) =>
-          current[item.id]?.enabled &&
-          caseRisk(item) !== "destructive",
+        (item) => current[item.id]?.enabled && caseRisk(item) !== "destructive",
       );
       if (selected.length === 0) return current;
       const shares =
@@ -472,20 +508,17 @@ export function ProfileDialog({
   }
 
   function normalize() {
-    setEntries((current) =>
-      rebalance(current, { equalizeZero: true }),
-    );
+    setEntries((current) => rebalance(current, { equalizeZero: true }));
   }
 
-  function changeMode(nextMode: ShareInputMode) {
+  async function changeMode(nextMode: ShareInputMode) {
     if (nextMode === mode) return;
     if (nextMode === "weight") {
       if (
         selectedCases.length > 0 &&
         !(
-          selectedUnits.every(
-            (unit) => unit >= 1 && unit <= SHARE_UNITS,
-          ) && totalUnits === SHARE_UNITS
+          selectedUnits.every((unit) => unit >= 1 && unit <= SHARE_UNITS) &&
+          totalUnits === SHARE_UNITS
         )
       ) {
         return;
@@ -513,47 +546,38 @@ export function ProfileDialog({
 
     if (
       selectedCases.length > 0 &&
-      (totalUnits <= 0 ||
-        selectedUnits.some((unit) => unit < 0))
+      (totalUnits <= 0 || selectedUnits.some((unit) => unit < 0))
     ) {
       return;
     }
     const hasZero = selectedUnits.some((unit) => unit === 0);
     const hasTiny =
       totalUnits > 0 &&
-      selectedUnits.some(
-        (unit) => unit > 0 && unit / totalUnits < 0.001,
-      );
+      selectedUnits.some((unit) => unit > 0 && unit / totalUnits < 0.001);
     if (hasZero || hasTiny) {
       const message =
         hasZero && hasTiny
-          ? "有已选用例权重为 0 或低于 0.1%，切换到百分比会把它们提升到 0.1%。继续？"
+          ? t("profileDialog.modeSwitchZero")
           : hasZero
-            ? "有已选用例权重为 0，切换到百分比会把它提升到 0.1%。继续？"
-            : "有操作的占比低于 0.1%，切换到百分比会把它提升到 0.1%。继续？";
-      if (!window.confirm(message)) return;
+            ? t("profileDialog.modeSwitchSomeZero")
+            : t("profileDialog.modeSwitchTiny");
+      if (!(await confirmAction(message))) return;
     }
 
     const normalizedSelected = normalizeShares(selectedUnits);
     const selectedTotal = totalUnits;
     setEntries((current) => {
       const allWeights = cases.map((item) =>
-        parseShareDraft(
-          current[item.id]?.draft ?? "",
-          "weight",
-        ),
+        parseShareDraft(current[item.id]?.draft ?? "", "weight"),
       );
       const denominator =
-        selectedTotal > 0
-          ? selectedTotal
-          : Math.max(1, sumShares(allWeights));
+        selectedTotal > 0 ? selectedTotal : Math.max(1, sumShares(allWeights));
       const next = { ...current };
       let selectedIndex = 0;
       for (const item of cases) {
         const entry = current[item.id];
         if (!entry) continue;
-        const selected =
-          entry.enabled && caseRisk(item) !== "destructive";
+        const selected = entry.enabled && caseRisk(item) !== "destructive";
         let units: number;
         if (selected) {
           units = normalizedSelected[selectedIndex] ?? 0;
@@ -562,10 +586,7 @@ export function ProfileDialog({
           const unit = parseShareDraft(entry.draft, "weight");
           units = Math.min(
             SHARE_UNITS,
-            Math.max(
-              0,
-              Math.round((unit / denominator) * SHARE_UNITS),
-            ),
+            Math.max(0, Math.round((unit / denominator) * SHARE_UNITS)),
           );
         }
         next[item.id] = {
@@ -580,7 +601,7 @@ export function ProfileDialog({
 
   return (
     <Modal
-      title="新建压测"
+      title={t("profileDialog.title")}
       wide
       onClose={onClose}
       footer={
@@ -598,7 +619,7 @@ export function ProfileDialog({
             className="rounded border border-slate-200 px-3 py-1.5 text-xs hover:bg-slate-50"
             onClick={onClose}
           >
-            取消
+            {t("profileDialog.cancel")}
           </button>
           <button
             type="button"
@@ -607,7 +628,9 @@ export function ProfileDialog({
             title={startDisabledReason}
             onClick={() => start.mutate()}
           >
-            {start.isPending ? "启动中…" : "开始压测"}
+            {start.isPending
+              ? t("profileDialog.starting")
+              : t("profileDialog.start")}
           </button>
         </div>
       }
@@ -616,7 +639,7 @@ export function ProfileDialog({
         <div className="min-w-0 space-y-4">
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="col-span-2">
-              <Field label="名称">
+              <Field label={t("profileDialog.name")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={name}
@@ -625,7 +648,7 @@ export function ProfileDialog({
               </Field>
             </div>
             <div className="col-span-2">
-              <Field label="会话模式">
+              <Field label={t("profileDialog.sessionMode")}>
                 <select
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={sessionMode}
@@ -633,8 +656,12 @@ export function ProfileDialog({
                     setSessionMode(event.target.value as LoadSessionMode)
                   }
                 >
-                  <option value="per_vu">每 VU 独立会话</option>
-                  <option value="shared">单会话共享</option>
+                  <option value="per_vu">
+                    {t("profileDialog.sessionPerVu")}
+                  </option>
+                  <option value="shared">
+                    {t("profileDialog.sessionShared")}
+                  </option>
                 </select>
               </Field>
             </div>
@@ -642,13 +669,13 @@ export function ProfileDialog({
 
           <details className="rounded border border-slate-200 bg-slate-50/50">
             <summary className="cursor-pointer select-none px-3 py-1.5 text-xs font-medium text-slate-500">
-              高级执行参数
+              {t("profileDialog.advanced")}
               <span className="ml-2 font-normal text-[11px] text-slate-400">
                 {advancedSummary}
               </span>
             </summary>
             <div className="grid grid-cols-2 gap-3 border-t border-slate-100 p-3 text-xs">
-              <Field label="think time 最小（ms）">
+              <Field label={t("profileDialog.thinkMin")}>
                 <input
                   type="number"
                   min={0}
@@ -657,7 +684,7 @@ export function ProfileDialog({
                   onChange={(event) => setThinkMin(Number(event.target.value))}
                 />
               </Field>
-              <Field label="think time 最大（ms）">
+              <Field label={t("profileDialog.thinkMax")}>
                 <input
                   type="number"
                   min={0}
@@ -666,7 +693,7 @@ export function ProfileDialog({
                   onChange={(event) => setThinkMax(Number(event.target.value))}
                 />
               </Field>
-              <Field label="调用超时（秒）">
+              <Field label={t("profileDialog.callTimeout")}>
                 <input
                   type="number"
                   min={1}
@@ -678,7 +705,7 @@ export function ProfileDialog({
                   }
                 />
               </Field>
-              <Field label="错误率中止（0–1，空=关闭）">
+              <Field label={t("profileDialog.abortErrorRate")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={abortErrorRate}
@@ -686,98 +713,167 @@ export function ProfileDialog({
                   placeholder="0.2"
                 />
               </Field>
-              <Field label="p99 中止（ms，空=关闭）">
+              <Field label={t("profileDialog.abortP99")}>
                 <input
                   className="w-full rounded border border-slate-200 px-2 py-1.5"
                   value={abortP99}
                   onChange={(event) => setAbortP99(event.target.value)}
-                  placeholder="例如 500"
+                  placeholder={t("profileDialog.abortP99Placeholder")}
                 />
               </Field>
               <p className="self-end text-[11px] text-slate-400">
-                think time 与应用参数无关；p99 为空表示不按延迟中止。
+                {t("profileDialog.advancedNote")}
               </p>
             </div>
           </details>
 
           <div>
             <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>阶段（每阶段 VU 固定）</span>
+              <span>{t("profileDialog.stages")}</span>
               <button
                 type="button"
                 className="rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50"
                 onClick={() =>
-                  setStages((current) => [
-                    ...current,
-                    { duration_secs: 30, target_vus: 10 },
-                  ])
+                  setStages((current) => {
+                    const previous = current[current.length - 1];
+                    return [
+                      ...current,
+                      {
+                        duration_secs: 30,
+                        target_vus: previous?.target_vus ?? 10,
+                        ramp_secs: 0,
+                      },
+                    ];
+                  })
                 }
               >
-                添加阶段
+                {t("profileDialog.addStage")}
               </button>
             </div>
-            <div className="space-y-2">
-              {stages.map((stage, index) => (
-                <div key={index} className="flex items-center gap-2 text-xs">
-                  <span className="w-12 text-slate-400">#{index + 1}</span>
-                  <input
-                    type="number"
-                    min={1}
-                    className="w-24 rounded border border-slate-200 px-2 py-1"
-                    value={stage.duration_secs}
-                    onChange={(event) =>
-                      updateStage(index, {
-                        duration_secs: Number(event.target.value),
-                      })
-                    }
-                  />
-                  <span className="text-slate-400">秒</span>
-                  <input
-                    type="number"
-                    min={1}
-                    className="w-24 rounded border border-slate-200 px-2 py-1"
-                    value={stage.target_vus}
-                    onChange={(event) =>
-                      updateStage(index, {
-                        target_vus: Number(event.target.value),
-                      })
-                    }
-                  />
-                  <span className="text-slate-400">VU</span>
-                  <button
-                    type="button"
-                    className="ml-auto rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-40"
-                    disabled={stages.length <= 1}
-                    onClick={() =>
-                      setStages((current) =>
-                        current.filter((_, itemIndex) => itemIndex !== index),
-                      )
-                    }
+            <div className="overflow-x-auto">
+              <div className="grid grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 px-0.5 text-[10px] text-slate-400">
+                <span>#</span>
+                <span>{t("profileDialog.stageDuration")}</span>
+                <span>{t("profileDialog.stageTarget")}</span>
+                <span>{t("profileDialog.stageRamp")}</span>
+                <span />
+              </div>
+              <div className="mt-1 space-y-2">
+                {stages.map((stage, index) => (
+                  <div
+                    key={index}
+                    className="grid grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 text-xs"
                   >
-                    删除
-                  </button>
-                </div>
-              ))}
+                    <span className="text-slate-400">#{index + 1}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      aria-label={t("profileDialog.stageDurationAria", {
+                        index: index + 1,
+                      })}
+                      className="w-full min-w-0 rounded border border-slate-200 px-2 py-1"
+                      value={stage.duration_secs}
+                      onChange={(event) =>
+                        updateStage(index, {
+                          duration_secs: Number(event.target.value),
+                        })
+                      }
+                      onBlur={() =>
+                        setStages((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index
+                              ? {
+                                  ...item,
+                                  ramp_secs: Math.min(
+                                    item.ramp_secs,
+                                    item.duration_secs,
+                                  ),
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      aria-label={t("profileDialog.stageTargetAria", {
+                        index: index + 1,
+                      })}
+                      className="w-full min-w-0 rounded border border-slate-200 px-2 py-1"
+                      value={stage.target_vus}
+                      onChange={(event) =>
+                        updateStage(index, {
+                          target_vus: Number(event.target.value),
+                        })
+                      }
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={stage.duration_secs}
+                      step={1}
+                      aria-label={t("profileDialog.stageRampAria", {
+                        index: index + 1,
+                      })}
+                      className="w-full min-w-0 rounded border border-slate-200 px-2 py-1"
+                      value={stage.ramp_secs}
+                      onChange={(event) =>
+                        updateStage(index, {
+                          ramp_secs: Number(event.target.value),
+                        })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-40"
+                      disabled={stages.length <= 1}
+                      onClick={() =>
+                        setStages((current) =>
+                          current.filter(
+                            (_, itemIndex) => itemIndex !== index,
+                          ),
+                        )
+                      }
+                    >
+                      {t("profileDialog.delete")}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
             <div className="mt-1 text-[11px] text-slate-400">
-              总时长{" "}
-              {stages.reduce((sum, stage) => sum + stage.duration_secs, 0)} 秒；
-              最大 {Math.max(...stages.map((stage) => stage.target_vus), 0)}{" "}
-              VU。
+              {t("profileDialog.stagesSummary", {
+                secs: stages.reduce(
+                  (sum, stage) => sum + stage.duration_secs,
+                  0,
+                ),
+                vus: Math.max(...stages.map((stage) => stage.target_vus), 0),
+              })}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-400">
-              本版为闭环固定/阶梯 VU；不采样预热、不做 open-loop。
+              {t("profileDialog.stagesNote")}
+            </div>
+            <div className="mt-2">
+              <StageProfileChart stages={stages} />
+              <div className="mt-1 text-[10px] text-slate-400">
+                {t("profileDialog.stagePreviewNote")}
+              </div>
             </div>
           </div>
         </div>
 
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
-            <span>操作调用占比（{cases.length} 个用例）</span>
+            <span>
+              {t("profileDialog.operations", { count: cases.length })}
+            </span>
             {mode === "percent" ? (
               selectedCases.length === 0 ? (
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
-                  未选择用例
+                  {t("profileDialog.noneSelected")}
                 </span>
               ) : (
                 <span
@@ -788,15 +884,17 @@ export function ProfileDialog({
                       : "bg-red-50 text-red-600"
                   }`}
                 >
-                  合计 {formatUnitsAsPercent(totalUnits)}
-                  {percentTotalValid ? "" : "（应为 100.0%）"}
+                  {t("profileDialog.percentTotal", {
+                    value: formatPercent(totalUnits / SHARE_UNITS),
+                  })}
+                  {percentTotalValid ? "" : t("profileDialog.percentTotalHint")}
                 </span>
               )
             ) : (
               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
                 {selectedCases.length === 0
-                  ? "未选择用例"
-                  : `相对权重合计 ${totalUnits}`}
+                  ? t("profileDialog.noneSelected")
+                  : t("profileDialog.weightTotal", { value: totalUnits })}
               </span>
             )}
           </div>
@@ -811,9 +909,9 @@ export function ProfileDialog({
                     : "bg-white text-slate-600 hover:bg-slate-50"
                 } disabled:opacity-40`}
                 disabled={percentModeDisabled}
-                onClick={() => changeMode("percent")}
+                onClick={() => void changeMode("percent")}
               >
-                百分比
+                {t("profileDialog.percentMode")}
               </button>
               <button
                 type="button"
@@ -824,9 +922,9 @@ export function ProfileDialog({
                     : "bg-white text-slate-600 hover:bg-slate-50"
                 } disabled:opacity-40`}
                 disabled={weightModeDisabled}
-                onClick={() => changeMode("weight")}
+                onClick={() => void changeMode("weight")}
               >
-                权重
+                {t("profileDialog.weightMode")}
               </button>
             </div>
             <button
@@ -835,7 +933,7 @@ export function ProfileDialog({
               disabled={selectedCases.length === 0}
               onClick={equalize}
             >
-              均分
+              {t("profileDialog.equalize")}
             </button>
             {mode === "percent" ? (
               <button
@@ -844,7 +942,7 @@ export function ProfileDialog({
                 disabled={selectedCases.length === 0}
                 onClick={normalize}
               >
-                归一化
+                {t("profileDialog.normalize")}
               </button>
             ) : null}
             <button
@@ -852,14 +950,14 @@ export function ProfileDialog({
               className="rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50"
               onClick={() => setAllOperations(true)}
             >
-              全选
+              {t("profileDialog.selectAll")}
             </button>
             <button
               type="button"
               className="rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50"
               onClick={() => setAllOperations(false)}
             >
-              全不选
+              {t("profileDialog.selectNone")}
             </button>
             <button
               type="button"
@@ -867,16 +965,20 @@ export function ProfileDialog({
               disabled={previewQuery.isFetching}
               onClick={() => setPreviewVersion((current) => current + 1)}
             >
-              {previewQuery.isFetching ? "评估中…" : "重新评估风险"}
+              {previewQuery.isFetching
+                ? t("profileDialog.evaluating")
+                : t("profileDialog.reevaluate")}
             </button>
           </div>
           <div className="flex max-h-[min(36vh,440px)] flex-col overflow-hidden rounded border border-slate-200">
             <div className="grid grid-cols-[20px_minmax(0,1fr)_44px_92px] items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-1 text-[10px] text-slate-400">
               <span />
-              <span>用例</span>
-              <span className="text-center">风险</span>
+              <span>{t("profileDialog.colCase")}</span>
+              <span className="text-center">{t("profileDialog.colRisk")}</span>
               <span className="text-right">
-                {mode === "percent" ? "占比" : "权重"}
+                {mode === "percent"
+                  ? t("profileDialog.colShare")
+                  : t("profileDialog.colWeight")}
               </span>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-1">
@@ -898,14 +1000,18 @@ export function ProfileDialog({
                   >
                     <input
                       type="checkbox"
-                      aria-label={`选择用例 ${item.name}`}
+                      aria-label={t("profileDialog.selectCaseAria", {
+                        name: item.name,
+                      })}
                       checked={entry.enabled && !destructive}
                       disabled={checkboxDisabled}
                       title={
                         destructive
-                          ? "破坏性操作禁止压测"
+                          ? t("profileDialog.destructiveForbidden")
                           : checkboxDisabled
-                            ? `最多选择 ${MAX_LOAD_OPERATIONS} 个用例`
+                            ? t("profileDialog.maxSelection", {
+                                max: MAX_LOAD_OPERATIONS,
+                              })
                             : undefined
                       }
                       onChange={(event) =>
@@ -921,7 +1027,7 @@ export function ProfileDialog({
                     <span
                       className={`justify-self-center whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] ${RISK_CLASS[effectiveRisk]}`}
                     >
-                      {RISK_LABEL[effectiveRisk]}
+                      {t(RISK_KEY[effectiveRisk])}
                     </span>
                     {mode === "percent" ? (
                       <div className="flex items-center justify-end gap-1">
@@ -931,7 +1037,9 @@ export function ProfileDialog({
                           className="w-16 rounded border border-slate-200 px-1 py-0.5 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-400"
                           value={entry.draft}
                           disabled={inputDisabled}
-                          aria-label={`用例 ${item.name} 的占比`}
+                          aria-label={t("profileDialog.shareAria", {
+                            name: item.name,
+                          })}
                           onChange={(event) =>
                             updateDraft(item.id, event.target.value)
                           }
@@ -947,7 +1055,9 @@ export function ProfileDialog({
                           className="w-16 rounded border border-slate-200 px-1 py-0.5 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-400"
                           value={entry.draft}
                           disabled={inputDisabled}
-                          aria-label={`用例 ${item.name} 的权重`}
+                          aria-label={t("profileDialog.weightAria", {
+                            name: item.name,
+                          })}
                           onChange={(event) =>
                             updateDraft(item.id, event.target.value)
                           }
@@ -955,9 +1065,11 @@ export function ProfileDialog({
                         />
                         <span className="text-[10px] leading-none text-slate-400">
                           {entry.enabled && !destructive
-                            ? `≈${formatPercentValue(
-                                weightPercentByCase.get(item.id) ?? 0,
-                              )}`
+                            ? t("profileDialog.approxPercent", {
+                                value: formatPercent(
+                                  (weightPercentByCase.get(item.id) ?? 0) / 100,
+                                ),
+                              })
                             : "-"}
                         </span>
                       </div>
@@ -969,29 +1081,27 @@ export function ProfileDialog({
           </div>
           <div
             className="text-[11px] text-slate-400"
-            title="新增项默认 0.1%，重新勾选恢复原输入并参与归一化"
+            title={t("profileDialog.tipTitle")}
           >
             {mode === "percent"
-              ? "百分比 = 每次调用被选中的概率，不是 VU 比例；并发由阶段目标 VU 决定。"
-              : "权重是相对值，1:3 = 25%:75%；不会改变阶段目标 VU。"}
+              ? t("profileDialog.percentTip")
+              : t("profileDialog.weightTip")}
           </div>
           {cases.filter(
             (item) => item.enabled && caseRisk(item) !== "destructive",
           ).length > MAX_LOAD_OPERATIONS ? (
             <div className="mt-1 text-[11px] text-amber-600">
-              可用用例超过 {MAX_LOAD_OPERATIONS} 个，最多同时选择{" "}
-              {MAX_LOAD_OPERATIONS} 个；默认选择前 {MAX_LOAD_OPERATIONS} 个。
+              {t("profileDialog.capWarning", {
+                max: MAX_LOAD_OPERATIONS,
+              })}
             </div>
           ) : null}
         </div>
       </div>
 
       <div className="mt-4 space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-        <div className="font-medium">风险确认</div>
-        <div>
-          只读操作可直接运行；write/unknown 需要授权；destructive 禁止压测。
-          生产标签服务器需要额外确认。
-        </div>
+        <div className="font-medium">{t("profileDialog.riskTitle")}</div>
+        <div>{t("profileDialog.riskDescription")}</div>
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
@@ -1001,7 +1111,7 @@ export function ProfileDialog({
               setPreviewVersion((current) => current + 1);
             }}
           />
-          允许写操作（write）
+          {t("profileDialog.allowWrite")}
         </label>
         <label className="flex items-center gap-2">
           <input
@@ -1012,7 +1122,7 @@ export function ProfileDialog({
               setPreviewVersion((current) => current + 1);
             }}
           />
-          允许未知风险（unknown）
+          {t("profileDialog.allowUnknown")}
         </label>
         {preview?.production ? (
           <label className="flex items-center gap-2 font-medium text-red-600">
@@ -1021,7 +1131,7 @@ export function ProfileDialog({
               checked={confirmProduction}
               onChange={(event) => setConfirmProduction(event.target.checked)}
             />
-            我确认这是生产服务器，并已获得压测授权
+            {t("profileDialog.productionAck")}
           </label>
         ) : null}
         {preview?.warnings.map((warning) => (
@@ -1032,12 +1142,15 @@ export function ProfileDialog({
           .slice(0, 5)
           .map((operation) => (
             <div key={operation.case_id} className="text-red-600">
-              {operation.name}：{operation.reason ?? "不可运行"}
+              {t("profileDialog.operationReason", {
+                name: operation.name,
+                reason: operation.reason ?? t("profileDialog.opNotRunnable"),
+              })}
             </div>
           ))}
         {previewError ? (
           <div className="text-red-600">
-            风险评估失败：{previewError}，请重试
+            {t("profileDialog.previewError", { error: previewError })}
           </div>
         ) : null}
       </div>

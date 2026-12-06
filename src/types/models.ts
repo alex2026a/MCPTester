@@ -216,6 +216,23 @@ export interface CapabilitySnapshot {
   warnings: string[];
 }
 
+/** 接口分类（与 Rust InterfaceCategory 一致） */
+export type InterfaceCategory =
+  | "tools"
+  | "resources"
+  | "templates"
+  | "prompts";
+
+/** 接口使用记录（v0.8.2：最近使用/收藏） */
+export interface InterfaceUsage {
+  server_id: string;
+  category: InterfaceCategory;
+  interface_key: string;
+  last_used_at: string | null;
+  use_count: number;
+  pinned_at: string | null;
+}
+
 export type CallMethod =
   "tools_call" | "resources_read" | "prompts_get" | "probe";
 export type CallStatus = "ok" | "error" | "canceled";

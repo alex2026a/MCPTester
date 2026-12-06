@@ -6,6 +6,7 @@ mod bootstrap;
 mod commands;
 pub mod core;
 mod credentials;
+pub mod i18n;
 mod logging;
 pub mod loadtest;
 pub mod mcp;
@@ -34,7 +35,7 @@ pub fn run() {
             let exe_dir = std::env::current_exe()
                 .ok()
                 .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
-                .ok_or_else(|| "无法定位程序目录".to_string())
+                .ok_or_else(|| crate::i18n::t("startup.program_dir_missing"))
                 .map_err(setup_error)?;
             let app_data_dir = app.path().app_data_dir().map_err(setup_error)?;
             let app_local_data_dir = app.path().app_local_data_dir().map_err(setup_error)?;
@@ -66,6 +67,11 @@ pub fn run() {
             let db = storage::Database::open(&paths.data_dir.join("mcptester.db"))
                 .map_err(setup_error)?;
             db.migrate().map_err(setup_error)?;
+
+            // 语言初始化必须在 config_file::seed 之前：先写回 settings，
+            // 避免新库 seed 出的 servers 在下次启动时被误判为旧库。
+            let locale = resolve_startup_locale(&db);
+            i18n::set_locale(locale);
 
             let oauth = mcp::oauth::OAuthService::new(db.clone(), paths.portable);
             let manager = Arc::new(mcp::ConnectionManager::new(
@@ -179,8 +185,13 @@ pub fn run() {
             commands::history::clear_call_records,
             commands::history::export_call_records,
             commands::history::preview_export_call_records,
+            commands::interface_usage::list_interface_usage,
+            commands::interface_usage::record_interface_usage,
+            commands::interface_usage::set_interface_pinned,
+            commands::interface_usage::clear_interface_usage,
             commands::settings::get_settings,
             commands::settings::update_settings,
+            commands::settings::set_locale,
             commands::import_export::import_servers,
             commands::import_export::import_servers_from_file,
             commands::import_export::export_servers,
@@ -242,6 +253,18 @@ pub fn run() {
         .expect("error while running tauri application");
 }
 
+/// 启动期语言初始化：写失败时降级到纯读，避免前端英文、后端中文的分裂。
+fn resolve_startup_locale(db: &storage::Database) -> i18n::Locale {
+    match db.with_write_blocking(storage::settings_repo::initialize_locale) {
+        Ok(locale) => locale,
+        Err(error) => {
+            tracing::warn!(error = %error, "语言设置初始化失败，使用只读回退");
+            db.with_read_blocking(storage::settings_repo::resolve_locale)
+                .unwrap_or(i18n::Locale::EnUs)
+        }
+    }
+}
+
 /// 启动保留清理（失败仅告警）
 fn run_retention_cleanup(state: &AppState) {
     let settings = state
@@ -285,5 +308,30 @@ fn run_retention_cleanup(state: &AppState) {
         }
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "历史/测试/压测保留清理失败"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_locale_initializes_before_seed_and_stays_en() {
+        let dir = tempfile::tempdir().expect("临时目录创建失败");
+        let db = storage::Database::open(&dir.path().join("test.db")).expect("数据库打开失败");
+        db.migrate().expect("迁移失败");
+
+        // 新库：先初始化 en-US，再模拟 seed 插入 server；再次启动仍英文。
+        assert_eq!(resolve_startup_locale(&db), i18n::Locale::EnUs);
+        db.with_write_blocking(|conn| {
+            conn.execute(
+                "INSERT INTO servers (id, name, transport, config_json, created_at, updated_at)
+                 VALUES ('seed', 'Seed', 'stdio', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("插入 seed server 失败");
+        assert_eq!(resolve_startup_locale(&db), i18n::Locale::EnUs);
     }
 }

@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   equalShares,
-  formatPercentValue,
   formatShareDraft,
-  formatUnitsAsPercent,
   isValidPercentTotal,
   normalizeShares,
   parseShareDraft,
@@ -59,9 +57,9 @@ describe("loadAllocation", () => {
     ]);
     expect(normalizeShares(Array(1000).fill(1))).toEqual(Array(1000).fill(1));
     expect(normalizeShares([0, 0, 0])).toEqual([334, 333, 333]);
-    expect(normalizeShares([Number.NaN, Number.POSITIVE_INFINITY, -1, 2])).toEqual([
-      1, 1, 1, 997,
-    ]);
+    expect(
+      normalizeShares([Number.NaN, Number.POSITIVE_INFINITY, -1, 2]),
+    ).toEqual([1, 1, 1, 997]);
     expect(normalizeShares([1.4, 2.6])).toEqual([250, 750]);
     expect(normalizeShares(Array(1001).fill(1))).toEqual([]);
   });
@@ -95,16 +93,6 @@ describe("loadAllocation", () => {
     expect(sharesToPercents([])).toEqual([]);
     expect(sharesToPercents([0, 0])).toEqual([0, 0]);
     expect(sharesToPercents([1, 3])).toEqual([25, 75]);
-  });
-
-  it("formats units and percentage values", () => {
-    expect(formatUnitsAsPercent(0)).toBe("0.0%");
-    expect(formatUnitsAsPercent(1)).toBe("0.1%");
-    expect(formatUnitsAsPercent(999)).toBe("99.9%");
-    expect(formatUnitsAsPercent(1000)).toBe("100.0%");
-    expect(formatPercentValue(0)).toBe("0.0%");
-    expect(formatPercentValue(100)).toBe("100.0%");
-    expect(formatPercentValue(58.34)).toBe("58.3%");
   });
 
   it("validates a 100.0% allocation", () => {
