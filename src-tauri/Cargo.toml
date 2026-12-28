@@ -139,4 +139,8 @@ windows-native-keyring-store = "1.1.0"
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
-zbus-secret-service-keyring-store = "1"
+# 必须显式启用运行时与密码学特性：zbus-secret-service-keyring-store 1.0.1 默认不开启，
+# secret-service 5.2.0 缺少 crypto-rust/crypto-openssl 会直接编译失败。
+# 运行时选 async-io 与 zbus 默认特性（tauri-plugin-opener 等已引入）保持一致，
+# 且其 blocking API 不依赖 Tokio 运行时上下文，避免在 Tauri 异步线程内嵌套 block_on。
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }

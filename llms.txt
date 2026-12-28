@@ -1,0 +1,36 @@
+# MCP Tester
+
+> MCP Tester is a Windows desktop client for testing Model Context Protocol (MCP) servers over stdio, Streamable HTTP and HTTP + SSE. It combines server management, capability discovery, schema-driven invocation, JSON-RPC wire inspection, call history and replay, regression testing, and closed-loop load testing in one local-first app. MIT licensed; no account, no telemetry.
+
+Key facts:
+
+- Platform: Windows 10 / 11 (x64); MSI installer and portable ZIP.
+- Protocol: MCP modern generation `2026-07-28` (`server/discover`) and legacy `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` (`initialize`); auto-negotiated or pinned per server.
+- Transports: `stdio`, `Streamable HTTP`, legacy `HTTP + SSE`.
+- Auth: none, `Authorization` header, OAuth 2.1 authorization code + PKCE with DCR, CIMD or a pre-registered client.
+- Stack: Tauri 2, Rust, React 19, TypeScript, SQLite.
+- Source: https://github.com/alex2026a/MCPTester
+
+## Documentation
+
+- [English README](https://github.com/alex2026a/MCPTester/blob/main/README.md): features, comparison, quick start, usage guide and FAQ.
+- [中文 README](https://github.com/alex2026a/MCPTester/blob/main/README.zh-CN.md): 功能列表、工具对比、快速开始、使用指南与常见问题。
+
+## Comparisons and FAQ
+
+- [How MCP Tester compares](https://github.com/alex2026a/MCPTester/blob/main/README.md#how-mcp-tester-compares): side-by-side comparison with MCP Inspector and Postman MCP requests.
+- [FAQ](https://github.com/alex2026a/MCPTester/blob/main/README.md#faq): supported platforms, protocol versions, OAuth, local data handling, CI usage and load-test safety.
+- [Known limitations](https://github.com/alex2026a/MCPTester/blob/main/README.md#known-limitations): Windows-only packaging, JSON completion scope, load-test model limits.
+
+## Reference
+
+- [Releases](https://github.com/alex2026a/MCPTester/releases): MSI installer, portable ZIP and `SHA256SUMS.txt`.
+- [Startup configuration example](https://github.com/alex2026a/MCPTester/blob/main/mcptester.config.example.json): pre-seed servers, default server and auto-connect.
+- [License](https://github.com/alex2026a/MCPTester/blob/main/LICENSE): MIT.
+
+## Optional
+
+- [Load testing](https://github.com/alex2026a/MCPTester/blob/main/README.md#7-load-testing): staged VU levels, entry ramps, RPS, p95 / p99 and auto-abort thresholds.
+- [Protocol support](https://github.com/alex2026a/MCPTester/blob/main/README.md#protocol-support): supported MCP versions and interactions.
+- [Security](https://github.com/alex2026a/MCPTester/blob/main/README.md#security): credential isolation, OAuth boundaries, redaction and local-first data.
+- [中文常见问题](https://github.com/alex2026a/MCPTester/blob/main/README.zh-CN.md#%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98): 中文常见问题解答。

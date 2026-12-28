@@ -1,13 +1,8 @@
-<div align="center">
-  <img src="assets/images/logo.png" width="120" alt="MCP Tester" />
-</div>
-
 <h1 align="center">MCP Tester</h1>
 
 <p align="center">
-  <strong>MCP 服务接口测试工具</strong><br />
-  在桌面端连接任意 MCP Server，像调试 HTTP 接口一样浏览能力、填参调用、查看报文并重放历史。<br />
-  <sub>A desktop MCP client for Windows — connect, explore, invoke, inspect, and replay.</sub>
+  <strong>MCP Server 桌面测试工具</strong><br />
+  在桌面端连接任意 MCP Server：浏览能力、填参调用、查看 JSON-RPC 报文、回放历史，并在同一个 Windows 桌面应用里完成回归测试与负载测试。
 </p>
 
 <p align="center">
@@ -26,18 +21,25 @@
 
 <p align="center">
   <a href="#核心功能">核心功能</a> ·
+  <a href="#工具对比">工具对比</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#使用指南">使用指南</a> ·
   <a href="#7-负载测试">负载测试</a> ·
-  <a href="#界面语言">界面语言</a> ·
-  <a href="#认证与-oauth">认证与 OAuth</a> ·
-  <a href="#启动配置">启动配置</a> ·
-  <a href="#数据与便携模式">数据与便携模式</a> ·
-  <a href="#安全设计">安全设计</a> ·
+  <a href="#常见问题">常见问题</a> ·
   <a href="#本地开发">本地开发</a>
 </p>
 
-MCP Tester 是一个面向 **Model Context Protocol（MCP）** 的桌面调试工具。它把服务器管理、接口枚举、Schema 表单调用、JSON-RPC 报文观察、调用历史重放、回归测试与负载测试放在同一个界面里，适合调试本地 `stdio` 服务、远程 `Streamable HTTP` 服务以及遗留 `HTTP + SSE` 服务。
+<p align="center">
+  <img src="assets/images/mcptester.png" alt="MCP Tester 服务器页：列出两个 MCP 服务器，提供连接、JSON、复制、编辑、删除操作；OAuth 服务器额外显示登录、诊断与清除注册。" />
+</p>
+
+MCP Tester 是一款面向 **Model Context Protocol（MCP）** 的 Windows 桌面测试客户端，支持本地 `stdio`、远程 `Streamable HTTP` 与遗留 `HTTP + SSE` 服务器。它把服务器管理、能力发现、Schema 表单调用、JSON-RPC 报文观察、调用重放、回归测试与负载测试放进同一个本地优先的应用。
+
+- **双协议世代，自动协商** —— 支持现代世代 `2026-07-28`（`server/discover`），失败时自动回退到旧版 `initialize`，也可按服务器固定版本。
+- **内置 OAuth 2.1** —— 授权码 + PKCE，支持 DCR、CIMD 与预注册客户端，补齐授权 scope、刷新 token，并提供诊断面板。
+- **可观察的调用** —— Schema 表单、CodeMirror JSON 编辑器、成对配对的 JSON-RPC 报文日志，以及服务端通知与 stdio `stderr`。
+- **可重复的测试** —— SQLite 调用历史与一键重放；按 Schema、历史或 LLM 提示词生成回归用例；基线对比与契约漂移报告；闭环负载测试。
+- **本地优先** —— 无账号、无遥测、无云同步；安装版的敏感值进入系统凭据库，便携版数据放在可执行文件旁。MIT 开源。
 
 > [!NOTE]
 > 当前版本为 **v0.8.12**，以 Windows 为主要发布平台；界面提供简体中文与 English，全新安装默认英文。项目仍在快速迭代中。
@@ -68,6 +70,25 @@ MCP Tester 是一个面向 **Model Context Protocol（MCP）** 的桌面调试�
 - **可观察**：不只看调用结果，还能看到完整的 JSON-RPC 往返、原始帧、通知和进程输出。
 - **可复现**：参数与结果可回放，测试用例带随机种子与基线，便于定位偶发问题和验证修复。
 - **可迁移**：服务器配置可在 MCP Tester 与 Claude Desktop / Cursor / VS Code 的配置格式之间导入导出。
+
+## 工具对比
+
+MCP Tester 并不替代官方 [MCP Inspector](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector)，也不替代 [Postman 的 MCP 请求](https://learning.postman.com/docs/use/send-requests/protocols/mcp-requests/overview)，而是面向另一段工作流：一个持久化的桌面工作台，用于日常调试、可重复的回归测试与负载测试，并且不依赖 Node.js 运行时、不需要账号。
+
+| 能力 | **MCP Tester** | **MCP Inspector**（官方参考工具） | **Postman**（MCP 请求） |
+| --- | --- | --- | --- |
+| 形态 | Windows 桌面应用（MSI / 便携 ZIP），不需要 Node.js 运行时 | 通过 `npx @modelcontextprotocol/inspector` 运行 Web UI、CLI 与 TUI，需要 Node.js | 桌面应用、云端工作区与 CLI |
+| 传输方式 | `stdio`、`Streamable HTTP`、`HTTP + SSE` | `stdio`、`Streamable HTTP`、`HTTP + SSE` | `stdio`、`Streamable HTTP`（可切换到 Legacy 选项） |
+| 协议世代 | 现代 `2026-07-28` + 多个旧版，自动协商或固定版本 | 现代与旧版，按连接协商 | 无状态与旧版，自动检测或切换 Legacy 选项 |
+| OAuth | OAuth 2.1 + PKCE，DCR / CIMD / 预注册客户端，补齐 scope，诊断面板 | 完整 MCP 授权流程，含 DCR、CIMD 与共享 token 存储 | 通过 Postman 认证配置使用 OAuth |
+| 调用与报文查看 | Schema 表单、JSON 编辑器、可取消调用、成对 JSON-RPC 日志、通知与 stdio `stderr` | Tools / Resources / Prompts 页签，协议与网络报文记录 | MCP 请求页签，可加脚本、断言并查看原始 JSON-RPC |
+| 调用历史与重放 | SQLite 历史、筛选、一键重放与 JSON 导出 | — | 保存的请求与集合运行记录 |
+| 回归测试 | 按 Schema、历史或 LLM 提示词生成用例；断言、失败分类、基线对比、覆盖率、契约漂移；HTML / JSON / JUnit / Markdown 报告 | 可用 CLI 写 CI 脚本；无内置套件、基线或漂移检测 | 脚本与 `pm.test` 断言；Collection Runner 与 CLI |
+| 负载测试 | 内置闭环压测：多阶段 VU 阶梯、入口爬坡、p95 / p99、自动中止阈值 | — | — |
+| 账号与数据 | 无账号、无遥测、无云同步；本地 SQLite + 系统凭据库 | 本地运行，无需账号 | Postman 账号与云端工作区 |
+
+> [!NOTE]
+> 对比信息基于各工具截至 2026 年 12 月的官方文档；"—" 表示未在官方文档中找到对应能力。功能变化较快，选型前请以各工具最新文档为准。
 
 ## 快速开始
 
@@ -420,14 +441,11 @@ flowchart LR
 ```bash
 pnpm lint
 pnpm test
-pnpm badges:check
 
 cd src-tauri
 cargo test --features mock-server
 cargo clippy --all-targets
 ```
-
-修改 `package.json` 中的版本号后，运行 `pnpm badges` 同步版本徽章以及中英文 README 中的当前版本说明。
 
 ### 内置 Mock Server
 
@@ -487,8 +505,9 @@ cargo run --features dev-tools --bin probe -- \
 │  └─ tests/                    # MCP 客户端、OAuth 与压测集成测试
 ├─ assets/
 │  ├─ badges/                   # 本地 SVG 徽章（不请求外部图片）
-│  └─ images/                   # README Logo 与截图（screenshots/en-US、screenshots/zh-CN）
+│  └─ images/                   # README 截图
 ├─ LICENSE
+├─ llms.txt                     # 面向 LLM 的概要与链接
 ├─ mcptester.config.example.json
 ├─ package.json
 ├─ README.md
@@ -506,6 +525,38 @@ cargo run --features dev-tools --bin probe -- \
 - 旧版 `HTTP + SSE` 传输仅用于兼容，部分新服务器可能不再支持。
 - 压测采用闭环固定 / 阶梯 VU 模型，不包含 open-loop 恒定速率、预热采样与分布式执行；并发上限只是保护性限制，结果不代表服务端容量承诺。
 - 压测的调用参数取自用例中的固定参数，运行时不会变异参数或替换随机变量。
+
+## 常见问题
+
+**MCP Tester 能替代 MCP Inspector 吗？**
+不能替代，两者定位不同。[MCP Inspector](https://modelcontextprotocol.io/docs/2026-07-28/tools/inspector) 是官方参考工具，适合快速手测与脚本化 CLI 检查；MCP Tester 是桌面应用，面向更长的测试闭环：持久化的服务器配置与调用历史、带基线与契约漂移报告的回归套件，以及内置负载测试。详见[工具对比](#工具对比)，很多开发者会同时保留两者。
+
+**支持哪些操作系统？**
+仅 Windows 10 / 11（x64）。macOS / Linux 的代码路径已存在，但尚未打包验证，见[已知限制](#已知限制)。
+
+**支持哪些 MCP 协议版本和传输方式？**
+现代世代 `2026-07-28`（`server/discover`）与旧世代 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`（`initialize` 握手）；传输支持 `stdio`、`Streamable HTTP` 与遗留 `HTTP + SSE`。默认自动协商（先现代世代，失败再回退到最新旧版），也可按服务器固定版本。详见[协议支持](#协议支持)。
+
+**能连接需要 OAuth 的远程服务器吗？**
+可以。`Streamable HTTP` 服务器支持 OAuth 2.1 授权码 + PKCE，客户端注册支持 DCR、CIMD 或预注册，也支持 `Authorization` 请求头方式；内置 OAuth 诊断、`403 insufficient_scope` 补充授权与 token 刷新 / 撤销。遗留 `HTTP + SSE` 只支持请求头鉴权。
+
+**我的数据会被上传吗？**
+不会。MCP Tester 没有遥测，也不做云同步：服务器配置、调用历史、测试报告与压测记录只保存在本机 SQLite；安装版的敏感值进入系统凭据库。便携版会把 token 等以明文写入可执行文件旁的 `data/mcptester.db`，请勿分发包含真实凭据的便携目录。
+
+**为什么首次运行 Windows 会弹 SmartScreen 提示？**
+当前 MSI 未做代码签名，Windows 首次运行可能提示。请只从 [Releases](../../releases) 下载构建产物，并核对发布页附带的 `SHA256SUMS.txt`。
+
+**可以在 CI 里跑回归测试吗？**
+目前不能直接跑：测试套件、运行记录与报告都在桌面应用内，`probe` CLI 是开发工具，不包含在正式构建中。报告可导出为 HTML、JSON、JUnit XML 或 Markdown 供 CI 使用；如果现在就需要脚本化的 MCP 检查，官方 MCP Inspector CLI 或 Postman CLI 是很好的补充。
+
+**负载测试会不会误伤生产服务器？**
+压测只使用套件中已启用且非破坏性的用例：`write` / `unknown` 用例必须显式授权，`destructive` 用例直接排除，带 `prod` / `production` / `生产` 标签的服务器需要二次确认。并发与时长都有硬上限；错误率、p99、连续传输错误或长时间无进展都会触发自动中止。详见[负载测试](#7-负载测试)。
+
+**界面为什么默认是英文？如何切换中文？**
+界面内置简体中文与 English，可在设置页即时切换。全新安装默认英文，已有数据或旧版设置的安装保持中文，详见[界面语言](#界面语言)。
+
+**MCP Tester 是开源的吗？**
+是，基于 [MIT License](LICENSE) 开源。欢迎在 GitHub 提交 issue 和 Pull Request。
 
 ## Roadmap
 

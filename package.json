@@ -27,8 +27,6 @@
     "test:watch": "vitest",
     "lint": "eslint src",
     "ipc:check": "node scripts/ipc-contract.mjs",
-    "badges": "node scripts/update-badges.mjs",
-    "badges:check": "node scripts/update-badges.mjs --check",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\""
   },
   "dependencies": {
