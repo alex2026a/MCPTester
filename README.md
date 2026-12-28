@@ -14,13 +14,13 @@
 </p>
 
 <p align="center">
-  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" alt="Tauri 2" /></a>
-  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" alt="React 19" /></a>
-  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white" alt="Rust 2024" /></a>
-  <a href="https://modelcontextprotocol.io/"><img src="https://img.shields.io/badge/MCP-2026--07--28-6E56CF" alt="MCP 2026-07-28" /></a>
-  <a href="#requirements"><img src="https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows&logoColor=white" alt="Windows 10/11" /></a>
-  <a href="../../releases"><img src="https://img.shields.io/badge/version-0.8.0-2F6FEB" alt="version 0.8.0" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22C55E" alt="MIT License" /></a>
+  <a href="https://tauri.app/"><img src="assets/badges/tauri.svg" alt="Tauri 2" /></a>
+  <a href="https://react.dev/"><img src="assets/badges/react.svg" alt="React 19" /></a>
+  <a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 2024" /></a>
+  <a href="https://modelcontextprotocol.io/"><img src="assets/badges/mcp.svg" alt="MCP 2026-07-28" /></a>
+  <a href="#requirements"><img src="assets/badges/windows.svg" alt="Windows 10/11" /></a>
+  <a href="../../releases"><img src="assets/badges/version.svg" alt="version 0.8.0" /></a>
+  <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
 </p>
 
 <p align="center">
