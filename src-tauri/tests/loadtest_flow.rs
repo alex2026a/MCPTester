@@ -10,8 +10,8 @@ use std::time::Duration;
 use mcptester_lib::i18n::Locale;
 use mcptester_lib::loadtest::engine::{LoadContext, run};
 use mcptester_lib::loadtest::models::{
-    LoadCaseSnapshot, LoadOperation, LoadProfile, LoadRunControl, LoadRunStatus, LoadSessionMode,
-    LoadStage,
+    LoadCaseSnapshot, LoadOperation, LoadProfile, LoadRunControl, LoadRunStatus, LoadScenario,
+    LoadSessionMode, LoadStage,
 };
 use mcptester_lib::loadtest::session::LoadSessionFactory;
 use mcptester_lib::mcp::models::{
@@ -130,6 +130,7 @@ fn profile(mode: LoadSessionMode, vus: u32, secs: u64, think_ms: u64) -> LoadPro
         abort_error_rate: Some(0.5),
         abort_p99_ms: None,
         seed: 7,
+        scenarios: Vec::new(),
     }
 }
 
@@ -184,7 +185,11 @@ async fn stdio_ramp_reaches_intermediate_targets() {
     p.stages[0].ramp_secs = 3;
     let outcome = run_load(config, p, vec![echo_operation(), add_operation()]).await;
     assert_eq!(outcome.status, LoadRunStatus::Completed);
-    let targets: Vec<u32> = outcome.series.iter().map(|point| point.target_vus).collect();
+    let targets: Vec<u32> = outcome
+        .series
+        .iter()
+        .map(|point| point.target_vus)
+        .collect();
     assert!(
         targets.iter().any(|value| *value > 0 && *value < 4),
         "应观察到 0→4 的中间目标：{targets:?}"
@@ -237,6 +242,37 @@ async fn cancel_records_stop_time_not_drain_time() {
     assert!(
         (500..3000).contains(&last_at),
         "最终点应在取消时刻，而不是 drain 后：{last_at}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn stdio_scenario_runs_full_flow_and_counts_tps() {
+    let config = stdio_config(&["--transport", "stdio", "--era", "both"]);
+    let mut p = profile(LoadSessionMode::PerVu, 1, 5, 0);
+    p.scenarios = vec![LoadScenario {
+        id: "s1".to_string(),
+        name: "flow".to_string(),
+        weight: 1,
+        steps: vec!["c1".to_string(), "c2".to_string()],
+    }];
+    let outcome = run_load(config, p, vec![echo_operation(), add_operation()]).await;
+    assert_eq!(outcome.status, LoadRunStatus::Completed);
+    assert!(
+        outcome.summary.scenario_total > 0,
+        "应完成至少一轮场景：{:?}",
+        outcome.summary
+    );
+    assert!(outcome.summary.tps > 0.0);
+    assert_eq!(outcome.summary.scenarios.len(), 1);
+    assert_eq!(outcome.summary.scenarios[0].steps, 2);
+    // stop 时刻会冻结指标；最后一个场景可能只执行了部分步骤，
+    // 因此调用总数应不少于“完整场景数 × 2”。
+    assert!(
+        outcome.summary.total >= outcome.summary.scenario_total * 2,
+        "完整场景至少贡献两步调用：total={}, scenarios={}",
+        outcome.summary.total,
+        outcome.summary.scenario_total
     );
 }
 
@@ -415,16 +451,10 @@ async fn quiet_session_does_not_capture_wire() {
     );
     let handle = factory.connect(0).await.expect("连接失败");
     assert!(!handle.wire().enabled());
-    let record = handle
-        .call_tool("echo", json!({ "text": "quiet" }))
-        .await;
-    assert_eq!(
-        record.status,
-        mcptester_lib::mcp::models::CallStatus::Ok
-    );
+    let record = handle.call_tool("echo", json!({ "text": "quiet" })).await;
+    assert_eq!(record.status, mcptester_lib::mcp::models::CallStatus::Ok);
     assert_eq!(handle.wire().pending_len(), 0);
     assert_eq!(handle.wire().capture_count(), 0);
     assert!(handle.wire().buffer().is_empty());
     handle.disconnect().await;
 }
-

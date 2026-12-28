@@ -58,7 +58,7 @@ describe("toErrorInfo", () => {
       message: "请求头「Authorization」当前为掩码（由旧版本编辑保存遗留），无法用于连接。",
     });
     expect(info.title).toBe("凭据需要重新填写");
-    expect(info.hint).toContain("清空对应敏感值输入框");
+    expect(info.hint).toContain("填写真实值");
   });
 });
 

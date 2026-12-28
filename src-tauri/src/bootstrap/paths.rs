@@ -61,7 +61,10 @@ pub fn resolve(
         std::fs::create_dir_all(&data_dir).map_err(|e| {
             anyhow::anyhow!(crate::i18n::ta(
                 "startup.data_dir_unavailable",
-                &[("path", data_dir.display().to_string()), ("error", e.to_string())],
+                &[
+                    ("path", data_dir.display().to_string()),
+                    ("error", e.to_string())
+                ],
             ))
         })?;
         let log_dir = data_dir.join("logs");

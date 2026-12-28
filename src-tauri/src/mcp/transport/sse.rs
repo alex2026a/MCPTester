@@ -54,27 +54,35 @@ pub fn build_sse(
         };
         let name = reqwest::header::HeaderName::from_bytes(kv.key.as_bytes()).map_err(|e| {
             McpError::Config {
-                message: i18n::ta("transport.http_header_invalid", &[("key", kv.key.clone()), ("error", e.to_string())]),
+                message: i18n::ta(
+                    "transport.http_header_invalid",
+                    &[("key", kv.key.clone()), ("error", e.to_string())],
+                ),
             }
         })?;
 
         // v0.1.1：与 Streamable HTTP 统一归一化（完整 Bearer / 纯 token / 其他 scheme 均可）
         if name == reqwest::header::AUTHORIZATION {
             if let Some(normalized) = super::normalize_authorization(value) {
-                let v =
-                    reqwest::header::HeaderValue::from_str(&normalized.header_value()).map_err(
-                        |e| McpError::Config {
-                            message: i18n::ta("transport.authorization_invalid", &[("error", e.to_string())]),
-                        },
-                    )?;
+                let v = reqwest::header::HeaderValue::from_str(&normalized.header_value())
+                    .map_err(|e| McpError::Config {
+                        message: i18n::ta(
+                            "transport.authorization_invalid",
+                            &[("error", e.to_string())],
+                        ),
+                    })?;
                 headers.insert(name, v);
             }
             continue;
         }
 
-        let value = reqwest::header::HeaderValue::from_str(value).map_err(|e| McpError::Config {
-            message: i18n::ta("transport.header_value_invalid", &[("key", kv.key.clone()), ("error", e.to_string())]),
-        })?;
+        let value =
+            reqwest::header::HeaderValue::from_str(value).map_err(|e| McpError::Config {
+                message: i18n::ta(
+                    "transport.header_value_invalid",
+                    &[("key", kv.key.clone()), ("error", e.to_string())],
+                ),
+            })?;
         headers.insert(name, value);
     }
 

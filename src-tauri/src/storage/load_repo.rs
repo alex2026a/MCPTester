@@ -1,8 +1,8 @@
 //! 压测运行仓储（v0.7.0）。
 
+use crate::i18n;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
-use crate::i18n;
 
 use crate::loadtest::models::{
     LoadErrorSample, LoadRun, LoadRunStatus, LoadRunSummary, LoadSeriesPoint, LoadSummary,
@@ -127,11 +127,12 @@ pub fn get_run(conn: &Connection, id: &str) -> anyhow::Result<Option<LoadRun>> {
         suite_id,
         suite_name,
         profile_name,
-        status: LoadRunStatus::parse(&status)
-            .ok_or_else(|| anyhow::anyhow!(i18n::ta(
+        status: LoadRunStatus::parse(&status).ok_or_else(|| {
+            anyhow::anyhow!(i18n::ta(
                 "load_repo.unknown_status",
                 &[("status", status.clone())],
-            )))?,
+            ))
+        })?,
         stop_reason,
         profile: parse_json(&profile_json, &i18n::t("load_repo.profile_label"))?,
         operations: parse_json(&operations_json, &i18n::t("load_repo.operations_label"))?,
@@ -204,15 +205,18 @@ pub fn list_runs(
             suite_id,
             suite_name,
             profile_name,
-            status: LoadRunStatus::parse(&status)
-                .ok_or_else(|| anyhow::anyhow!(i18n::ta(
-                "load_repo.unknown_status",
-                &[("status", status.clone())],
-            )))?,
+            status: LoadRunStatus::parse(&status).ok_or_else(|| {
+                anyhow::anyhow!(i18n::ta(
+                    "load_repo.unknown_status",
+                    &[("status", status.clone())],
+                ))
+            })?,
             stop_reason,
             total: summary.total,
             success_rate: summary.success_rate,
             rps: summary.rps,
+            tps: summary.tps,
+            scenario_total: summary.scenario_total,
             p95_ms: summary.p95_ms,
             p99_ms: summary.p99_ms,
             duration_ms: summary.duration_ms,
@@ -279,11 +283,11 @@ fn parse_json<T: serde::de::DeserializeOwned>(text: &str, label: &str) -> anyhow
 fn parse_time(value: &str) -> anyhow::Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(value)
         .map_err(|error| {
-        anyhow::anyhow!(i18n::ta(
-            "load_repo.time_invalid",
-            &[("error", error.to_string())],
-        ))
-    })?
+            anyhow::anyhow!(i18n::ta(
+                "load_repo.time_invalid",
+                &[("error", error.to_string())],
+            ))
+        })?
         .with_timezone(&Utc))
 }
 
@@ -299,8 +303,7 @@ mod tests {
 
     fn temp_db() -> (tempfile::TempDir, Connection) {
         let dir = tempfile::tempdir().expect("临时目录创建失败");
-        let mut conn =
-            Connection::open(dir.path().join("test.db")).expect("数据库打开失败");
+        let mut conn = Connection::open(dir.path().join("test.db")).expect("数据库打开失败");
         crate::storage::migrations::run(&mut conn).expect("迁移失败");
         (dir, conn)
     }
@@ -331,6 +334,7 @@ mod tests {
                     case_id: "c1".to_string(),
                     weight: 1,
                 }],
+                scenarios: Vec::new(),
                 allow_write: false,
                 allow_unknown: false,
                 abort_error_rate: Some(0.2),
@@ -434,7 +438,9 @@ mod tests {
         let (_dir, conn) = temp_db();
         insert_run(&conn, &sample_run("run-old", LoadRunStatus::Running)).expect("插入失败");
         assert_eq!(recover_interrupted_runs(&conn).expect("回收失败"), 1);
-        let run = get_run(&conn, "run-old").expect("读取失败").expect("不存在");
+        let run = get_run(&conn, "run-old")
+            .expect("读取失败")
+            .expect("不存在");
         assert_eq!(run.status, LoadRunStatus::Interrupted);
         assert_eq!(cleanup_runs(&conn, 0, 0).expect("清理失败"), 1);
         assert!(get_run(&conn, "run-old").expect("读取失败").is_none());

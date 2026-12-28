@@ -10,6 +10,7 @@ import {
 import {
   buildArgumentsSkeleton,
   buildOptionalArgumentsSkeleton,
+  isCompactField,
   isFieldRequired,
   isEmptyValue,
   mergeMissingFields,
@@ -18,6 +19,7 @@ import {
   simpleControlType,
   skeletonForField,
   validateAgainstSchema,
+  type FormLayout,
   type SchemaObject,
 } from "../lib/schema";
 import { translate, useT } from "../i18n";
@@ -25,8 +27,10 @@ import { toolHeaderParams } from "../lib/headerParams";
 import { isSensitiveKey } from "../lib/sensitive";
 import { usePreferenceStore } from "../stores/preferences";
 import { writeClipboardText } from "../lib/clipboard";
+import { historySuggestions } from "../lib/paramHistory";
 import type { DraftPatch } from "../stores/drafts";
 import { JsonEditor } from "./JsonEditor";
+import { ParamHistoryInput } from "./ParamHistoryInput";
 
 export type SchemaValidation = {
   /** 当前表单/JSON 文本对应的参数 */
@@ -110,6 +114,13 @@ function missingClass(missing: boolean): string {
   return missing ? "border-red-300 bg-red-50/40" : "border-slate-200";
 }
 
+/** 工具栏开关按钮样式 */
+function toggleButtonClass(active: boolean): string {
+  return active
+    ? "rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-xs text-sky-700"
+    : "rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-500 hover:bg-slate-50";
+}
+
 /** 速查面板展示 Schema 值：对象/数组用 JSON，避免 [object Object] */
 function formatSchemaValue(value: unknown): string {
   if (typeof value === "string") return value;
@@ -135,6 +146,9 @@ export function SchemaForm({
   onDraftChange,
   maskSensitive = false,
   showHeaderParams = false,
+  fieldHistory,
+  layout = "single",
+  onLayoutChange,
   ref,
 }: {
   schema: unknown;
@@ -153,6 +167,12 @@ export function SchemaForm({
   maskSensitive?: boolean;
   /** 显示 MCP 2026-07-28 x-mcp-header 参数徽标；由调用方按传输/协议 gate */
   showHeaderParams?: boolean;
+  /** 接口页字段级历史值建议；不传则不启用（如交互输入对话框） */
+  fieldHistory?: Record<string, readonly string[]>;
+  /** 参数布局：默认单列；double 时短字段两列并排，长字段整行 */
+  layout?: FormLayout;
+  /** 提供时在工具栏显示双列快捷开关；点击上报目标布局，由调用方持久化 */
+  onLayoutChange?: (layout: FormLayout) => void;
   ref?: Ref<SchemaFormHandle>;
 }) {
   const { t } = useT();
@@ -536,15 +556,24 @@ export function SchemaForm({
             <button
               type="button"
               aria-pressed={requiredFirst}
-              className={
-                requiredFirst
-                  ? "rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-xs text-sky-700"
-                  : "rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-500 hover:bg-slate-50"
-              }
+              className={toggleButtonClass(requiredFirst)}
               title={t("schemaForm.requiredFirstTitle")}
               onClick={() => setRequiredFirst(!requiredFirst)}
             >
               {t("schemaForm.requiredFirst")}
+            </button>
+          ) : null}
+          {!jsonMode && fields.length > 0 && onLayoutChange ? (
+            <button
+              type="button"
+              aria-pressed={layout === "double"}
+              className={toggleButtonClass(layout === "double")}
+              title={t("schemaForm.compactLayoutTitle")}
+              onClick={() =>
+                onLayoutChange(layout === "double" ? "single" : "double")
+              }
+            >
+              {t("schemaForm.compactLayout")}
             </button>
           ) : null}
           {jsonMode ? (
@@ -817,166 +846,193 @@ export function SchemaForm({
       ) : fields.length === 0 ? (
         <div className="text-xs text-slate-400">{t("schemaForm.noArgs")}</div>
       ) : (
-        orderedFields.map(([key, field]) => {
-          const required = isFieldRequired(root, key, field);
-          const control = simpleControlType(field);
-          const current = values[key];
-          const missing = required && isEmptyValue(current);
-          const showMissing = missing && (submitted || touched.has(key));
-          const nestedRequired = requiredKeysOf(field);
-          const itemRequired =
-            field.type === "array" ? requiredKeysOf(field.items) : [];
-          return (
-            <div key={key} className="space-y-1">
-              <label className="flex flex-wrap items-center gap-1 text-xs text-slate-600">
-                {required ? (
-                  <span className="text-red-500" aria-hidden="true">
-                    *
-                  </span>
-                ) : null}
-                <span
+        <div className="param-form-fields">
+          <div
+            className={
+              layout === "double"
+                ? "param-form-grid param-form-grid--double"
+                : "param-form-grid"
+            }
+          >
+            {orderedFields.map(([key, field]) => {
+              const required = isFieldRequired(root, key, field);
+              const control = simpleControlType(field);
+              const current = values[key];
+              const missing = required && isEmptyValue(current);
+              const showMissing = missing && (submitted || touched.has(key));
+              const nestedRequired = requiredKeysOf(field);
+              const itemRequired =
+                field.type === "array" ? requiredKeysOf(field.items) : [];
+              return (
+                <div
+                  key={key}
                   className={
-                    required ? "font-medium text-slate-800" : undefined
+                    layout === "double" && !isCompactField(field)
+                      ? "space-y-1 param-form-field--wide"
+                      : "space-y-1"
                   }
                 >
-                  {key}
-                </span>
-                {required ? (
-                  <span className="rounded bg-red-50 px-1 py-0.5 text-[10px] font-medium text-red-600">
-                    {t("schemaForm.required")}
-                  </span>
-                ) : null}
-                <span className="text-slate-400">{field.type ?? ""}</span>
-                {headerParams.has(key) ? (
-                  <span
-                    className="rounded bg-sky-50 px-1 py-0.5 text-[10px] font-medium text-sky-700"
-                    title={t("schemaForm.httpHeaderTitle", {
-                      header: headerParams.get(key) ?? "",
-                    })}
-                  >
-                    {t("schemaForm.httpHeader")}
-                  </span>
-                ) : null}
-              </label>
-              {field.description ? (
-                <div className="text-xs text-slate-400">
-                  {field.description}
+                  <label className="flex flex-wrap items-center gap-1 text-xs text-slate-600">
+                    {required ? (
+                      <span className="text-red-500" aria-hidden="true">
+                        *
+                      </span>
+                    ) : null}
+                    <span
+                      className={
+                        required ? "font-medium text-slate-800" : undefined
+                      }
+                    >
+                      {key}
+                    </span>
+                    {required ? (
+                      <span className="rounded bg-red-50 px-1 py-0.5 text-[10px] font-medium text-red-600">
+                        {t("schemaForm.required")}
+                      </span>
+                    ) : null}
+                    <span className="text-slate-400">{field.type ?? ""}</span>
+                    {headerParams.has(key) ? (
+                      <span
+                        className="rounded bg-sky-50 px-1 py-0.5 text-[10px] font-medium text-sky-700"
+                        title={t("schemaForm.httpHeaderTitle", {
+                          header: headerParams.get(key) ?? "",
+                        })}
+                      >
+                        {t("schemaForm.httpHeader")}
+                      </span>
+                    ) : null}
+                  </label>
+                  {field.description ? (
+                    <div className="text-xs text-slate-400">
+                      {field.description}
+                    </div>
+                  ) : null}
+                  {nestedRequired.length > 0 ? (
+                    <div className="text-[11px] text-red-500">
+                      {t("schemaForm.nestedRequired", {
+                        names: nestedRequired.join(t("common.listSeparator")),
+                      })}
+                    </div>
+                  ) : null}
+                  {itemRequired.length > 0 ? (
+                    <div className="text-[11px] text-red-500">
+                      {t("schemaForm.itemRequired", {
+                        names: itemRequired.join(t("common.listSeparator")),
+                      })}
+                    </div>
+                  ) : null}
+                  {control === "boolean" ? (
+                    <span
+                      className={
+                        showMissing
+                          ? "inline-flex rounded border border-red-300 p-0.5"
+                          : "inline-flex"
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={key}
+                        aria-required={required || undefined}
+                        aria-invalid={showMissing || undefined}
+                        checked={current === true}
+                        onChange={(e) => update(key, e.target.checked)}
+                        onBlur={() => touch(key)}
+                      />
+                    </span>
+                  ) : control === "enum" ? (
+                    <select
+                      aria-label={key}
+                      aria-required={required || undefined}
+                      aria-invalid={showMissing || undefined}
+                      className={`w-full rounded border px-2 py-1 text-sm ${missingClass(showMissing)}`}
+                      value={typeof current === "string" ? current : ""}
+                      onChange={(e) => update(key, e.target.value)}
+                      onBlur={() => touch(key)}
+                    >
+                      <option value="">
+                        {t("schemaForm.selectPlaceholder")}
+                      </option>
+                      {(field.enum ?? []).map((option) => (
+                        <option key={String(option)} value={String(option)}>
+                          {String(option)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : control === "number" ? (
+                    <ParamHistoryInput
+                      type="number"
+                      kind="number"
+                      ariaLabel={key}
+                      ariaRequired={required || undefined}
+                      ariaInvalid={showMissing || undefined}
+                      className={`w-full rounded border px-2 py-1 text-sm ${missingClass(showMissing)}`}
+                      value={typeof current === "number" ? String(current) : ""}
+                      onChange={(next) =>
+                        update(key, next === "" ? undefined : Number(next))
+                      }
+                      onBlur={() => touch(key)}
+                      suggestions={historySuggestions(
+                        fieldHistory,
+                        key,
+                        "number",
+                      )}
+                    />
+                  ) : control === "string" ? (
+                    <ParamHistoryInput
+                      type={
+                        maskSensitive && isSensitiveKey(key)
+                          ? "password"
+                          : "text"
+                      }
+                      autoComplete={
+                        maskSensitive && isSensitiveKey(key) ? "off" : undefined
+                      }
+                      ariaLabel={key}
+                      ariaRequired={required || undefined}
+                      ariaInvalid={showMissing || undefined}
+                      className={`w-full rounded border px-2 py-1 text-sm ${missingClass(showMissing)}`}
+                      value={typeof current === "string" ? current : ""}
+                      onChange={(next) => update(key, next)}
+                      onBlur={() => touch(key)}
+                      suggestions={historySuggestions(
+                        fieldHistory,
+                        key,
+                        "string",
+                      )}
+                    />
+                  ) : (
+                    <textarea
+                      aria-label={key}
+                      aria-required={required || undefined}
+                      aria-invalid={showMissing || undefined}
+                      placeholder={t("schemaForm.complexPlaceholder")}
+                      className={`h-20 w-full rounded border p-2 font-mono text-xs ${missingClass(showMissing)}`}
+                      value={
+                        typeof current === "string"
+                          ? current
+                          : JSON.stringify(current ?? "")
+                      }
+                      onChange={(e) => {
+                        try {
+                          update(key, JSON.parse(e.target.value));
+                        } catch {
+                          // 输入过程中允许非 JSON 文本，提交前由校验兜底
+                          update(key, e.target.value);
+                        }
+                      }}
+                      onBlur={() => touch(key)}
+                    />
+                  )}
+                  {missing && touched.has(key) && !submitted ? (
+                    <div className="text-[11px] text-red-500">
+                      {t("schemaForm.missingField")}
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-              {nestedRequired.length > 0 ? (
-                <div className="text-[11px] text-red-500">
-                  {t("schemaForm.nestedRequired", {
-                    names: nestedRequired.join(t("common.listSeparator")),
-                  })}
-                </div>
-              ) : null}
-              {itemRequired.length > 0 ? (
-                <div className="text-[11px] text-red-500">
-                  {t("schemaForm.itemRequired", {
-                    names: itemRequired.join(t("common.listSeparator")),
-                  })}
-                </div>
-              ) : null}
-              {control === "boolean" ? (
-                <span
-                  className={
-                    showMissing
-                      ? "inline-flex rounded border border-red-300 p-0.5"
-                      : "inline-flex"
-                  }
-                >
-                  <input
-                    type="checkbox"
-                    aria-label={key}
-                    aria-required={required || undefined}
-                    aria-invalid={showMissing || undefined}
-                    checked={current === true}
-                    onChange={(e) => update(key, e.target.checked)}
-                    onBlur={() => touch(key)}
-                  />
-                </span>
-              ) : control === "enum" ? (
-                <select
-                  aria-label={key}
-                  aria-required={required || undefined}
-                  aria-invalid={showMissing || undefined}
-                  className={`w-full rounded border px-2 py-1 text-sm ${missingClass(showMissing)}`}
-                  value={typeof current === "string" ? current : ""}
-                  onChange={(e) => update(key, e.target.value)}
-                  onBlur={() => touch(key)}
-                >
-                  <option value="">{t("schemaForm.selectPlaceholder")}</option>
-                  {(field.enum ?? []).map((option) => (
-                    <option key={String(option)} value={String(option)}>
-                      {String(option)}
-                    </option>
-                  ))}
-                </select>
-              ) : control === "number" ? (
-                <input
-                  type="number"
-                  aria-label={key}
-                  aria-required={required || undefined}
-                  aria-invalid={showMissing || undefined}
-                  className={`w-full rounded border px-2 py-1 text-sm ${missingClass(showMissing)}`}
-                  value={typeof current === "number" ? current : ""}
-                  onChange={(e) =>
-                    update(
-                      key,
-                      e.target.value === ""
-                        ? undefined
-                        : Number(e.target.value),
-                    )
-                  }
-                  onBlur={() => touch(key)}
-                />
-              ) : control === "string" ? (
-                <input
-                  type={
-                    maskSensitive && isSensitiveKey(key) ? "password" : "text"
-                  }
-                  autoComplete={
-                    maskSensitive && isSensitiveKey(key) ? "off" : undefined
-                  }
-                  aria-label={key}
-                  aria-required={required || undefined}
-                  aria-invalid={showMissing || undefined}
-                  className={`w-full rounded border px-2 py-1 text-sm ${missingClass(showMissing)}`}
-                  value={typeof current === "string" ? current : ""}
-                  onChange={(e) => update(key, e.target.value)}
-                  onBlur={() => touch(key)}
-                />
-              ) : (
-                <textarea
-                  aria-label={key}
-                  aria-required={required || undefined}
-                  aria-invalid={showMissing || undefined}
-                  placeholder={t("schemaForm.complexPlaceholder")}
-                  className={`h-20 w-full rounded border p-2 font-mono text-xs ${missingClass(showMissing)}`}
-                  value={
-                    typeof current === "string"
-                      ? current
-                      : JSON.stringify(current ?? "")
-                  }
-                  onChange={(e) => {
-                    try {
-                      update(key, JSON.parse(e.target.value));
-                    } catch {
-                      // 输入过程中允许非 JSON 文本，提交前由校验兜底
-                      update(key, e.target.value);
-                    }
-                  }}
-                  onBlur={() => touch(key)}
-                />
-              )}
-              {missing && touched.has(key) && !submitted ? (
-                <div className="text-[11px] text-red-500">
-                  {t("schemaForm.missingField")}
-                </div>
-              ) : null}
-            </div>
-          );
-        })
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {submitted || (jsonMode && jsonTouched && jsonError) ? (

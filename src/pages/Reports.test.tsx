@@ -366,4 +366,44 @@ describe("Reports 页面", () => {
     expect(screen.queryByText("没有符合筛选的用例。")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
+
+  it("展示停止原因与服务器不可用跳过原因", async () => {
+    const skippedCase: TestRunCaseSummary = {
+      ...failedCase,
+      id: "rc-3",
+      case_name: "用例 C",
+      status: "skipped",
+      failure_kind: null,
+      skip_reason: "server_unhealthy",
+      message: "跳过：server_unhealthy",
+    };
+    const base = invokeMock.getMockImplementation() as
+      | ((cmd: string, args?: unknown) => unknown)
+      | undefined;
+    invokeMock.mockImplementation(((cmd: string, args?: unknown) => {
+      if (cmd === "get_test_run") {
+        return Promise.resolve({
+          run: { ...fullRun, stop_reason: "server_unhealthy" },
+          coverage,
+        });
+      }
+      if (cmd === "list_test_run_cases") {
+        return Promise.resolve({
+          items: [failedCase, skippedCase],
+          total: 2,
+          offset: 0,
+          limit: 500,
+        });
+      }
+      return base?.(cmd, args);
+    }) as never);
+
+    renderReports();
+    expect(
+      await screen.findByText("停止原因：服务器不可用"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/跳过原因：服务器不可用，已跳过/),
+    ).toBeInTheDocument();
+  });
 });

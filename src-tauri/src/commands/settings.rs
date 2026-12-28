@@ -32,6 +32,8 @@ pub async fn update_settings(
             let mut next = settings;
             next.locale = current.locale;
             next.explorer_recent_limit = next.explorer_recent_limit.min(50);
+            next.param_form_layout =
+                settings_repo::normalize_param_form_layout(&next.param_form_layout);
             settings_repo::update(conn, &next)?;
             Ok(next)
         })
@@ -41,13 +43,9 @@ pub async fn update_settings(
 
 /// 切换界面语言：严格校验并持久化，返回落库后的设置。
 #[tauri::command]
-pub async fn set_locale(
-    state: State<'_, AppState>,
-    locale: String,
-) -> Result<Settings, String> {
-    let parsed = i18n::parse_locale_strict(&locale).ok_or_else(|| {
-        i18n::ta("settings.invalid_locale", &[("locale", locale.clone())])
-    })?;
+pub async fn set_locale(state: State<'_, AppState>, locale: String) -> Result<Settings, String> {
+    let parsed = i18n::parse_locale_strict(&locale)
+        .ok_or_else(|| i18n::ta("settings.invalid_locale", &[("locale", locale.clone())]))?;
     let saved = state
         .db
         .with_write_blocking(move |conn| {

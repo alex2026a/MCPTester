@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -343,7 +343,9 @@ describe("压测页面", () => {
     expect(await screen.findByText("未连接")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "新建压测" })).toBeDisabled();
 
-    await userEvent.click(screen.getByRole("button", { name: "连接" }));
+    await userEvent.click(
+      within(screen.getByRole("status")).getByRole("button", { name: "连接" }),
+    );
 
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("connect_server", {
@@ -358,7 +360,7 @@ describe("压测页面", () => {
     expect(
       (await screen.findAllByText("回归套件 压测")).length,
     ).toBeGreaterThan(0);
-    expect(await screen.findByText("按操作拆分")).toBeInTheDocument();
+    expect(await screen.findByText("按调用拆分")).toBeInTheDocument();
     expect(screen.getByText("echo · 正向基线")).toBeInTheDocument();
   });
 
@@ -569,8 +571,11 @@ describe("压测页面", () => {
         },
       });
     });
-    expect(await screen.findByText("20.0")).toBeInTheDocument();
-    expect(await screen.findByText("99")).toBeInTheDocument();
+    expect((await screen.findAllByText("20.0")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("TPS")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("调用/s")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("目标 VU")).toBeInTheDocument();
+    expect((await screen.findAllByText("活动 VU")).length).toBeGreaterThan(1);
     expect(await screen.findByText(/boom/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "停止" }));
     await waitFor(() =>

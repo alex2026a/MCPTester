@@ -2,6 +2,7 @@
 //!
 //! P0 不依赖 DB/Tauri；事件通过可选的 `LoadEventSink` 回调输出。
 
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,11 +24,11 @@ use crate::testing::models::TestMethod;
 use super::metrics::{LoadMetrics, RollingStats, should_abort};
 use super::models::{
     LoadCallStatus, LoadCaseSnapshot, LoadErrorSample, LoadProfile, LoadRunControl, LoadRunStatus,
-    LoadSeriesPoint, LoadSummary, LoadTick, MAX_SERIES_POINTS,
+    LoadScenarioRuntime, LoadSeriesPoint, LoadSummary, LoadTick, MAX_SERIES_POINTS,
 };
 use super::schedule::{build_schedule, target_at, total_duration_ms};
 use super::session::LoadSessionFactory;
-use super::validate::pick_operation;
+use super::validate::{pick_operation, pick_scenario};
 
 /// 事件出口：P0 不依赖 Tauri；P1 用 AppHandle 包一层。
 pub type LoadEventSink = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
@@ -62,6 +63,8 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
     let started_at = Utc::now();
     let started = Instant::now();
     let metrics = Arc::new(LoadMetrics::new());
+    let scenarios = Arc::new(build_scenarios(&context.profile, &context.operations));
+    metrics.set_scenario_mode(!scenarios.is_empty());
     let active_vus = Arc::new(AtomicU32::new(0));
     let connect_failures = Arc::new(AtomicU64::new(0));
     let sessions: Arc<Mutex<Vec<Arc<ConnectionHandle>>>> = Arc::new(Mutex::new(Vec::new()));
@@ -127,6 +130,7 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
             shared.clone(),
             context.profile.clone(),
             context.operations.clone(),
+            Arc::clone(&scenarios),
             Arc::clone(&metrics),
             Arc::clone(&active_vus),
             target_rx.clone(),
@@ -211,12 +215,7 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
         Err(_) => Vec::new(),
     };
     series.retain(|point| point.at_ms < stop_elapsed_ms);
-    let (final_point, _) = metrics.snapshot(
-        stop_target,
-        stop_active,
-        stop_stage,
-        stop_elapsed_ms,
-    );
+    let (final_point, _) = metrics.snapshot(stop_target, stop_active, stop_stage, stop_elapsed_ms);
     if series.len() >= MAX_SERIES_POINTS {
         series.pop();
     }
@@ -246,9 +245,8 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
         None if summary.total == 0 && summary.connect_failures > 0 => LoadRunStatus::Failed,
         None => LoadRunStatus::Completed,
     };
-    let stop_reason = reason.or_else(|| {
-        (status == LoadRunStatus::Failed).then(|| "connect_failed".to_string())
-    });
+    let stop_reason =
+        reason.or_else(|| (status == LoadRunStatus::Failed).then(|| "connect_failed".to_string()));
 
     let finished_at = Utc::now();
 
@@ -263,6 +261,40 @@ pub async fn run(context: LoadContext, control: Arc<LoadRunControl>) -> LoadOutc
     }
 }
 
+/// 把 profile 的场景定义解析成运行期快照；缺失步骤由 prepare 阶段拦截。
+pub fn build_scenarios(
+    profile: &LoadProfile,
+    operations: &[LoadCaseSnapshot],
+) -> Vec<LoadScenarioRuntime> {
+    if profile.scenarios.is_empty() {
+        return Vec::new();
+    }
+    let case_ids: HashSet<&str> = operations
+        .iter()
+        .map(|operation| operation.case_id.as_str())
+        .collect();
+    profile
+        .scenarios
+        .iter()
+        .filter_map(|scenario| {
+            if scenario.steps.is_empty()
+                || scenario
+                    .steps
+                    .iter()
+                    .any(|case_id| !case_ids.contains(case_id.as_str()))
+            {
+                return None;
+            }
+            Some(LoadScenarioRuntime {
+                id: scenario.id.clone(),
+                name: scenario.name.clone(),
+                weight: scenario.weight,
+                steps: scenario.steps.clone(),
+            })
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_worker(
     index: u32,
@@ -270,6 +302,7 @@ async fn run_worker(
     shared: Option<Arc<ConnectionHandle>>,
     profile: LoadProfile,
     operations: Vec<LoadCaseSnapshot>,
+    scenarios: Arc<Vec<LoadScenarioRuntime>>,
     metrics: Arc<LoadMetrics>,
     active_vus: Arc<AtomicU32>,
     mut target_rx: watch::Receiver<u32>,
@@ -284,6 +317,10 @@ async fn run_worker(
     let mut active = false;
     let mut rng = Rng::new(profile.seed ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     let mut connect_error_count = 0u32;
+    let operation_by_id: HashMap<&str, &LoadCaseSnapshot> = operations
+        .iter()
+        .map(|operation| (operation.case_id.as_str(), operation))
+        .collect();
 
     loop {
         if control.is_canceled() || *stop_rx.borrow() {
@@ -340,23 +377,75 @@ async fn run_worker(
         let Some(handle) = session.as_ref() else {
             continue;
         };
-        let operation_index = pick_operation(&operations, rng.next());
-        let operation = &operations[operation_index];
-        metrics.begin_call();
-        let record = call_operation(handle, operation, &profile).await;
-        metrics.end_call();
 
-        let status = classify(&record, control.is_canceled());
-        let message = record.error.as_ref().map(ToString::to_string);
-        metrics.record(
-            operation,
-            status,
-            record.duration_ms,
-            record.size_bytes,
-            message,
-            started.elapsed().as_millis() as u64,
-        );
-        drop(record);
+        if scenarios.is_empty() {
+            // 单调用模式：一轮迭代执行一个操作。
+            let operation_index = pick_operation(&operations, rng.next());
+            let operation = &operations[operation_index];
+            metrics.begin_call();
+            let record = call_operation(handle, operation, &profile).await;
+            metrics.end_call();
+
+            let status = classify(&record, control.is_canceled());
+            let message = record.error.as_ref().map(ToString::to_string);
+            metrics.record(
+                operation,
+                status,
+                record.duration_ms,
+                record.size_bytes,
+                message,
+                None,
+                started.elapsed().as_millis() as u64,
+            );
+            drop(record);
+        } else {
+            // 复合场景模式：一轮迭代按顺序执行一个场景的全部步骤。
+            // 单步失败后继续后续步骤，场景整体记为失败；取消则中止剩余步骤。
+            let scenario_index = pick_scenario(&scenarios, rng.next());
+            let scenario = &scenarios[scenario_index];
+            let scenario_started = Instant::now();
+            let mut scenario_ok = true;
+            let mut canceled = false;
+            for step_id in &scenario.steps {
+                if control.is_canceled() || *stop_rx.borrow() {
+                    canceled = true;
+                    break;
+                }
+                let Some(step) = operation_by_id.get(step_id.as_str()).copied() else {
+                    continue;
+                };
+                metrics.begin_call();
+                let record = call_operation(handle, step, &profile).await;
+                metrics.end_call();
+
+                let status = classify(&record, control.is_canceled());
+                let message = record.error.as_ref().map(ToString::to_string);
+                metrics.record(
+                    step,
+                    status,
+                    record.duration_ms,
+                    record.size_bytes,
+                    message,
+                    Some(scenario.name.as_str()),
+                    started.elapsed().as_millis() as u64,
+                );
+                drop(record);
+                if status == LoadCallStatus::Canceled || control.is_canceled() || *stop_rx.borrow()
+                {
+                    canceled = true;
+                    break;
+                }
+                if status.is_error() {
+                    scenario_ok = false;
+                }
+            }
+            metrics.record_scenario(
+                scenario,
+                scenario_started.elapsed().as_millis() as u64,
+                scenario_ok,
+                canceled,
+            );
+        }
 
         let think_ms = if profile.think_time_max_ms > profile.think_time_min_ms {
             profile.think_time_min_ms
@@ -377,9 +466,7 @@ async fn run_worker(
         active_vus.fetch_sub(1, Ordering::Relaxed);
     }
     // shared 会话由协调器统一断开；per_vu worker 只释放自己的。
-    if !is_shared
-        && let Some(handle) = session.take()
-    {
+    if !is_shared && let Some(handle) = session.take() {
         handle.disconnect().await;
     }
 }
@@ -438,11 +525,7 @@ async fn disconnect_all(sessions: &Arc<Mutex<Vec<Arc<ConnectionHandle>>>>) {
     let futures = handles.into_iter().map(|handle| async move {
         handle.disconnect().await;
     });
-    let _ = tokio::time::timeout(
-        Duration::from_secs(5),
-        futures::future::join_all(futures),
-    )
-    .await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), futures::future::join_all(futures)).await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -481,6 +564,9 @@ async fn ticker_task(
                     series.push(point.clone());
                 }
                 let (started_calls, completed, eligible, ok, errors, inflight) = metrics.cumulative();
+                let (scenario_total, _scenario_eligible, scenario_ok, scenario_errors, scenario_canceled) =
+                    metrics.scenario_cumulative();
+                let scenario_mode = !profile.scenarios.is_empty();
                 let tick = LoadTick {
                     run_id: run_id.clone(),
                     elapsed_ms: at_ms,
@@ -495,6 +581,17 @@ async fn ticker_task(
                     errors,
                     inflight,
                     rps: point.rps,
+                    tps: point.tps,
+                    scenario_mode,
+                    scenario_total,
+                    scenario_ok,
+                    scenario_errors,
+                    scenario_canceled,
+                    scenario_error_rate: if scenario_mode {
+                        point.scenario_error_rate
+                    } else {
+                        point.error_rate
+                    },
                     p50_ms: point.p50_ms,
                     p95_ms: point.p95_ms,
                     p99_ms: point.p99_ms,
@@ -578,9 +675,11 @@ fn classify(record: &crate::mcp::models::CallRecord, canceled: bool) -> LoadCall
         Some(CallError::RpcError { .. }) => LoadCallStatus::RpcError,
         Some(CallError::Timeout { .. }) => LoadCallStatus::Timeout,
         Some(CallError::TransportClosed { .. }) => LoadCallStatus::TransportError,
-        Some(CallError::OAuthRequired { .. } | CallError::Forbidden { .. } | CallError::AuthTransient { .. }) => {
-            LoadCallStatus::AuthError
-        }
+        Some(
+            CallError::OAuthRequired { .. }
+            | CallError::Forbidden { .. }
+            | CallError::AuthTransient { .. },
+        ) => LoadCallStatus::AuthError,
         Some(
             CallError::InputRequired
             | CallError::InputTimeout { .. }
@@ -699,7 +798,10 @@ mod tests {
             None,
         );
         assert_eq!(classify(&auth, false), LoadCallStatus::AuthError);
-        let canceled = record(Some(CallError::TransportClosed { reason: "x".into() }), None);
+        let canceled = record(
+            Some(CallError::TransportClosed { reason: "x".into() }),
+            None,
+        );
         assert_eq!(classify(&canceled, true), LoadCallStatus::Canceled);
     }
 
@@ -715,6 +817,33 @@ mod tests {
             .map(|_| pick_operation(&operations, rng.next()))
             .collect();
         assert!(picks.iter().filter(|&&index| index == 1).count() > 3);
+    }
+
+    #[test]
+    fn builds_scenario_runtime_from_case_snapshots() {
+        use crate::loadtest::models::LoadScenario;
+
+        let profile = LoadProfile {
+            scenarios: vec![
+                LoadScenario {
+                    id: "s1".to_string(),
+                    name: "flow".to_string(),
+                    weight: 1,
+                    steps: vec!["c1".to_string()],
+                },
+                LoadScenario {
+                    id: "s2".to_string(),
+                    name: "broken".to_string(),
+                    weight: 1,
+                    steps: vec!["missing".to_string()],
+                },
+            ],
+            ..Default::default()
+        };
+        let scenarios = build_scenarios(&profile, &[operation()]);
+        assert_eq!(scenarios.len(), 1);
+        assert_eq!(scenarios[0].steps.len(), 1);
+        assert_eq!(scenarios[0].steps[0], "c1");
     }
 
     #[test]
@@ -736,4 +865,3 @@ mod tests {
         assert_eq!(result.p99_ms, 200);
     }
 }
-

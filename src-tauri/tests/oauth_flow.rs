@@ -45,7 +45,14 @@ fn spawn_mock(port: u16, extra: &[&str]) -> MockProcess {
 fn spawn_mock_at(host: &str, port: u16, extra: &[&str]) -> MockProcess {
     let mut command = Command::new(MOCK_BIN);
     command
-        .args(["--transport", "http", "--host", host, "--port", &port.to_string()])
+        .args([
+            "--transport",
+            "http",
+            "--host",
+            host,
+            "--port",
+            &port.to_string(),
+        ])
         .args(extra)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -184,6 +191,14 @@ async fn oauth_login_refresh_and_revoke() {
         .call_tool("echo", serde_json::json!({ "text": "after-revoke" }))
         .await;
     assert_eq!(record.status, mcptester_lib::mcp::models::CallStatus::Error);
+    assert!(
+        matches!(
+            record.error,
+            Some(mcptester_lib::mcp::error::CallError::OAuthRequired { .. })
+        ),
+        "撤销 token 后调用应为 OAuthRequired，实际：{:?}",
+        record.error
+    );
     let state = handle.state().await;
     assert!(
         matches!(
@@ -358,7 +373,12 @@ async fn oauth_diagnostics_refresh_and_access_token() {
         .diagnostics("s1", &http, None)
         .await
         .expect("诊断失败");
-    assert!(diagnostics.issuer.as_deref().is_some_and(|value| !value.is_empty()));
+    assert!(
+        diagnostics
+            .issuer
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+    );
     assert!(diagnostics.authorization_endpoint.is_some());
     assert!(diagnostics.metadata.is_some());
     assert_eq!(diagnostics.registration, Some(RegistrationKind::Dcr));
@@ -470,4 +490,58 @@ async fn oauth_plain_http_requires_explicit_opt_in() {
 
     http.oauth.as_mut().expect("oauth").allow_insecure_http = true;
     complete_login(&service, &http, "s1").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn oauth_step_up_403_keeps_ready_and_reports_required_scope() {
+    keyring_core::unset_default_store();
+    keyring_core::set_default_store(keyring_core::mock::Store::new().expect("mock store 创建失败"));
+    let port = free_port();
+    let redirect_port = free_port();
+    let _mock = spawn_mock(port, &["--oauth", "--oauth-token-ttl", "60"]);
+    wait_ready(port).await;
+
+    let (_dir, db) = temp_db();
+    let service = OAuthService::new(db.clone(), false);
+    let http = oauth_http(port, redirect_port);
+    complete_login(&service, &http, "s1").await;
+    let handle = connect(&service, &http, "s1").await;
+    assert!(matches!(
+        handle.state().await,
+        ConnectionState::Ready { .. }
+    ));
+
+    let client = reqwest::Client::new();
+    let response = client
+        .post(format!("http://127.0.0.1:{port}/test/fault"))
+        .json(&serde_json::json!({
+            "status": 403,
+            "www_authenticate": "Bearer error=\"insufficient_scope\", scope=\"write\""
+        }))
+        .send()
+        .await
+        .expect("设置 fault 失败");
+    assert!(response.status().is_success());
+
+    let record = handle
+        .call_tool("echo", serde_json::json!({ "text": "step-up" }))
+        .await;
+    assert_eq!(record.status, mcptester_lib::mcp::models::CallStatus::Error);
+    match record.error {
+        Some(mcptester_lib::mcp::error::CallError::OAuthRequired { required_scope, .. }) => {
+            assert_eq!(required_scope.as_deref(), Some("write"));
+        }
+        other => panic!("期望 OAuthRequired(required_scope=write)，实际：{other:?}"),
+    }
+    assert!(
+        matches!(handle.state().await, ConnectionState::Ready { .. }),
+        "403 step-up 不应置为 Lost/Error，实际：{:?}",
+        handle.state().await
+    );
+    let _ = client
+        .post(format!("http://127.0.0.1:{port}/test/fault/clear"))
+        .send()
+        .await;
+    handle.disconnect().await;
 }

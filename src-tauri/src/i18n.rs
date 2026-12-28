@@ -195,10 +195,7 @@ mod tests {
     fn catalogs_have_same_keys() {
         let zh = leaves(ZH_JSON);
         let en = leaves(EN_JSON);
-        assert_eq!(
-            zh.keys().collect::<Vec<_>>(),
-            en.keys().collect::<Vec<_>>()
-        );
+        assert_eq!(zh.keys().collect::<Vec<_>>(), en.keys().collect::<Vec<_>>());
     }
 
     #[test]
@@ -235,7 +232,10 @@ mod tests {
             translate_at(Locale::ZhCn, "common.operation_failed", &[]),
             "操作失败"
         );
-        assert_eq!(translate_at(Locale::EnUs, "missing.key", &[]), "missing.key");
+        assert_eq!(
+            translate_at(Locale::EnUs, "missing.key", &[]),
+            "missing.key"
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/react";
 import { beforeEach, vi } from "vitest";
 import { applyLocale } from "../stores/locale";
+import { setReconnectInvalidate, reconnectController } from "../stores/reconnect";
 
 // 本机 jsdom 环境初始化较慢，放宽异步断言等待（避免并发跑测时假超时）
 configure({ asyncUtilTimeout: 5000 });
@@ -9,6 +10,8 @@ configure({ asyncUtilTimeout: 5000 });
 // 生产默认英文；现有断言以中文为主，测试统一从 zh-CN 开始。
 beforeEach(() => {
   applyLocale("zh-CN");
+  setReconnectInvalidate(null);
+  reconnectController.reset();
 });
 
 // Tauri IPC 全局 mock（各测试按需注入实现）

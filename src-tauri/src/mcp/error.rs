@@ -100,10 +100,9 @@ impl McpError {
     /// 当前语言的可读消息（UI 直接展示）；`Display` 仍用于日志/测试。
     pub fn message(&self) -> String {
         match self {
-            McpError::SpawnFailed { message } => i18n::ta(
-                "mcp_error.spawn_failed",
-                &[("message", message.clone())],
-            ),
+            McpError::SpawnFailed { message } => {
+                i18n::ta("mcp_error.spawn_failed", &[("message", message.clone())])
+            }
             McpError::TransportFailed { message } => i18n::ta(
                 "mcp_error.transport_failed",
                 &[("message", message.clone())],
@@ -122,30 +121,17 @@ impl McpError {
             McpError::Unauthorized { status, detail } => {
                 let detail = detail
                     .as_ref()
-                    .map(|value| {
-                        i18n::ta(
-                            "common.detail_suffix",
-                            &[("detail", value.clone())],
-                        )
-                    })
+                    .map(|value| i18n::ta("common.detail_suffix", &[("detail", value.clone())]))
                     .unwrap_or_default();
                 i18n::ta(
                     "mcp_error.unauthorized",
-                    &[
-                        ("status", status.to_string()),
-                        ("detail", detail),
-                    ],
+                    &[("status", status.to_string()), ("detail", detail)],
                 )
             }
             McpError::OAuthRequired { detail, .. } => {
                 let detail = detail
                     .as_ref()
-                    .map(|value| {
-                        i18n::ta(
-                            "common.detail_suffix",
-                            &[("detail", value.clone())],
-                        )
-                    })
+                    .map(|value| i18n::ta("common.detail_suffix", &[("detail", value.clone())]))
                     .unwrap_or_default();
                 i18n::ta("mcp_error.oauth_required", &[("detail", detail)])
             }
@@ -157,14 +143,12 @@ impl McpError {
                 "mcp_error.connect_timeout",
                 &[("seconds", timeout_secs.to_string())],
             ),
-            McpError::Config { message } => i18n::ta(
-                "mcp_error.config_error",
-                &[("message", message.clone())],
-            ),
-            McpError::Internal { message } => i18n::ta(
-                "mcp_error.internal_error",
-                &[("message", message.clone())],
-            ),
+            McpError::Config { message } => {
+                i18n::ta("mcp_error.config_error", &[("message", message.clone())])
+            }
+            McpError::Internal { message } => {
+                i18n::ta("mcp_error.internal_error", &[("message", message.clone())])
+            }
         }
     }
 
@@ -250,9 +234,17 @@ pub enum CallError {
     #[error("调用超时（{timeout_secs}s）")]
     Timeout { timeout_secs: u64 },
 
-    /// 传输已关闭（进程退出 / HTTP 断流）
+    /// 传输已关闭（进程退出 / HTTP 断流 / 网络级发送失败）
     #[error("传输已关闭：{reason}")]
     TransportClosed { reason: String },
+
+    /// 服务器返回 HTTP 4xx（含非 OAuth 401/403）：连接仍在，属请求/认证错误
+    #[error("HTTP {status}：{message}")]
+    HttpStatus { status: u16, message: String },
+
+    /// 传输协议/内容类型错误（非网络失联）
+    #[error("协议错误：{message}")]
+    ProtocolError { message: String },
 
     /// 参数校验失败（前端表单级 + Rust 类型级兜底）
     #[error("参数校验失败：{message}")]
@@ -323,35 +315,59 @@ impl CallError {
         oauth_enabled: bool,
         base_url: Option<&url::Url>,
     ) -> Self {
-        use crate::mcp::connection::AuthFailure;
+        use crate::mcp::connection::{
+            AuthFailure, TransportFailure, classify_oauth_service_error, classify_transport_send,
+            describe_transport_send_error,
+        };
         use rmcp::service::ServiceError;
-        if oauth_enabled
-            && let ServiceError::TransportSend(error) = err
-            && let Some(failure) = crate::mcp::connection::classify_oauth_service_error(
-                error, base_url,
-            )
-        {
-            return match failure {
-                AuthFailure::Unauthorized(challenge)
-                | AuthFailure::InsufficientScope(challenge) => CallError::OAuthRequired {
-                    detail: Some(challenge.raw),
-                    required_scope: challenge.required_scope,
-                    resource_metadata_url: challenge.resource_metadata_url,
+        if let ServiceError::TransportSend(transport_error) = err {
+            return match classify_transport_send(transport_error, oauth_enabled, base_url) {
+                TransportFailure::AuthHandled => {
+                    match classify_oauth_service_error(transport_error, base_url) {
+                        Some(AuthFailure::Unauthorized(challenge))
+                        | Some(AuthFailure::InsufficientScope(challenge)) => {
+                            CallError::OAuthRequired {
+                                detail: Some(challenge.raw),
+                                required_scope: challenge.required_scope,
+                                resource_metadata_url: challenge.resource_metadata_url,
+                            }
+                        }
+                        Some(AuthFailure::Forbidden { status, detail }) => CallError::Forbidden {
+                            status,
+                            detail: Some(detail),
+                        },
+                        Some(AuthFailure::Transient(detail)) => CallError::AuthTransient { detail },
+                        None => CallError::TransportClosed {
+                            reason: describe_transport_send_error(transport_error),
+                        },
+                    }
+                }
+                TransportFailure::Network => CallError::TransportClosed {
+                    reason: describe_transport_send_error(transport_error),
                 },
-                AuthFailure::Forbidden { status, detail } => CallError::Forbidden {
+                TransportFailure::HttpServer { status } => CallError::TransportClosed {
+                    reason: i18n::ta(
+                        "connection.http_status_error",
+                        &[("status", status.to_string())],
+                    ),
+                },
+                TransportFailure::HttpClient { status, detail }
+                | TransportFailure::AuthHttp { status, detail } => CallError::HttpStatus {
                     status,
-                    detail: Some(detail),
+                    message: i18n::ta(
+                        "connection.http_status_client_error",
+                        &[("status", status.to_string()), ("detail", detail)],
+                    ),
                 },
-                AuthFailure::Transient(detail) => CallError::AuthTransient { detail },
+                TransportFailure::Protocol { detail } => CallError::ProtocolError {
+                    message: i18n::ta("connection.protocol_error", &[("detail", detail)]),
+                },
             };
         }
         match err {
             ServiceError::Timeout { .. } => CallError::Timeout { timeout_secs },
             ServiceError::TransportClosed => CallError::TransportClosed {
-                reason: "连接已关闭".to_string(),
-            },
-            ServiceError::TransportSend(e) => CallError::TransportClosed {
-                reason: format!("发送失败：{e}"),
+                reason: i18n::t("connection.closed_by_server"),
             },
             ServiceError::McpError(data) => CallError::RpcError {
                 code: i64::from(data.code.0),
@@ -359,7 +375,9 @@ impl CallError {
                 data: data.data.clone(),
             },
             ServiceError::Cancelled { reason } => CallError::TransportClosed {
-                reason: reason.clone().unwrap_or_else(|| "请求已取消".to_string()),
+                reason: reason
+                    .clone()
+                    .unwrap_or_else(|| i18n::t("connection.request_canceled")),
             },
             other => CallError::Internal {
                 message: other.to_string(),

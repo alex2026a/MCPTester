@@ -1,0 +1,42 @@
+{
+  "id": "srv-1",
+  "name": "Demo Server",
+  "transport": "streamable_http",
+  "enabled": true,
+  "tags": [
+    "demo",
+    "http"
+  ],
+  "origin": {
+    "source": "config",
+    "key": "demo"
+  },
+  "oauth": {
+    "configured": true,
+    "authorized": false,
+    "refreshable": false,
+    "scopes": [
+      "tools.read"
+    ],
+    "expires_at": "2026-01-02T04:05:06Z",
+    "allow_insecure_http": false,
+    "required_scope": "tools.write",
+    "step_up_required": true
+  },
+  "last_connected_at": "2026-01-02T03:04:05Z",
+  "state": {
+    "state": "ready",
+    "handshake": {
+      "server_name": "demo",
+      "server_version": "1.0.0",
+      "protocol_version": "2026-07-28",
+      "lifecycle": "modern",
+      "capabilities": {
+        "tools": {
+          "listChanged": true
+        }
+      },
+      "instructions": "Use tools carefully."
+    }
+  }
+}

@@ -669,3 +669,56 @@ describe("ProfileDialog 阶段爬坡", () => {
     expect(stageRampInput(2)).toHaveValue(0);
   });
 });
+
+describe("ProfileDialog 场景模式", () => {
+  it("默认按已选用例生成场景并按顺序提交步骤", async () => {
+    renderDialog([makeCase("case-1", "echo-1"), makeCase("case-2", "echo-2")]);
+    await waitForStartEnabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "场景" }));
+    await waitForStartEnabled();
+    expect(screen.getByText("场景（2 个）")).toBeInTheDocument();
+    expect(screen.getByLabelText("场景 echo-1 的权重")).toHaveValue(500);
+
+    await userEvent.selectOptions(
+      screen.getByLabelText("为场景 echo-1 添加步骤"),
+      "case-2",
+    );
+    await waitForStartEnabled();
+
+    await userEvent.click(startButton());
+    await waitFor(() => expect(startPayload()).toBeDefined());
+    expect(startPayload()?.profile.operations).toEqual([
+      { case_id: "case-1", weight: 1 },
+      { case_id: "case-2", weight: 1 },
+    ]);
+    expect(startPayload()?.profile.scenarios).toEqual([
+      expect.objectContaining({
+        name: "echo-1",
+        weight: 500,
+        steps: ["case-1", "case-2"],
+      }),
+      expect.objectContaining({
+        name: "echo-2",
+        weight: 500,
+        steps: ["case-2"],
+      }),
+    ]);
+  });
+
+  it("场景没有步骤时禁用开始", async () => {
+    renderDialog([makeCase("case-1", "echo-1")]);
+    await waitForStartEnabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "场景" }));
+    await waitForStartEnabled();
+
+    await userEvent.click(screen.getByLabelText("删除步骤 1"));
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("场景至少需要一个步骤").length,
+      ).toBeGreaterThan(0),
+    );
+    expect(startButton()).toBeDisabled();
+  });
+});

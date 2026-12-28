@@ -10,11 +10,11 @@ use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::commands::{AppState, RunKind, clear_run_slot};
-use crate::mcp::connection::{CallOptions, ConnectionHandle};
-use crate::mcp::error::CallError;
-use crate::mcp::input::RejectInputHandler;
-use crate::mcp::models::{CallOrigin, CallRecord, CallStatus, CapabilitySnapshot};
 use crate::i18n::{self, Locale};
+use crate::mcp::connection::{CallOptions, ConnectionHandle};
+use crate::mcp::error::{CallError, McpError};
+use crate::mcp::input::RejectInputHandler;
+use crate::mcp::models::{CallOrigin, CallRecord, CallStatus, CapabilitySnapshot, ProbeResult};
 use crate::storage::{Database, call_repo, server_repo, test_repo};
 
 use super::assertions;
@@ -192,6 +192,8 @@ async fn run_task(
         return;
     };
 
+    let mut consecutive_transport_failures: u32 = 0;
+
     for (index, case) in cases.iter().enumerate() {
         if control.is_canceled() {
             canceled = true;
@@ -199,126 +201,172 @@ async fn run_task(
             break;
         }
         let mut row = RunCaseRowBuilder::new(&run_id, case, locale);
-        if !case.enabled {
-            row.skip("disabled");
-            commit_case(&app, &db, &run_id, row, &mut summary, &mut completed, total).await;
-            continue;
-        }
-        let effective_risk = effective_risk(case, &prepared.capabilities, locale);
-        let skip_reason = risk_skip_reason(&effective_risk, &run.options, prod);
-        if let Some(reason) = skip_reason {
-            row.skip(reason);
-            commit_case(&app, &db, &run_id, row, &mut summary, &mut completed, total).await;
-            continue;
-        }
-        if case.method != TestMethod::ResourcesRead && !target_exists(case, &prepared.capabilities) {
-            row.skip("target_missing");
-            commit_case(&app, &db, &run_id, row, &mut summary, &mut completed, total).await;
-            continue;
-        }
+        let mut executed = false;
+        let mut evaluated_transport_failure = false;
+        let mut cancellation_before_call = false;
 
-        let timeout_secs = case
-            .timeout_secs
-            .or(run.options.timeout_secs)
-            .unwrap_or(default_timeout_secs)
-            .max(1);
-        let max_attempts = 1 + run.options.retry_count.min(3) + case.retry_count.min(3);
-        let mut attempt_record_ids = Vec::new();
-        let mut final_record: Option<CallRecord> = None;
-        let mut final_eval: Option<assertions::Evaluation> = None;
-        let mut evidence = Evidence {
-            request: case.arguments.clone(),
-            ..Default::default()
+        let skip_reason = if !case.enabled {
+            Some("disabled")
+        } else {
+            let effective_risk = effective_risk(case, &prepared.capabilities, locale);
+            if let Some(reason) = risk_skip_reason(&effective_risk, &run.options, prod) {
+                Some(reason)
+            } else if case.method != TestMethod::ResourcesRead
+                && !target_exists(case, &prepared.capabilities)
+            {
+                Some("target_missing")
+            } else {
+                None
+            }
         };
 
-        for attempt in 0..max_attempts {
-            if control.is_canceled() {
+        if let Some(reason) = skip_reason {
+            row.skip(reason);
+        } else {
+            executed = true;
+            let timeout_secs = case
+                .timeout_secs
+                .or(run.options.timeout_secs)
+                .unwrap_or(default_timeout_secs)
+                .max(1);
+            let max_attempts = 1 + run.options.retry_count.min(3) + case.retry_count.min(3);
+            let mut attempt_record_ids = Vec::new();
+            let mut final_record: Option<CallRecord> = None;
+            let mut final_eval: Option<assertions::Evaluation> = None;
+            let mut evidence = Evidence {
+                request: case.arguments.clone(),
+                ..Default::default()
+            };
+
+            for attempt in 0..max_attempts {
+                if control.is_canceled() {
+                    cancellation_before_call = true;
+                    break;
+                }
+                let call_id = Uuid::new_v4().to_string();
+                control.set_current_call(Some(call_id.clone()));
+                let wire_start = handle.wire().latest_seq();
+                let notif_start = handle.hub().last_notification_seq();
+                let stderr_start = handle.hub().last_stderr_seq();
+                let record = call_case(&handle, case, call_id, timeout_secs).await;
+                control.set_current_call(None);
+                let persisted = persist_call(&app, &db, &data_dir, &record).await;
+                attempt_record_ids.push(persisted.id.clone());
+                let output_schema = prepared
+                    .capabilities
+                    .tools
+                    .iter()
+                    .find(|tool| tool.name == case.target)
+                    .and_then(|tool| tool.output_schema.as_ref());
+                let evaluation = assertions::evaluate(
+                    &case.expect,
+                    &case.assertions,
+                    &persisted,
+                    output_schema,
+                    locale,
+                );
+                evidence = collect_evidence(
+                    &handle,
+                    wire_start,
+                    notif_start,
+                    stderr_start,
+                    &case.arguments,
+                    &persisted,
+                );
+                final_record = Some(persisted);
+                final_eval = Some(evaluation.clone());
+                let retryable = matches!(
+                    evaluation.failure_kind,
+                    Some(FailureKind::Timeout | FailureKind::TransportError)
+                );
+                // 连接已失联时不再重试当前用例
+                if retryable
+                    && attempt + 1 < max_attempts
+                    && !control.is_canceled()
+                    && handle.state().await.is_ready()
+                {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    continue;
+                }
+                break;
+            }
+
+            if let Some(record) = final_record {
+                let evaluation = final_eval.unwrap_or(assertions::Evaluation {
+                    status: TestRunCaseStatus::Error,
+                    failure_kind: Some(FailureKind::CaseInvalid),
+                    assertions: Vec::new(),
+                    message: Some(i18n::translate_at(locale, "runner.no_result", &[])),
+                });
+                evaluated_transport_failure =
+                    matches!(evaluation.failure_kind, Some(FailureKind::TransportError))
+                        && record.status != CallStatus::Canceled
+                        && !control.is_canceled();
+                row.finish(
+                    record.status == CallStatus::Canceled || control.is_canceled(),
+                    evaluation,
+                    &attempt_record_ids,
+                    Some(record.id.clone()),
+                    &evidence,
+                    record.duration_ms,
+                );
+            } else {
+                row.skip("after_cancel");
+            }
+        }
+
+        commit_case(&app, &db, &run_id, row, &mut summary, &mut completed, total).await;
+
+        // 连续传输失败计数：仅已执行用例更新（跳过类不变）
+        if executed && !cancellation_before_call {
+            if evaluated_transport_failure {
+                consecutive_transport_failures += 1;
+            } else {
+                consecutive_transport_failures = 0;
+            }
+        }
+
+        // 统一后置检查（所有提交路径）：canceled > stop_on_failure > server_unhealthy
+        let decision = decide_post_case_stop(
+            control.is_canceled() || cancellation_before_call,
+            run.options.stop_on_failure,
+            summary.failed + summary.error > 0,
+            handle.state().await.is_ready(),
+            consecutive_transport_failures,
+        );
+        match decision {
+            PostCaseDecision::Canceled => {
                 canceled = true;
                 stop_reason = Some("canceled".to_string());
                 break;
             }
-            let call_id = Uuid::new_v4().to_string();
-            control.set_current_call(Some(call_id.clone()));
-            let wire_start = handle.wire().latest_seq();
-            let notif_start = handle.hub().last_notification_seq();
-            let stderr_start = handle.hub().last_stderr_seq();
-            let record = call_case(&handle, case, call_id, timeout_secs).await;
-            control.set_current_call(None);
-            let persisted = persist_call(&app, &db, &data_dir, &record).await;
-            attempt_record_ids.push(persisted.id.clone());
-            let output_schema = prepared
-                .capabilities
-                .tools
-                .iter()
-                .find(|tool| tool.name == case.target)
-                .and_then(|tool| tool.output_schema.as_ref());
-            let evaluation =
-                assertions::evaluate(&case.expect, &case.assertions, &persisted, output_schema, locale);
-            evidence = collect_evidence(
-                &handle,
-                wire_start,
-                notif_start,
-                stderr_start,
-                &case.arguments,
-                &persisted,
-            );
-            final_record = Some(persisted);
-            final_eval = Some(evaluation.clone());
-            let retryable = matches!(
-                evaluation.failure_kind,
-                Some(FailureKind::Timeout | FailureKind::TransportError)
-            );
-            if retryable && attempt + 1 < max_attempts && !control.is_canceled() {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                continue;
+            PostCaseDecision::StopOnFailure => {
+                stop_reason = Some("stop_on_failure".to_string());
+                break;
             }
-            break;
+            PostCaseDecision::StopUnhealthy => {
+                stop_reason = Some("server_unhealthy".to_string());
+                break;
+            }
+            PostCaseDecision::ProbeConnection => {
+                let probe = handle.probe().await;
+                let ready_after = handle.state().await.is_ready();
+                if probe_unhealthy(probe, ready_after) {
+                    stop_reason = Some("server_unhealthy".to_string());
+                    break;
+                }
+                consecutive_transport_failures = 0;
+            }
+            PostCaseDecision::Continue => {}
         }
 
-        let Some(record) = final_record else {
-            // 取消发生在调用前
-            row.skip("after_cancel");
-            commit_case(&app, &db, &run_id, row, &mut summary, &mut completed, total).await;
-            canceled = true;
-            stop_reason = Some("canceled".to_string());
-            break;
-        };
-        let evaluation = final_eval.unwrap_or(assertions::Evaluation {
-            status: TestRunCaseStatus::Error,
-            failure_kind: Some(FailureKind::CaseInvalid),
-            assertions: Vec::new(),
-            message: Some(i18n::translate_at(locale, "runner.no_result", &[])),
-        });
-        row.finish(
-            record.status == CallStatus::Canceled || control.is_canceled(),
-            evaluation,
-            &attempt_record_ids,
-            Some(record.id.clone()),
-            &evidence,
-            record.duration_ms,
-        );
-        commit_case(&app, &db, &run_id, row, &mut summary, &mut completed, total).await;
-        if control.is_canceled() {
-            canceled = true;
-            stop_reason = Some("canceled".to_string());
-            break;
-        }
-        if run.options.stop_on_failure
-            && matches!(
-                summary.failed + summary.error,
-                value if value > 0
-            )
-        {
-            stop_reason = Some("stop_on_failure".to_string());
-            break;
-        }
-        if run.options.post_case_health
-            && (index + 1) % 20 == 0
-            && let Ok(result) = handle.probe().await
-            && !result.ok
-        {
-            stop_reason = Some("server_unhealthy".to_string());
-            break;
+        if run.options.post_case_health && (index + 1) % 20 == 0 {
+            let probe = handle.probe().await;
+            let ready_after = handle.state().await.is_ready();
+            if probe_unhealthy(probe, ready_after) {
+                stop_reason = Some("server_unhealthy".to_string());
+                break;
+            }
         }
     }
 
@@ -327,10 +375,8 @@ async fn run_task(
     if executed < cases.len() {
         let reason = if canceled {
             "after_cancel"
-        } else if stop_reason.as_deref() == Some("stop_on_failure") {
-            "after_failure"
         } else {
-            "skipped"
+            skip_reason_for_stop(stop_reason.as_deref())
         };
         for case in cases.iter().skip(executed) {
             let mut row = RunCaseRowBuilder::new(&run_id, case, locale);
@@ -339,16 +385,15 @@ async fn run_task(
         }
     }
 
-    let status = if canceled {
-        TestRunStatus::Canceled
-    } else if summary.failed > 0 || summary.error > 0 {
-        TestRunStatus::Failed
-    } else {
-        TestRunStatus::Completed
-    };
     if canceled && stop_reason.is_none() {
         stop_reason = Some("canceled".to_string());
     }
+    let status = final_run_status(
+        canceled,
+        stop_reason.as_deref(),
+        summary.failed,
+        summary.error,
+    );
     finish(
         &app,
         &db,
@@ -432,6 +477,82 @@ async fn persist_call(
     updated
 }
 
+/// 连续传输失败达到该阈值后主动探测确认连接健康（v0.8.9）
+const MAX_CONSECUTIVE_TRANSPORT_FAILURES: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PostCaseDecision {
+    Continue,
+    Canceled,
+    StopOnFailure,
+    StopUnhealthy,
+    ProbeConnection,
+}
+
+/// 提交用例后的止损判定（纯函数）：
+/// 优先级 canceled > stop_on_failure > server_unhealthy（状态非 ready / 连续失败需探测）
+fn decide_post_case_stop(
+    canceled: bool,
+    stop_on_failure_enabled: bool,
+    failed_or_error: bool,
+    state_is_ready: bool,
+    consecutive_transport_failures: u32,
+) -> PostCaseDecision {
+    if canceled {
+        PostCaseDecision::Canceled
+    } else if stop_on_failure_enabled && failed_or_error {
+        PostCaseDecision::StopOnFailure
+    } else if !state_is_ready {
+        PostCaseDecision::StopUnhealthy
+    } else if consecutive_transport_failures >= MAX_CONSECUTIVE_TRANSPORT_FAILURES {
+        PostCaseDecision::ProbeConnection
+    } else {
+        PostCaseDecision::Continue
+    }
+}
+
+/// 探测结果是否判定服务器不健康（Err / ok=false / 随后状态非 ready 均命中）
+fn probe_unhealthy(probe: Result<ProbeResult, McpError>, state_is_ready: bool) -> bool {
+    if !state_is_ready {
+        return true;
+    }
+    match probe {
+        Ok(result) => !result.ok,
+        Err(_) => true,
+    }
+}
+
+/// 运行最终状态（server_unhealthy/server_unavailable 即使无 failed/error 也判 Failed）
+fn final_run_status(
+    canceled: bool,
+    stop_reason: Option<&str>,
+    failed: u64,
+    error: u64,
+) -> TestRunStatus {
+    if canceled {
+        TestRunStatus::Canceled
+    } else if matches!(
+        stop_reason,
+        Some("server_unhealthy") | Some("server_unavailable")
+    ) || failed > 0
+        || error > 0
+    {
+        TestRunStatus::Failed
+    } else {
+        TestRunStatus::Completed
+    }
+}
+
+/// 因停止原因导致的剩余用例跳过原因
+fn skip_reason_for_stop(stop_reason: Option<&str>) -> &'static str {
+    match stop_reason {
+        Some("stop_on_failure") => "after_failure",
+        Some("server_unhealthy") | Some("server_unavailable") => "server_unhealthy",
+        Some("canceled") => "after_cancel",
+        _ => "skipped",
+    }
+}
+
 fn evidence_error(result: Option<&Value>, error: &Option<CallError>) -> Option<CallError> {
     if result.is_none() {
         error.clone()
@@ -508,7 +629,10 @@ fn risk_skip_reason(risk: &TestRisk, options: &RunOptions, prod: bool) -> Option
 
 pub(crate) fn target_exists(case: &TestCase, capabilities: &CapabilitySnapshot) -> bool {
     match case.method {
-        TestMethod::ToolsCall => capabilities.tools.iter().any(|tool| tool.name == case.target),
+        TestMethod::ToolsCall => capabilities
+            .tools
+            .iter()
+            .any(|tool| tool.name == case.target),
         TestMethod::PromptsGet => capabilities
             .prompts
             .iter()
@@ -625,6 +749,7 @@ async fn finish(
         json!({
             "run_id": run_id,
             "status": status,
+            "stop_reason": stop_reason,
             "summary": summary,
         }),
     );
@@ -755,8 +880,13 @@ impl RunCaseRowBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::evidence_error;
-    use crate::mcp::error::CallError;
+    use super::{
+        PostCaseDecision, decide_post_case_stop, evidence_error, final_run_status, probe_unhealthy,
+        skip_reason_for_stop,
+    };
+    use crate::mcp::error::{CallError, McpError};
+    use crate::mcp::models::ProbeResult;
+    use crate::testing::models::TestRunStatus;
     use serde_json::json;
 
     #[test]
@@ -764,5 +894,89 @@ mod tests {
         let error = Some(CallError::Timeout { timeout_secs: 5 });
         assert!(evidence_error(None, &error).is_some());
         assert!(evidence_error(Some(&json!({"isError": true})), &error).is_none());
+    }
+
+    #[test]
+    fn post_case_decision_priorities() {
+        // 取消优先于一切
+        assert_eq!(
+            decide_post_case_stop(true, true, true, false, 5),
+            PostCaseDecision::Canceled
+        );
+        // stop_on_failure 优先于连接检查，不触发 probe
+        assert_eq!(
+            decide_post_case_stop(false, true, true, false, 5),
+            PostCaseDecision::StopOnFailure
+        );
+        assert_eq!(
+            decide_post_case_stop(false, true, true, true, 5),
+            PostCaseDecision::StopOnFailure
+        );
+        // 状态非 ready 直接判不健康
+        assert_eq!(
+            decide_post_case_stop(false, false, false, false, 0),
+            PostCaseDecision::StopUnhealthy
+        );
+        // 连续传输失败达到阈值才需要探测
+        assert_eq!(
+            decide_post_case_stop(false, false, false, true, 1),
+            PostCaseDecision::Continue
+        );
+        assert_eq!(
+            decide_post_case_stop(false, false, false, true, 2),
+            PostCaseDecision::ProbeConnection
+        );
+    }
+
+    #[test]
+    fn probe_unhealthy_covers_err_not_ok_and_state() {
+        let ok = ProbeResult {
+            ok: true,
+            rtt_ms: 1,
+            detail: "ok".to_string(),
+        };
+        let unhealthy = ProbeResult {
+            ok: false,
+            rtt_ms: 1,
+            detail: "bad".to_string(),
+        };
+        assert!(!probe_unhealthy(Ok(ok.clone()), true));
+        assert!(probe_unhealthy(Ok(ok), false));
+        assert!(probe_unhealthy(Ok(unhealthy), true));
+        let err: Result<ProbeResult, McpError> = Err(McpError::Internal {
+            message: "gone".to_string(),
+        });
+        assert!(probe_unhealthy(err, true));
+    }
+
+    #[test]
+    fn final_status_and_skip_reason() {
+        assert_eq!(
+            final_run_status(false, Some("server_unhealthy"), 0, 0),
+            TestRunStatus::Failed
+        );
+        assert_eq!(
+            final_run_status(false, Some("server_unavailable"), 0, 0),
+            TestRunStatus::Failed
+        );
+        assert_eq!(
+            final_run_status(true, Some("server_unhealthy"), 0, 0),
+            TestRunStatus::Canceled
+        );
+        assert_eq!(
+            final_run_status(false, None, 0, 0),
+            TestRunStatus::Completed
+        );
+        assert_eq!(final_run_status(false, None, 1, 0), TestRunStatus::Failed);
+        assert_eq!(
+            skip_reason_for_stop(Some("server_unhealthy")),
+            "server_unhealthy"
+        );
+        assert_eq!(
+            skip_reason_for_stop(Some("stop_on_failure")),
+            "after_failure"
+        );
+        assert_eq!(skip_reason_for_stop(Some("canceled")), "after_cancel");
+        assert_eq!(skip_reason_for_stop(None), "skipped");
     }
 }

@@ -61,7 +61,12 @@
     "resource_read": "{{target}} · read",
     "resource_read_note": "Read listed resource {{uri}}",
     "risk_downgraded": "Tool {{tool}} is marked read-only but its name contains a destructive verb; risk downgraded to unknown",
-    "risk_conflict": "Tool {{tool}} is marked both readOnlyHint=true and destructiveHint=true"
+    "risk_conflict": "Tool {{tool}} is marked both readOnlyHint=true and destructiveHint=true",
+    "target_missing": "Selected target is missing or offline: {{method}} {{target}}",
+    "no_targets": "No targets selected; no cases generated",
+    "resources_trimmed": "Resource count exceeded the limit of {{max}}; trimmed",
+    "templates_trimmed": "Resource template count exceeded the limit of {{max}}; trimmed",
+    "prompts_trimmed": "Prompt count exceeded the limit of {{max}}; trimmed"
   },
   "assertions": {
     "call_timeout": "Call timed out",
@@ -331,6 +336,7 @@
       "target_missing": "Target missing",
       "after_cancel": "Skipped after cancel",
       "after_failure": "Skipped after failure",
+      "server_unhealthy": "Skipped: server unavailable",
       "skipped": "Skipped",
       "unknown": "Skipped (unknown reason)"
     }
@@ -420,6 +426,15 @@
       "case_id_missing": "An operation is missing case_id",
       "duplicate_operation": "Duplicate operation: {{id}}",
       "weight_range": "Operation weight must be within 1..={{max}}: {{id}}",
+      "too_many_scenarios": "The scenario count cannot exceed {{max}}",
+      "scenario_id_missing": "A scenario is missing its id",
+      "duplicate_scenario": "Duplicate scenario: {{id}}",
+      "scenario_name_required": "Scenario name is required",
+      "scenario_weight_range": "Scenario weight must be within 1..={{max}}: {{name}}",
+      "scenario_steps_required": "A scenario needs at least one step: {{name}}",
+      "too_many_scenario_steps": "A scenario cannot exceed {{max}} steps: {{name}}",
+      "scenario_step_missing": "A scenario step is missing case_id: {{name}}",
+      "too_many_scenario_cases": "The number of cases referenced by scenarios cannot exceed {{max}}",
       "abort_error_rate": "Abort error-rate threshold must be within 0..=1",
       "abort_p99": "p99 abort threshold must be greater than 0"
     }
@@ -496,10 +511,16 @@
     "stage_discover": "stage: protocol discovery (server/discover)",
     "stage_initialize": "stage: handshake (initialize)",
     "stage_initialized": "stage: initialized notification",
-    "stage_connect": "stage: connecting"
+    "stage_connect": "stage: connecting",
+    "stage_send": "stage: sending request",
+    "http_status_error": "Request failed: server returned HTTP {{status}}",
+    "http_status_client_error": "Server returned HTTP {{status}}: {{detail}}",
+    "protocol_error": "Transport protocol error: {{detail}}",
+    "connect_superseded": "Connection canceled by a newer operation"
   },
   "server": {
     "not_found": "Server not found",
+    "disabled_cannot_connect": "Server is disabled and cannot connect",
     "no_http_config": "This server has no HTTP configuration",
     "oauth_not_enabled": "OAuth is not enabled for this server",
     "read_config_failed": "Failed to read server configuration: {{error}}",
@@ -563,7 +584,7 @@
     "legacy": "Legacy generation",
     "mcp_endpoint": "MCP endpoint",
     "oauth_endpoint": "OAuth endpoint",
-    "credential_mask": "{{scope}} “{{key}}” is a mask left by an older version and cannot be used to connect. Edit the server, clear the field, paste the real value, and retry",
+    "credential_mask": "{{scope}} “{{key}}” is a mask left by an older version and cannot be used to connect. Edit the server, enter the real value in the field, save, and retry",
     "credential_pending": "{{scope}} “{{key}}” is not configured. Edit the server and enter the real value (the ${MCPTESTER_SECRET} placeholder in exported configuration is not restored automatically)"
   },
   "core": {

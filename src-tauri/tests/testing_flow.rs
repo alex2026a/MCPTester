@@ -26,7 +26,13 @@ fn stdio_cfg(args: &[&str]) -> StdioConfig {
 }
 
 fn handle(id: &str) -> Arc<ConnectionHandle> {
-    ConnectionHandle::new(id, id, None, TransportKind::Stdio, RuntimeSettings::default())
+    ConnectionHandle::new(
+        id,
+        id,
+        None,
+        TransportKind::Stdio,
+        RuntimeSettings::default(),
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -73,9 +79,7 @@ async fn generate_preview_is_deterministic_and_assertion_passes() {
                 && case.expect.outcome == TestOutcome::Success
         })
         .expect("缺少 echo 正向用例");
-    let record = h
-        .call_tool("echo", positive.arguments.clone())
-        .await;
+    let record = h.call_tool("echo", positive.arguments.clone()).await;
     let output_schema = snapshot
         .tools
         .iter()

@@ -114,10 +114,9 @@ impl std::fmt::Display for InputError {
             InputError::Unsupported { kind } => {
                 i18n::ta("input.unsupported", &[("kind", kind.clone())])
             }
-            InputError::Timeout { timeout_secs } => i18n::ta(
-                "input.timeout",
-                &[("seconds", timeout_secs.to_string())],
-            ),
+            InputError::Timeout { timeout_secs } => {
+                i18n::ta("input.timeout", &[("seconds", timeout_secs.to_string())])
+            }
             InputError::Canceled => i18n::t("input.canceled"),
             InputError::Disconnected => i18n::t("input.disconnected"),
             InputError::NoPending => i18n::t("input.no_pending"),
@@ -314,10 +313,7 @@ impl ActiveCalls {
     }
 
     pub fn remove(&self, call_id: &str) {
-        self.map
-            .lock()
-            .expect("活动调用锁异常")
-            .remove(call_id);
+        self.map.lock().expect("活动调用锁异常").remove(call_id);
     }
 
     pub fn clear(&self) {
@@ -576,7 +572,9 @@ impl InputBroker {
                                 ),
                             }
                         })?;
-                        let bytes = serde_json::to_vec(&schema).map(|value| value.len()).unwrap_or(0);
+                        let bytes = serde_json::to_vec(&schema)
+                            .map(|value| value.len())
+                            .unwrap_or(0);
                         if bytes > MAX_INPUT_SCHEMA_BYTES {
                             return Err(InputError::Invalid {
                                 message: i18n::ta(
@@ -706,15 +704,15 @@ fn build_responses(
         };
         let mut result = ElicitResult::new(action);
         if answer.action == InputAction::Accept && form {
-            let content = answer.content.clone().ok_or_else(|| InputError::InvalidAnswer {
-                message: i18n::ta("input.missing_content", &[("key", answer.key.clone())]),
-            })?;
+            let content = answer
+                .content
+                .clone()
+                .ok_or_else(|| InputError::InvalidAnswer {
+                    message: i18n::ta("input.missing_content", &[("key", answer.key.clone())]),
+                })?;
             if !content.is_object() {
                 return Err(InputError::InvalidAnswer {
-                    message: i18n::ta(
-                        "input.content_not_object",
-                        &[("key", answer.key.clone())],
-                    ),
+                    message: i18n::ta("input.content_not_object", &[("key", answer.key.clone())]),
                 });
             }
             result = result.with_content(content);
@@ -775,7 +773,11 @@ mod tests {
             let broker = Arc::clone(&broker);
             tokio::spawn(async move {
                 broker
-                    .request(context(Some("call-1")), form_request(), Duration::from_secs(5))
+                    .request(
+                        context(Some("call-1")),
+                        form_request(),
+                        Duration::from_secs(5),
+                    )
                     .await
             })
         };
@@ -828,11 +830,7 @@ mod tests {
     async fn broker_timeout_cleans_pending() {
         let broker = Arc::new(InputBroker::new());
         let result = broker
-            .request(
-                context(None),
-                form_request(),
-                Duration::from_millis(20),
-            )
+            .request(context(None), form_request(), Duration::from_millis(20))
             .await;
         assert!(matches!(result, Err(InputError::Timeout { .. })));
         assert_eq!(broker.pending_count(), 0);
@@ -846,7 +844,11 @@ mod tests {
             let broker = Arc::clone(&broker);
             tokio::spawn(async move {
                 broker
-                    .request(context(Some("call-1")), form_request(), Duration::from_secs(5))
+                    .request(
+                        context(Some("call-1")),
+                        form_request(),
+                        Duration::from_secs(5),
+                    )
                     .await
             })
         };

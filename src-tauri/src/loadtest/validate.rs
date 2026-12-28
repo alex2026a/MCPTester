@@ -7,9 +7,10 @@ use crate::mcp::models::TransportKind;
 use crate::testing::models::{TestCase, TestRisk};
 
 use super::models::{
-    LoadCaseSnapshot, LoadPreviewOperation, LoadProfile, LoadRiskSummary, LoadSessionMode,
-    MAX_OPERATIONS, MAX_STAGE_SECS, MAX_STAGES, MAX_THINK_MS, MAX_TIMEOUT_SECS, MAX_TOTAL_SECS,
-    MAX_WEIGHT, max_vus_for,
+    LoadCaseSnapshot, LoadOperation, LoadPreviewOperation, LoadProfile, LoadRiskSummary,
+    LoadScenarioRuntime, LoadSessionMode, MAX_OPERATIONS, MAX_SCENARIO_STEPS, MAX_SCENARIOS,
+    MAX_STAGE_SECS, MAX_STAGES, MAX_THINK_MS, MAX_TIMEOUT_SECS, MAX_TOTAL_SECS, MAX_WEIGHT,
+    max_vus_for,
 };
 
 /// 校验 profile；成功返回最大目标 VU。
@@ -20,10 +21,18 @@ pub fn validate_profile(
     locale: Locale,
 ) -> Result<u32, String> {
     if profile.name.trim().is_empty() {
-        return Err(i18n::translate_at(locale, "loadtest.validate.name_required", &[]));
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.name_required",
+            &[],
+        ));
     }
     if profile.stages.is_empty() {
-        return Err(i18n::translate_at(locale, "loadtest.validate.stage_required", &[]));
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.stage_required",
+            &[],
+        ));
     }
     if profile.stages.len() > MAX_STAGES {
         return Err(i18n::translate_at(
@@ -71,7 +80,11 @@ pub fn validate_profile(
         ));
     }
     let max_vus = profile.max_vus();
-    let cap = max_vus_for(transport, profile.session_mode == LoadSessionMode::Shared, oauth);
+    let cap = max_vus_for(
+        transport,
+        profile.session_mode == LoadSessionMode::Shared,
+        oauth,
+    );
     if max_vus > cap {
         let mode = if profile.session_mode == LoadSessionMode::Shared {
             "shared"
@@ -89,7 +102,11 @@ pub fn validate_profile(
         ));
     }
     if profile.think_time_min_ms > profile.think_time_max_ms {
-        return Err(i18n::translate_at(locale, "loadtest.validate.think_order", &[]));
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.think_order",
+            &[],
+        ));
     }
     if profile.think_time_max_ms > MAX_THINK_MS {
         return Err(i18n::translate_at(
@@ -105,10 +122,41 @@ pub fn validate_profile(
             &[("max", MAX_TIMEOUT_SECS.to_string())],
         ));
     }
-    if profile.operations.is_empty() {
-        return Err(i18n::translate_at(locale, "loadtest.validate.operation_required", &[]));
+    if profile.operations.is_empty() && profile.scenarios.is_empty() {
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.operation_required",
+            &[],
+        ));
     }
-    if profile.operations.len() > MAX_OPERATIONS {
+    if !profile.operations.is_empty() {
+        validate_operations(&profile.operations, locale)?;
+    }
+    if !profile.scenarios.is_empty() {
+        validate_scenarios(profile, locale)?;
+    }
+    if let Some(rate) = profile.abort_error_rate
+        && !(0.0..=1.0).contains(&rate)
+    {
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.abort_error_rate",
+            &[],
+        ));
+    }
+    if profile.abort_p99_ms == Some(0) {
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.abort_p99",
+            &[],
+        ));
+    }
+    Ok(max_vus)
+}
+
+/// 校验单调用模式的操作用例列表。
+fn validate_operations(operations: &[LoadOperation], locale: Locale) -> Result<(), String> {
+    if operations.len() > MAX_OPERATIONS {
         return Err(i18n::translate_at(
             locale,
             "loadtest.validate.too_many_operations",
@@ -116,9 +164,13 @@ pub fn validate_profile(
         ));
     }
     let mut seen = HashSet::new();
-    for operation in &profile.operations {
+    for operation in operations {
         if operation.case_id.trim().is_empty() {
-            return Err(i18n::translate_at(locale, "loadtest.validate.case_id_missing", &[]));
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.case_id_missing",
+                &[],
+            ));
         }
         if !seen.insert(operation.case_id.clone()) {
             return Err(i18n::translate_at(
@@ -138,15 +190,88 @@ pub fn validate_profile(
             ));
         }
     }
-    if let Some(rate) = profile.abort_error_rate
-        && !(0.0..=1.0).contains(&rate)
-    {
-        return Err(i18n::translate_at(locale, "loadtest.validate.abort_error_rate", &[]));
+    Ok(())
+}
+
+/// 校验复合场景定义；`operations` 允许为空，用例集合由场景步骤决定。
+fn validate_scenarios(profile: &LoadProfile, locale: Locale) -> Result<(), String> {
+    if profile.scenarios.len() > MAX_SCENARIOS {
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.too_many_scenarios",
+            &[("max", MAX_SCENARIOS.to_string())],
+        ));
     }
-    if profile.abort_p99_ms == Some(0) {
-        return Err(i18n::translate_at(locale, "loadtest.validate.abort_p99", &[]));
+    let mut scenario_ids = HashSet::new();
+    let mut case_ids = HashSet::new();
+    for scenario in &profile.scenarios {
+        if scenario.id.trim().is_empty() {
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.scenario_id_missing",
+                &[],
+            ));
+        }
+        if !scenario_ids.insert(scenario.id.clone()) {
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.duplicate_scenario",
+                &[("id", scenario.id.clone())],
+            ));
+        }
+        if scenario.name.trim().is_empty() {
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.scenario_name_required",
+                &[],
+            ));
+        }
+        if scenario.weight == 0 || scenario.weight > MAX_WEIGHT {
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.scenario_weight_range",
+                &[
+                    ("max", MAX_WEIGHT.to_string()),
+                    ("name", scenario.name.clone()),
+                ],
+            ));
+        }
+        if scenario.steps.is_empty() {
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.scenario_steps_required",
+                &[("name", scenario.name.clone())],
+            ));
+        }
+        if scenario.steps.len() > MAX_SCENARIO_STEPS {
+            return Err(i18n::translate_at(
+                locale,
+                "loadtest.validate.too_many_scenario_steps",
+                &[
+                    ("max", MAX_SCENARIO_STEPS.to_string()),
+                    ("name", scenario.name.clone()),
+                ],
+            ));
+        }
+        for step in &scenario.steps {
+            if step.trim().is_empty() {
+                return Err(i18n::translate_at(
+                    locale,
+                    "loadtest.validate.scenario_step_missing",
+                    &[("name", scenario.name.clone())],
+                ));
+            }
+            case_ids.insert(step.clone());
+        }
     }
-    Ok(max_vus)
+    if case_ids.len() > MAX_OPERATIONS {
+        return Err(i18n::translate_at(
+            locale,
+            "loadtest.validate.too_many_scenario_cases",
+            &[("max", MAX_OPERATIONS.to_string())],
+        ));
+    }
+    Ok(())
 }
 
 /// 把用例与权重合并成运行快照；缺失/重复由调用方先校验。
@@ -229,6 +354,23 @@ pub fn pick_operation(operations: &[LoadCaseSnapshot], cursor: u64) -> usize {
     operations.len().saturating_sub(1)
 }
 
+/// 按权重选择场景；纯函数便于固定 seed 测试。
+pub fn pick_scenario(scenarios: &[LoadScenarioRuntime], cursor: u64) -> usize {
+    let total: u64 = scenarios.iter().map(|item| item.weight as u64).sum();
+    if total == 0 {
+        return 0;
+    }
+    let mut offset = cursor % total;
+    for (index, scenario) in scenarios.iter().enumerate() {
+        let weight = scenario.weight as u64;
+        if offset < weight {
+            return index;
+        }
+        offset -= weight;
+    }
+    scenarios.len().saturating_sub(1)
+}
+
 pub fn clamp_error_message(message: &str) -> String {
     let sanitized = crate::logging::scrub_text(&crate::mcp::oauth::sanitize_detail(message));
     let sanitized = redact_bearer(&sanitized);
@@ -238,8 +380,7 @@ pub fn clamp_error_message(message: &str) -> String {
 fn redact_bearer(text: &str) -> String {
     static BEARER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let regex = BEARER.get_or_init(|| {
-        regex::Regex::new(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]+")
-            .expect("Bearer 脱敏正则编译失败")
+        regex::Regex::new(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]+").expect("Bearer 脱敏正则编译失败")
     });
     regex.replace_all(text, "Bearer [REDACTED]").into_owned()
 }
@@ -337,7 +478,10 @@ mod tests {
         let snap = snapshot_operation(&c, 2);
         assert_eq!(snap.weight, 2);
         assert_eq!(snap.arguments, json!({ "text": "hi" }));
-        assert_eq!(reject_reason(&TestRisk::Write, false, false), Some("write_not_allowed"));
+        assert_eq!(
+            reject_reason(&TestRisk::Write, false, false),
+            Some("write_not_allowed")
+        );
         assert_eq!(reject_reason(&TestRisk::Write, true, false), None);
         assert_eq!(
             reject_reason(&TestRisk::Destructive, true, true),
@@ -356,6 +500,70 @@ mod tests {
         assert_eq!(pick_operation(&ops, 1), 1);
         assert_eq!(pick_operation(&ops, 3), 1);
         assert_eq!(pick_operation(&ops, 4), 0);
+    }
+
+    #[test]
+    fn validates_scenario_definitions() {
+        use super::super::models::{LoadScenario, LoadScenarioRuntime};
+
+        let mut p = profile();
+        p.operations.clear();
+        p.scenarios = vec![LoadScenario {
+            id: "s1".to_string(),
+            name: "flow".to_string(),
+            weight: 2,
+            steps: vec!["c1".to_string(), "c2".to_string()],
+        }];
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_ok());
+
+        let mut p = profile();
+        p.operations.clear();
+        p.scenarios = vec![LoadScenario {
+            id: "s1".to_string(),
+            name: "flow".to_string(),
+            weight: 2,
+            steps: Vec::new(),
+        }];
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_err());
+
+        let mut p = profile();
+        p.operations.clear();
+        p.scenarios = vec![
+            LoadScenario {
+                id: "s1".to_string(),
+                name: "a".to_string(),
+                weight: 1,
+                steps: vec!["c1".to_string()],
+            },
+            LoadScenario {
+                id: "s1".to_string(),
+                name: "b".to_string(),
+                weight: 1,
+                steps: vec!["c2".to_string()],
+            },
+        ];
+        assert!(validate_profile(&p, &TransportKind::Stdio, false, Locale::ZhCn).is_err());
+
+        let scenario = LoadScenarioRuntime {
+            id: "s1".to_string(),
+            name: "flow".to_string(),
+            weight: 3,
+            steps: vec!["a".to_string()],
+        };
+        let scenarios = vec![
+            LoadScenarioRuntime {
+                weight: 1,
+                ..scenario.clone()
+            },
+            LoadScenarioRuntime {
+                id: "s2".to_string(),
+                weight: 3,
+                ..scenario
+            },
+        ];
+        assert_eq!(pick_scenario(&scenarios, 0), 0);
+        assert_eq!(pick_scenario(&scenarios, 1), 1);
+        assert_eq!(pick_scenario(&scenarios, 3), 1);
     }
 
     #[test]

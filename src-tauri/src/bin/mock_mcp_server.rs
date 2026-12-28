@@ -417,10 +417,12 @@ impl ServerHandler for MockServer {
                 match mode {
                     "state" => {
                         if state == Some("state-only") {
-                            Ok(CallToolResult::success(vec![ContentBlock::text(
-                                "state-only done",
-                            )])
-                            .into())
+                            Ok(
+                                CallToolResult::success(vec![ContentBlock::text(
+                                    "state-only done",
+                                )])
+                                .into(),
+                            )
                         } else {
                             Ok(CallToolResponse::InputRequired(
                                 InputRequiredResult::from_request_state("state-only"),
@@ -428,22 +430,20 @@ impl ServerHandler for MockServer {
                         }
                     }
                     "two" => match state {
-                        Some("two-1") => Ok(CallToolResponse::InputRequired(
-                            InputRequiredResult::new(
+                        Some("two-1") => {
+                            Ok(CallToolResponse::InputRequired(InputRequiredResult::new(
                                 Some(input_form_requests("city", "city")),
                                 Some("two-2".to_string()),
-                            ),
-                        )),
+                            )))
+                        }
                         Some("two-2") => Ok(CallToolResult::success(vec![ContentBlock::text(
                             "two rounds done",
                         )])
                         .into()),
-                        _ => Ok(CallToolResponse::InputRequired(
-                            InputRequiredResult::new(
-                                Some(input_form_requests("name", "name")),
-                                Some("two-1".to_string()),
-                            ),
-                        )),
+                        _ => Ok(CallToolResponse::InputRequired(InputRequiredResult::new(
+                            Some(input_form_requests("name", "name")),
+                            Some("two-1".to_string()),
+                        ))),
                     },
                     "decline" => {
                         if has_responses {
@@ -459,12 +459,10 @@ impl ServerHandler for MockServer {
                             ))])
                             .into())
                         } else {
-                            Ok(CallToolResponse::InputRequired(
-                                InputRequiredResult::new(
-                                    Some(input_form_requests("name", "name")),
-                                    Some("decline".to_string()),
-                                ),
-                            ))
+                            Ok(CallToolResponse::InputRequired(InputRequiredResult::new(
+                                Some(input_form_requests("name", "name")),
+                                Some("decline".to_string()),
+                            )))
                         }
                     }
                     _ => {
@@ -482,12 +480,10 @@ impl ServerHandler for MockServer {
                             ))])
                             .into())
                         } else {
-                            Ok(CallToolResponse::InputRequired(
-                                InputRequiredResult::new(
-                                    Some(input_form_requests("name", "name")),
-                                    Some("single".to_string()),
-                                ),
-                            ))
+                            Ok(CallToolResponse::InputRequired(InputRequiredResult::new(
+                                Some(input_form_requests("name", "name")),
+                                Some("single".to_string()),
+                            )))
                         }
                     }
                 }
@@ -799,8 +795,7 @@ async fn async_main() {
             "--oauth-require-authorize-param" => {
                 i += 1;
                 if let Some(pair) = args.get(i).and_then(|value| value.split_once('=')) {
-                    oauth_require_authorize_param =
-                        Some((pair.0.to_string(), pair.1.to_string()));
+                    oauth_require_authorize_param = Some((pair.0.to_string(), pair.1.to_string()));
                 }
             }
             "--oauth-cimd" => oauth_cimd = true,
@@ -1062,6 +1057,7 @@ struct OAuthMockState {
     codes: Arc<tokio::sync::Mutex<std::collections::HashMap<String, MockCode>>>,
     clients: Arc<tokio::sync::Mutex<std::collections::HashMap<String, Option<String>>>>,
     config: OAuthMockConfig,
+    fault: FaultState,
 }
 
 struct MockCode {
@@ -1082,6 +1078,7 @@ impl OAuthMockState {
             codes: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             clients: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             config,
+            fault: FaultState::default(),
         }
     }
 }
@@ -1120,6 +1117,10 @@ async fn oauth_guard(
         )
             .into_response();
     }
+    let request = match maybe_fault(&state.fault, request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
     next.run(request).await
 }
 
@@ -1379,6 +1380,8 @@ async fn run_http(
             .route("/token", post(oauth_token))
             .route("/revoke", post(oauth_revoke_form))
             .route("/test/revoke", post(oauth_revoke))
+            .route("/test/fault", post(oauth_fault_set))
+            .route("/test/fault/clear", post(oauth_fault_clear))
             .with_state(state);
         println!(
             "mock-mcp-server (http, oauth) listening on {public_url}/mcp (bind {host}:{port})"
@@ -1396,8 +1399,17 @@ async fn run_http(
             ),
         )
     } else {
+        use axum::routing::post;
+        let fault = FaultState::default();
+        let mcp = axum::Router::new().nest_service("/mcp", service).layer(
+            axum::middleware::from_fn_with_state(fault.clone(), fault_layer),
+        );
+        let routes = axum::Router::new()
+            .route("/test/fault", post(fault_set))
+            .route("/test/fault/clear", post(fault_clear))
+            .with_state(fault);
         println!("mock-mcp-server (http) listening on http://{host}:{port}/mcp");
-        axum::Router::new().nest_service("/mcp", service)
+        mcp.merge(routes)
     };
 
     let listener = tokio::net::TcpListener::bind((host, port))
@@ -1406,6 +1418,142 @@ async fn run_http(
     axum::serve(listener, app)
         .await
         .expect("mock HTTP 服务失败");
+}
+
+// ---------------------------------------------------------------------------
+// 测试故障注入（仅开发 mock：/test/fault 控制 /mcp 的可控响应）
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct FaultState {
+    inner: Arc<tokio::sync::Mutex<Option<FaultSpec>>>,
+}
+
+#[derive(Clone)]
+struct FaultSpec {
+    status: u16,
+    www_authenticate: Option<String>,
+    json_rpc_error: bool,
+    body: Option<String>,
+    delay_ms: u64,
+}
+
+async fn set_fault_impl(state: &FaultState, body: Value) -> axum::http::StatusCode {
+    let status = body.get("status").and_then(Value::as_u64).unwrap_or(0) as u16;
+    if status == 0 {
+        *state.inner.lock().await = None;
+        return axum::http::StatusCode::OK;
+    }
+    let spec = FaultSpec {
+        status,
+        www_authenticate: body
+            .get("www_authenticate")
+            .and_then(Value::as_str)
+            .map(ToString::to_string),
+        json_rpc_error: body
+            .get("json_rpc_error")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        body: body
+            .get("body")
+            .and_then(Value::as_str)
+            .map(ToString::to_string),
+        delay_ms: body.get("delay_ms").and_then(Value::as_u64).unwrap_or(0),
+    };
+    *state.inner.lock().await = Some(spec);
+    axum::http::StatusCode::OK
+}
+
+async fn fault_set(
+    axum::extract::State(state): axum::extract::State<FaultState>,
+    axum::Json(body): axum::Json<Value>,
+) -> axum::http::StatusCode {
+    set_fault_impl(&state, body).await
+}
+
+async fn fault_clear(
+    axum::extract::State(state): axum::extract::State<FaultState>,
+) -> axum::http::StatusCode {
+    *state.inner.lock().await = None;
+    axum::http::StatusCode::OK
+}
+
+async fn oauth_fault_set(
+    axum::extract::State(state): axum::extract::State<OAuthMockState>,
+    axum::Json(body): axum::Json<Value>,
+) -> axum::http::StatusCode {
+    set_fault_impl(&state.fault, body).await
+}
+
+async fn oauth_fault_clear(
+    axum::extract::State(state): axum::extract::State<OAuthMockState>,
+) -> axum::http::StatusCode {
+    *state.fault.inner.lock().await = None;
+    axum::http::StatusCode::OK
+}
+
+// Err 仅用于把原请求透传给后续中间件，装箱会额外分配且无收益
+#[allow(clippy::result_large_err)]
+async fn maybe_fault(
+    state: &FaultState,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, axum::extract::Request> {
+    use axum::response::IntoResponse;
+    let spec = { state.inner.lock().await.clone() };
+    let Some(spec) = spec else {
+        return Err(request);
+    };
+    if spec.delay_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(spec.delay_ms)).await;
+    }
+    if spec.status == 0 {
+        return Err(request);
+    }
+    let status = axum::http::StatusCode::from_u16(spec.status)
+        .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    if spec.json_rpc_error {
+        let (_parts, body) = request.into_parts();
+        let bytes = axum::body::to_bytes(body, 1024 * 1024)
+            .await
+            .unwrap_or_default();
+        let id = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|value| value.get("id").cloned())
+            .unwrap_or(Value::Null);
+        return Ok((
+            status,
+            axum::Json(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": -32000, "message": "mock fault" }
+            })),
+        )
+            .into_response());
+    }
+    let text = spec
+        .body
+        .unwrap_or_else(|| status.canonical_reason().unwrap_or("fault").to_string());
+    let mut response = (status, text).into_response();
+    if let Some(header) = spec.www_authenticate
+        && let Ok(value) = axum::http::HeaderValue::from_str(&header)
+    {
+        response
+            .headers_mut()
+            .insert(axum::http::header::WWW_AUTHENTICATE, value);
+    }
+    Ok(response)
+}
+
+async fn fault_layer(
+    axum::extract::State(state): axum::extract::State<FaultState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let request = match maybe_fault(&state, request).await {
+        Ok(response) => return response,
+        Err(request) => request,
+    };
+    next.run(request).await
 }
 
 // ---------------------------------------------------------------------------

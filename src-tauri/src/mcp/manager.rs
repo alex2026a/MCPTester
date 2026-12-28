@@ -1,7 +1,7 @@
 //! 连接管理器：多服务器并发连接的生命周期编排（见设计文档 03 第 3.1 节）
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use tokio::sync::Mutex;
 
@@ -12,13 +12,15 @@ use crate::i18n;
 use super::connection::ConnectionHandle;
 use super::error::McpError;
 use super::input::{InputBroker, UiInputHandler};
-use super::models::{RuntimeSettings, ServerConfig, TransportKind};
+use super::models::{ConnectionState, RuntimeSettings, ServerConfig, TransportKind};
 use super::oauth::AuthStateSink;
 
 /// 连接管理器（应用级单例，由 AppState 持有）
 pub struct ConnectionManager {
     settings: RuntimeSettings,
     connections: Mutex<HashMap<String, Arc<ConnectionHandle>>>,
+    /// 按服务器操作锁（Weak 表：无人等待/持有时自动清理）
+    operation_locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     auth_state: Option<Arc<dyn AuthStateSink>>,
     input: Arc<InputBroker>,
 }
@@ -28,6 +30,7 @@ impl ConnectionManager {
         Self {
             settings,
             connections: Mutex::new(HashMap::new()),
+            operation_locks: Mutex::new(HashMap::new()),
             auth_state,
             input: Arc::new(InputBroker::new()),
         }
@@ -69,14 +72,34 @@ impl ConnectionManager {
         handle
     }
 
-    /// 连接（若已连接则先断开再连）
+    /// 获取该服务器的操作锁 Arc（供命令层与连接生命周期统一串行化）
+    pub async fn server_operation_lock(&self, server_id: &str) -> Arc<Mutex<()>> {
+        let mut guard = self.operation_locks.lock().await;
+        guard.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = guard.get(server_id).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let lock = Arc::new(Mutex::new(()));
+        guard.insert(server_id.to_string(), Arc::downgrade(&lock));
+        lock
+    }
+
+    /// 获取该服务器的操作锁（返回 OwnedMutexGuard）
+    pub async fn lock_server_operation(&self, server_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.server_operation_lock(server_id)
+            .await
+            .lock_owned()
+            .await
+    }
+
+    /// 连接（若存在非 Disconnected 旧状态则先安全断开再连）
     pub async fn connect(
         &self,
         config: &ServerConfig,
         auth_manager: Option<AuthorizationManager>,
     ) -> Result<Arc<ConnectionHandle>, McpError> {
         let handle = self.get_or_create(config).await;
-        if handle.state().await.is_ready() {
+        if !matches!(handle.state().await, ConnectionState::Disconnected) {
             handle.disconnect().await;
         }
         let result = match config.transport {
@@ -135,5 +158,42 @@ impl ConnectionManager {
         for handle in handles {
             handle.disconnect().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn operation_locks_are_shared_per_server_and_cleaned() {
+        let manager = ConnectionManager::new(RuntimeSettings::default(), None);
+        let a1 = manager.server_operation_lock("a").await;
+        let a2 = manager.server_operation_lock("a").await;
+        let b = manager.server_operation_lock("b").await;
+        assert!(Arc::ptr_eq(&a1, &a2), "同一服务器的操作锁应复用同一 Arc");
+        assert!(!Arc::ptr_eq(&a1, &b), "不同服务器应使用独立锁");
+
+        // 互斥语义：持锁期间第二次 lock_server_operation 会等待
+        let first_guard = a1.clone().lock_owned().await;
+        let manager_arc = Arc::new(manager);
+        let waiter = {
+            let manager = Arc::clone(&manager_arc);
+            tokio::spawn(async move {
+                let _guard = manager.lock_server_operation("a").await;
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert!(!waiter.is_finished(), "持锁期间同 id 应等待");
+        drop(first_guard);
+        waiter.await.expect("等待任务失败");
+
+        drop(a1);
+        drop(a2);
+        drop(b);
+        // Weak 表清理：无强引用后再次获取创建新锁并清理失效项
+        let _a3 = manager_arc.server_operation_lock("a").await;
+        let map = manager_arc.operation_locks.lock().await;
+        assert_eq!(map.len(), 1, "应清理失效 Weak 项");
     }
 }

@@ -84,6 +84,60 @@ describe("ResultViewer", () => {
     expect(screen.getByText(/缺少权限：write/)).toBeInTheDocument();
   });
 
+  it("transport_closed 显示本地化标题与 reason", () => {
+    render(
+      <ResultViewer
+        record={record({
+          status: "error",
+          result: null,
+          error: {
+            kind: "transport_closed",
+            reason: "无法连接服务器 http://127.0.0.1:1/mcp（连接被拒绝）",
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText("transport_closed")).toBeInTheDocument();
+    expect(
+      screen.getByText(/连接已断开：无法连接服务器 http:\/\/127\.0\.0\.1:1\/mcp/),
+    ).toBeInTheDocument();
+  });
+
+  it("http_status 与 protocol_error 显示 message", () => {
+    const { unmount } = render(
+      <ResultViewer
+        record={record({
+          status: "error",
+          result: null,
+          error: {
+            kind: "http_status",
+            status: 400,
+            message: "服务器返回 HTTP 400：bad request",
+          },
+        })}
+      />,
+    );
+    expect(
+      screen.getByText("服务器返回 HTTP 400：bad request"),
+    ).toBeInTheDocument();
+    unmount();
+    render(
+      <ResultViewer
+        record={record({
+          status: "error",
+          result: null,
+          error: {
+            kind: "protocol_error",
+            message: "传输协议错误：unexpected content type",
+          },
+        })}
+      />,
+    );
+    expect(
+      screen.getByText("传输协议错误：unexpected content type"),
+    ).toBeInTheDocument();
+  });
+
   it("错误结果高亮并显示错误消息（仅一次）", () => {
     render(
       <ResultViewer

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { cancelTestRun } from "../../api/tests";
 import { useT } from "../../i18n";
 import { toast } from "../../stores/toast";
+import { stopReasonLabel } from "./labels";
 
 interface Progress {
   run_id: string;
@@ -19,6 +20,7 @@ interface Progress {
 interface Finished {
   run_id: string;
   status: string;
+  stop_reason?: string | null;
   summary: {
     total: number;
     passed: number;
@@ -45,6 +47,7 @@ export function RunProgress({
   const { t, formatPercent } = useT();
   const [progress, setProgress] = useState<Progress | null>(null);
   const [finished, setFinished] = useState<Finished | null>(null);
+  const [stopReason, setStopReason] = useState<string | null>(null);
   const [canceling, setCanceling] = useState(false);
 
   useEffect(() => {
@@ -56,6 +59,7 @@ export function RunProgress({
     const unlistenFinished = listen<Finished>("test://run-finished", (event) => {
       if (disposed || event.payload.run_id !== runId) return;
       setFinished(event.payload);
+      setStopReason(event.payload.stop_reason ?? null);
       setProgress((current) => ({
         run_id: event.payload.run_id,
         completed: event.payload.summary.total,
@@ -181,6 +185,13 @@ export function RunProgress({
       {progress?.current ? (
         <div className="mt-1 truncate text-slate-400">
           {t("runProgress.current", { name: progress.current })}
+        </div>
+      ) : null}
+      {finished && stopReason ? (
+        <div className="mt-1 text-amber-700">
+          {t("runProgress.stopReason", {
+            reason: stopReasonLabel(stopReason),
+          })}
         </div>
       ) : null}
     </div>

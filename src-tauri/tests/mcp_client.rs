@@ -300,6 +300,11 @@ async fn call_timeout_maps_to_timeout_error() {
         "应为超时错误，实际：{error:?}"
     );
     assert!(started.elapsed() < Duration::from_secs(4), "超时应及时返回");
+    assert!(
+        h.state().await.is_ready(),
+        "单次调用超时不应把连接置为失联，实际：{:?}",
+        h.state().await
+    );
 
     h.disconnect().await;
 }
@@ -339,6 +344,11 @@ async fn cancel_call_aborts_wait_and_notifies_server() {
     );
     assert!(record.result.is_none());
     assert!(record.error.is_none());
+    assert!(
+        h.state().await.is_ready(),
+        "取消调用不应把连接置为失联，实际：{:?}",
+        h.state().await
+    );
 
     // 服务器侧应收到 notifications/cancelled（stdio 语义）
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -424,8 +434,7 @@ impl InputHandler for ScriptedInput {
                 "city" => serde_json::json!({ "city": "Paris" }),
                 _ => serde_json::json!({ "value": "ok" }),
             };
-            let result =
-                ElicitResult::new(ElicitationAction::Accept).with_content(content);
+            let result = ElicitResult::new(ElicitationAction::Accept).with_content(content);
             responses.insert(
                 key.clone(),
                 serde_json::to_value(result).expect("serialize elicit result"),
@@ -518,8 +527,14 @@ async fn modern_mrtr_two_rounds_completes() {
     assert!(text.contains("two rounds done"), "结果异常：{text}");
     let rounds = record.rounds.as_ref().expect("应有 rounds");
     assert_eq!(rounds.rounds.len(), 3);
-    assert_eq!(rounds.rounds[0].input_requests.as_ref().unwrap()["name"]["params"]["message"], "请输入 name");
-    assert_eq!(rounds.rounds[1].input_requests.as_ref().unwrap()["city"]["params"]["message"], "请输入 city");
+    assert_eq!(
+        rounds.rounds[0].input_requests.as_ref().unwrap()["name"]["params"]["message"],
+        "请输入 name"
+    );
+    assert_eq!(
+        rounds.rounds[1].input_requests.as_ref().unwrap()["city"]["params"]["message"],
+        "请输入 city"
+    );
 
     h.disconnect().await;
 }
@@ -1079,4 +1094,363 @@ async fn http_connection_refused_reports_transport_failed() {
         !message.contains("reqwest::") && !message.contains('<'),
         "不应包含类型噪音：{message}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// v0.8.9 阶段 0：传输错误分类、失联判定与 generation 并发测试
+// ---------------------------------------------------------------------------
+
+struct MockHttpProcess(std::process::Child);
+
+impl Drop for MockHttpProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+async fn spawn_plain_http_mock(base_port: u16) -> (MockHttpProcess, u16) {
+    let port = base_port + (std::process::id() % 350) as u16;
+    let child = std::process::Command::new(MOCK_BIN)
+        .args([
+            "--transport",
+            "http",
+            "--era",
+            "both",
+            "--port",
+            &port.to_string(),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("mock HTTP 进程启动失败");
+    let mut ready = false;
+    for _ in 0..50 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(ready, "mock HTTP 服务未就绪");
+    (MockHttpProcess(child), port)
+}
+
+async fn set_mock_fault(port: u16, payload: serde_json::Value) {
+    let response = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{port}/test/fault"))
+        .json(&payload)
+        .send()
+        .await
+        .expect("设置 mock fault 失败");
+    assert!(
+        response.status().is_success(),
+        "设置 mock fault 返回错误状态"
+    );
+}
+
+async fn clear_mock_fault(port: u16) {
+    let _ = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{port}/test/fault/clear"))
+        .send()
+        .await;
+}
+
+fn plain_http_config(port: u16) -> HttpConfig {
+    HttpConfig {
+        url: format!("http://127.0.0.1:{port}/mcp"),
+        headers: Vec::new(),
+        timeout_secs: None,
+        allow_insecure_tls: false,
+        oauth: None,
+    }
+}
+
+async fn connect_plain_http(h: &Arc<ConnectionHandle>, port: u16) {
+    h.connect_http(&plain_http_config(port), None)
+        .await
+        .expect("HTTP 连接失败");
+    assert!(matches!(h.state().await, ConnectionState::Ready { .. }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn http_fault_4xx_and_auth_are_http_status_without_losing_connection() {
+    let (_mock, port) = spawn_plain_http_mock(21000).await;
+    let h = http_handle("mock-fault-4xx");
+    connect_plain_http(&h, port).await;
+
+    // 400 纯文本
+    set_mock_fault(
+        port,
+        serde_json::json!({ "status": 400, "body": "bad request" }),
+    )
+    .await;
+    let record = h
+        .call_tool("echo", serde_json::json!({ "text": "x" }))
+        .await;
+    assert_eq!(record.status, mcptester_lib::mcp::models::CallStatus::Error);
+    match record.error {
+        Some(mcptester_lib::mcp::error::CallError::HttpStatus { status, message }) => {
+            assert_eq!(status, 400);
+            assert!(message.contains("400"));
+        }
+        other => panic!("期望 HttpStatus 400，实际：{other:?}"),
+    }
+    assert!(h.state().await.is_ready(), "4xx 不应置为失联");
+
+    // 401 + WWW-Authenticate（非 OAuth 手工 Bearer 语义）
+    set_mock_fault(
+        port,
+        serde_json::json!({ "status": 401, "www_authenticate": "Bearer realm=\"mock\"" }),
+    )
+    .await;
+    let record = h
+        .call_tool("echo", serde_json::json!({ "text": "x" }))
+        .await;
+    match record.error {
+        Some(mcptester_lib::mcp::error::CallError::HttpStatus { status, .. }) => {
+            assert_eq!(status, 401)
+        }
+        other => panic!("期望 HttpStatus 401，实际：{other:?}"),
+    }
+    assert!(h.state().await.is_ready(), "401 不应置为失联");
+
+    // 403 insufficient_scope（非 OAuth）
+    set_mock_fault(
+        port,
+        serde_json::json!({
+            "status": 403,
+            "www_authenticate": "Bearer error=\"insufficient_scope\", scope=\"write\""
+        }),
+    )
+    .await;
+    let record = h
+        .call_tool("echo", serde_json::json!({ "text": "x" }))
+        .await;
+    match record.error {
+        Some(mcptester_lib::mcp::error::CallError::HttpStatus { status, .. }) => {
+            assert_eq!(status, 403)
+        }
+        other => panic!("期望 HttpStatus 403，实际：{other:?}"),
+    }
+    assert!(h.state().await.is_ready(), "403 不应置为失联");
+
+    clear_mock_fault(port).await;
+    h.disconnect().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn http_fault_503_marks_lost_and_capability_failure_marks_lost() {
+    let (_mock, port) = spawn_plain_http_mock(21400).await;
+    let h = http_handle("mock-fault-503");
+    connect_plain_http(&h, port).await;
+
+    set_mock_fault(
+        port,
+        serde_json::json!({ "status": 503, "body": "service unavailable" }),
+    )
+    .await;
+    let record = h
+        .call_tool("echo", serde_json::json!({ "text": "x" }))
+        .await;
+    assert_eq!(record.status, mcptester_lib::mcp::models::CallStatus::Error);
+    match record.error {
+        Some(mcptester_lib::mcp::error::CallError::TransportClosed { reason }) => {
+            assert!(reason.contains("503"), "原因应包含 HTTP 状态：{reason}");
+        }
+        other => panic!("期望 TransportClosed，实际：{other:?}"),
+    }
+    match h.state().await {
+        ConnectionState::Lost { can_reconnect, .. } => assert!(can_reconnect),
+        other => panic!("5xx 应置为 Lost，实际：{other:?}"),
+    }
+    clear_mock_fault(port).await;
+    h.disconnect().await;
+
+    // 能力枚举遇到 503 传输失败：返回错误且状态 Lost（不返回部分快照）
+    let h2 = http_handle("mock-fault-503-cap");
+    connect_plain_http(&h2, port).await;
+    set_mock_fault(
+        port,
+        serde_json::json!({ "status": 503, "body": "service unavailable" }),
+    )
+    .await;
+    let error = h2.capabilities(true).await.expect_err("能力枚举应失败");
+    assert!(!error.message().is_empty());
+    assert!(matches!(h2.state().await, ConnectionState::Lost { .. }));
+    clear_mock_fault(port).await;
+    h2.disconnect().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn http_fault_500_with_json_rpc_error_keeps_ready_as_rpc_error() {
+    let (_mock, port) = spawn_plain_http_mock(21800).await;
+    let h = http_handle("mock-fault-500");
+    connect_plain_http(&h, port).await;
+
+    set_mock_fault(
+        port,
+        serde_json::json!({ "status": 500, "json_rpc_error": true }),
+    )
+    .await;
+    let record = h
+        .call_tool("echo", serde_json::json!({ "text": "x" }))
+        .await;
+    assert_eq!(record.status, mcptester_lib::mcp::models::CallStatus::Error);
+    assert!(
+        matches!(
+            record.error,
+            Some(mcptester_lib::mcp::error::CallError::RpcError { .. })
+        ),
+        "带 JSON-RPC 错误体的 500 应为 RpcError，实际：{:?}",
+        record.error
+    );
+    assert!(
+        h.state().await.is_ready(),
+        "带 JSON-RPC 错误体的 5xx 不应置失联"
+    );
+    clear_mock_fault(port).await;
+    h.disconnect().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn http_kill_marks_lost_and_probe_accepts_err_or_unhealthy() {
+    let (mut mock, port) = spawn_plain_http_mock(22200).await;
+    let h = http_handle("mock-http-kill");
+    connect_plain_http(&h, port).await;
+
+    let _ = mock.0.kill();
+    let _ = mock.0.wait();
+    let record = h
+        .call_tool("echo", serde_json::json!({ "text": "x" }))
+        .await;
+    assert_eq!(record.status, mcptester_lib::mcp::models::CallStatus::Error);
+    assert!(matches!(
+        record.error,
+        Some(mcptester_lib::mcp::error::CallError::TransportClosed { .. })
+    ));
+    match h.state().await {
+        ConnectionState::Lost { can_reconnect, .. } => assert!(can_reconnect),
+        other => panic!("期望 Lost，实际：{other:?}"),
+    }
+    // monitor 可能先取走 service：probe 返回 Err 或 ok=false 均可，状态必须保持 Lost
+    if let Ok(result) = h.probe().await {
+        assert!(!result.ok);
+    }
+    assert!(matches!(h.state().await, ConnectionState::Lost { .. }));
+    h.disconnect().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn http_concurrent_calls_on_lost_server_stay_lost() {
+    let (mut mock, port) = spawn_plain_http_mock(22600).await;
+    let h = http_handle("mock-http-concurrent-lost");
+    connect_plain_http(&h, port).await;
+    let _ = mock.0.kill();
+    let _ = mock.0.wait();
+
+    let h1 = Arc::clone(&h);
+    let h2 = Arc::clone(&h);
+    let (r1, r2) = tokio::join!(
+        async move {
+            h1.call_tool("echo", serde_json::json!({ "text": "a" }))
+                .await
+        },
+        async move {
+            h2.call_tool("echo", serde_json::json!({ "text": "b" }))
+                .await
+        }
+    );
+    assert_eq!(r1.status, mcptester_lib::mcp::models::CallStatus::Error);
+    assert_eq!(r2.status, mcptester_lib::mcp::models::CallStatus::Error);
+    assert!(matches!(h.state().await, ConnectionState::Lost { .. }));
+    h.disconnect().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn probe_timeout_marks_lost() {
+    let (_mock, port) = spawn_plain_http_mock(23000).await;
+    let settings = RuntimeSettings {
+        request_timeout_secs: 1,
+        ..Default::default()
+    };
+    let h = ConnectionHandle::new(
+        "mock-probe-timeout",
+        "mock-probe-timeout",
+        None,
+        TransportKind::StreamableHttp,
+        settings,
+    );
+    connect_plain_http(&h, port).await;
+    set_mock_fault(
+        port,
+        serde_json::json!({ "status": 503, "body": "slow", "delay_ms": 1500 }),
+    )
+    .await;
+    let probe = h.probe().await.expect("探测应返回 ProbeResult");
+    assert!(!probe.ok);
+    assert!(matches!(h.state().await, ConnectionState::Lost { .. }));
+    let _ = tokio::time::timeout(Duration::from_secs(3), h.disconnect()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn handshake_disconnect_keeps_disconnected() {
+    let (_mock, port) = spawn_plain_http_mock(23400).await;
+    set_mock_fault(
+        port,
+        serde_json::json!({ "status": 500, "body": "slow", "delay_ms": 700 }),
+    )
+    .await;
+    let h = http_handle("mock-handshake-cancel");
+    let h_task = Arc::clone(&h);
+    let connect_task =
+        tokio::spawn(async move { h_task.connect_http(&plain_http_config(port), None).await });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    h.disconnect().await;
+    let result = tokio::time::timeout(Duration::from_secs(5), connect_task)
+        .await
+        .expect("握手任务应在超时内结束")
+        .expect("握手任务不应 panic");
+    assert!(result.is_err(), "握手期间被 disconnect 后连接应返回失败");
+    assert!(
+        matches!(h.state().await, ConnectionState::Disconnected),
+        "状态应保持 Disconnected，实际：{:?}",
+        h.state().await
+    );
+    clear_mock_fault(port).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lost_aborts_inflight_call_as_transport_error() {
+    let h = handle("mock-lost-inflight", RuntimeSettings::default());
+    h.connect_stdio(&stdio_cfg(&[
+        "--transport",
+        "stdio",
+        "--era",
+        "both",
+        "--exit-after-ms",
+        "700",
+    ]))
+    .await
+    .expect("连接失败");
+
+    let record = h
+        .call_tool(
+            "slow_echo",
+            serde_json::json!({ "text": "slow", "delay_ms": 5000 }),
+        )
+        .await;
+    assert_eq!(record.status, mcptester_lib::mcp::models::CallStatus::Error);
+    assert!(
+        matches!(
+            record.error,
+            Some(mcptester_lib::mcp::error::CallError::TransportClosed { .. })
+        ),
+        "失联中止的在途调用应为 transport_closed 而非 canceled，实际：{:?}",
+        record.error
+    );
+    h.disconnect().await;
 }

@@ -47,6 +47,18 @@ export function buildStageBands(stages: LoadStage[]): StageBand[] {
   });
 }
 
+/**
+ * 完成/中止运行的最后一个 series 点会把 target_vus 归零（停止调度），
+ * 直接绘图会在图尾出现一次假跌零；用前一个目标值补齐。
+ */
+export function sanitizeTargetVus(values: number[]): number[] {
+  if (values.length < 2) return values;
+  const last = values[values.length - 1];
+  const previous = values[values.length - 2];
+  if (last !== 0 || previous <= 0) return values;
+  return [...values.slice(0, -1), previous];
+}
+
 export function totalDurationMs(stages: LoadStage[]): number {
   return stages.reduce((sum, stage) => {
     const secs = Math.max(0, safeNumber(stage.duration_secs));
@@ -90,9 +102,7 @@ export function formatShortDuration(ms: number): string {
   const secs = totalMs / 1000;
   if (secs < 10) {
     const rounded = Math.round(secs * 10) / 10;
-    return Number.isInteger(rounded)
-      ? `${rounded}s`
-      : `${rounded.toFixed(1)}s`;
+    return Number.isInteger(rounded) ? `${rounded}s` : `${rounded.toFixed(1)}s`;
   }
   const whole = Math.round(secs);
   if (whole < 60) return `${whole}s`;
@@ -101,9 +111,7 @@ export function formatShortDuration(ms: number): string {
   if (minutes < 60) return rest === 0 ? `${minutes}m` : `${minutes}m ${rest}s`;
   const hours = Math.floor(minutes / 60);
   const restMinutes = minutes % 60;
-  return restMinutes === 0
-    ? `${hours}h`
-    : `${hours}h ${restMinutes}m`;
+  return restMinutes === 0 ? `${hours}h` : `${hours}h ${restMinutes}m`;
 }
 
 /** 图表值格式化；错误率调用方传 0–100 的百分比数值。 */

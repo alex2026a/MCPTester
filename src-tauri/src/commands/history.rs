@@ -1,5 +1,6 @@
 //! 历史记录命令：列表 / 详情 / 删除 / 清空 / 导出
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -9,10 +10,8 @@ use tauri::State;
 
 use crate::commands::AppState;
 use crate::i18n;
+use crate::mcp::models::{CallMethod, CallOrigin, CallRecord, CallRecordSummary, CallStatus};
 use crate::storage::call_repo::{self, CallFilter};
-use crate::mcp::models::{
-    CallMethod, CallOrigin, CallRecord, CallRecordSummary, CallStatus,
-};
 
 /// 前端筛选参数
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -132,6 +131,24 @@ pub async fn list_recent_call_params(
         .map_err(|e| e.to_string())
 }
 
+/// 某接口指定字段最近使用过的标量值（默认只看手工调用，每字段最多 10 条）。
+#[tauri::command]
+pub async fn list_param_history(
+    state: State<'_, AppState>,
+    server_id: String,
+    method: CallMethod,
+    target: String,
+    fields: Vec<String>,
+    limit: Option<u32>,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    state
+        .db
+        .with_read_blocking(move |conn| {
+            call_repo::param_history(conn, &server_id, method.as_str(), &target, &fields, limit)
+        })
+        .map_err(|e| e.to_string())
+}
+
 /// 只读取一次调用的参数，不读取结果。
 #[tauri::command]
 pub async fn get_call_params(
@@ -196,9 +213,7 @@ pub async fn preview_export_call_records(
     let include_frames = include_frames.unwrap_or(false);
     state
         .db
-        .with_read_blocking(move |conn| {
-            call_repo::export_text(conn, &filter, include_frames)
-        })
+        .with_read_blocking(move |conn| call_repo::export_text(conn, &filter, include_frames))
         .map(|(json, count)| ExportPreview { json, count })
         .map_err(|e| e.to_string())
 }
@@ -257,9 +272,8 @@ pub async fn read_full_result(
     record_id: String,
 ) -> Result<String, String> {
     let path = result_file_path(&results_dir(&state), &record_id)?;
-    std::fs::read_to_string(&path).map_err(|e| {
-        i18n::ta("history.read_full_failed", &[("error", e.to_string())])
-    })
+    std::fs::read_to_string(&path)
+        .map_err(|e| i18n::ta("history.read_full_failed", &[("error", e.to_string())]))
 }
 
 /// 结果文件路径（校验记录 ID 形态，防目录穿越）

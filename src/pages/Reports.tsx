@@ -24,6 +24,7 @@ import {
   RUN_STATUS_CLASS,
   runStatusLabel,
   skipReasonLabel,
+  stopReasonLabel,
 } from "../components/testing/labels";
 import { useT } from "../i18n";
 import type {
@@ -282,6 +283,14 @@ export function Reports() {
               </div>
             ) : detail.data && totals ? (
               <div className="space-y-3">
+                {detail.data.run.stop_reason ? (
+                  <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    {t("reports.stopReason", {
+                      reason: stopReasonLabel(detail.data.run.stop_reason),
+                    })}
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
                   <SummaryCard
                     label={t("reports.all")}

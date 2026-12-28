@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{parse_locale, Locale};
+use crate::i18n::{Locale, parse_locale};
 
 /// 应用设置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +36,12 @@ pub struct Settings {
     /// 接口页「最近使用」分组条数；0 = 关闭，最大 50。
     #[serde(default = "default_explorer_recent_limit")]
     pub explorer_recent_limit: u32,
+    /// 接口页输入参数时是否提示历史值（全局开关，默认开启）。
+    #[serde(default = "default_param_history_enabled")]
+    pub param_history_enabled: bool,
+    /// 接口页参数表单布局：single（单列）/ double（短参数两列并排）。
+    #[serde(default = "default_param_form_layout")]
+    pub param_form_layout: String,
 }
 
 fn default_locale() -> String {
@@ -70,9 +76,25 @@ fn default_explorer_recent_limit() -> u32 {
     10
 }
 
+fn default_param_history_enabled() -> bool {
+    true
+}
+
+fn default_param_form_layout() -> String {
+    "single".to_string()
+}
+
 /// 最近使用条数统一限制在 0..=50。
 fn clamp_explorer_recent_limit(value: u32) -> u32 {
     value.min(50)
+}
+
+/// 参数表单布局只接受 single / double；其他值一律回退 single。
+pub(crate) fn normalize_param_form_layout(value: &str) -> String {
+    match value {
+        "double" => "double".to_string(),
+        _ => "single".to_string(),
+    }
 }
 
 impl Default for Settings {
@@ -94,15 +116,19 @@ impl Default for Settings {
             load_run_retention_days: default_load_run_retention_days(),
             load_run_max_rows: default_load_run_max_rows(),
             explorer_recent_limit: default_explorer_recent_limit(),
+            param_history_enabled: default_param_history_enabled(),
+            param_form_layout: default_param_form_layout(),
         }
     }
 }
 
 /// 原始 settings JSON（无行时 None）；用于区分“无 locale 字段”与“显式 en-US”。
 pub fn read_settings_json(conn: &Connection) -> anyhow::Result<Option<String>> {
-    conn.query_row("SELECT json FROM settings WHERE id = 1", [], |row| row.get(0))
-        .optional()
-        .map_err(Into::into)
+    conn.query_row("SELECT json FROM settings WHERE id = 1", [], |row| {
+        row.get(0)
+    })
+    .optional()
+    .map_err(Into::into)
 }
 
 fn has_user_data(conn: &Connection) -> anyhow::Result<bool> {
@@ -173,16 +199,16 @@ pub fn get(conn: &Connection) -> anyhow::Result<Settings> {
         Some(json) => serde_json::from_str(&json).unwrap_or_default(),
         None => Settings::default(),
     };
-    settings.explorer_recent_limit =
-        clamp_explorer_recent_limit(settings.explorer_recent_limit);
+    settings.explorer_recent_limit = clamp_explorer_recent_limit(settings.explorer_recent_limit);
+    settings.param_form_layout = normalize_param_form_layout(&settings.param_form_layout);
     Ok(settings)
 }
 
 /// 写入设置
 pub fn update(conn: &Connection, settings: &Settings) -> anyhow::Result<()> {
     let mut settings = settings.clone();
-    settings.explorer_recent_limit =
-        clamp_explorer_recent_limit(settings.explorer_recent_limit);
+    settings.explorer_recent_limit = clamp_explorer_recent_limit(settings.explorer_recent_limit);
+    settings.param_form_layout = normalize_param_form_layout(&settings.param_form_layout);
     let json = serde_json::to_string(&settings)?;
     conn.execute(
         "INSERT INTO settings (id, json) VALUES (1, ?1)
@@ -219,6 +245,8 @@ mod tests {
         assert_eq!(defaults.request_timeout_secs, 30);
         assert_eq!(defaults.locale, "en-US");
         assert_eq!(defaults.explorer_recent_limit, 10);
+        assert!(defaults.param_history_enabled);
+        assert_eq!(defaults.param_form_layout, "single");
 
         let custom = Settings {
             request_timeout_secs: 5,
@@ -250,6 +278,8 @@ mod tests {
         assert_eq!(loaded.load_run_retention_days, 30);
         assert_eq!(loaded.load_run_max_rows, 50);
         assert_eq!(loaded.explorer_recent_limit, 10);
+        assert!(loaded.param_history_enabled);
+        assert_eq!(loaded.param_form_layout, "single");
         // get 的 serde default 是 en-US；旧库判定由 resolve_locale 负责。
         assert_eq!(loaded.locale, "en-US");
     }
@@ -262,11 +292,8 @@ mod tests {
             ..Default::default()
         })
         .expect("序列化失败");
-        conn.execute(
-            "INSERT INTO settings (id, json) VALUES (1, ?1)",
-            [raw],
-        )
-        .expect("写入失败");
+        conn.execute("INSERT INTO settings (id, json) VALUES (1, ?1)", [raw])
+            .expect("写入失败");
         assert_eq!(get(&conn).expect("读取失败").explorer_recent_limit, 50);
 
         update(
@@ -278,16 +305,56 @@ mod tests {
         )
         .expect("写入失败");
         let stored: String = conn
-            .query_row("SELECT json FROM settings WHERE id = 1", [], |row| row.get(0))
+            .query_row("SELECT json FROM settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
             .expect("读取失败");
         let parsed: Settings = serde_json::from_str(&stored).expect("解析失败");
         assert_eq!(parsed.explorer_recent_limit, 50);
     }
 
     #[test]
+    fn param_form_layout_normalizes_invalid_values() {
+        let (_dir, conn) = temp_conn();
+        let custom = Settings {
+            param_form_layout: "double".to_string(),
+            ..Default::default()
+        };
+        update(&conn, &custom).expect("写入失败");
+        assert_eq!(get(&conn).expect("读取失败").param_form_layout, "double");
+
+        // 非法值写入时回退 single
+        let invalid = Settings {
+            param_form_layout: "triple".to_string(),
+            ..Default::default()
+        };
+        update(&conn, &invalid).expect("写入失败");
+        let stored: String = conn
+            .query_row("SELECT json FROM settings WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .expect("读取失败");
+        let parsed: Settings = serde_json::from_str(&stored).expect("解析失败");
+        assert_eq!(parsed.param_form_layout, "single");
+
+        // 手工改库为非法值时读取也回退 single
+        let raw = serde_json::json!({"param_form_layout": "weird"}).to_string();
+        conn.execute(
+            "INSERT INTO settings (id, json) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET json = excluded.json",
+            [raw],
+        )
+        .expect("写入失败");
+        assert_eq!(get(&conn).expect("读取失败").param_form_layout, "single");
+    }
+
+    #[test]
     fn initialize_fresh_db_is_en_and_writes_row() {
         let (_dir, mut conn) = temp_conn();
-        assert_eq!(initialize_locale(&mut conn).expect("初始化失败"), Locale::EnUs);
+        assert_eq!(
+            initialize_locale(&mut conn).expect("初始化失败"),
+            Locale::EnUs
+        );
         assert!(read_settings_json(&conn).expect("读取失败").is_some());
         assert_eq!(get(&conn).expect("读取失败").locale, "en-US");
     }
@@ -295,9 +362,15 @@ mod tests {
     #[test]
     fn initialize_new_db_after_server_stays_en() {
         let (_dir, mut conn) = temp_conn();
-        assert_eq!(initialize_locale(&mut conn).expect("初始化失败"), Locale::EnUs);
+        assert_eq!(
+            initialize_locale(&mut conn).expect("初始化失败"),
+            Locale::EnUs
+        );
         insert_server(&conn);
-        assert_eq!(initialize_locale(&mut conn).expect("初始化失败"), Locale::EnUs);
+        assert_eq!(
+            initialize_locale(&mut conn).expect("初始化失败"),
+            Locale::EnUs
+        );
         assert_eq!(get(&conn).expect("读取失败").locale, "en-US");
     }
 
@@ -305,7 +378,10 @@ mod tests {
     fn initialize_legacy_data_without_settings_is_zh() {
         let (_dir, mut conn) = temp_conn();
         insert_server(&conn);
-        assert_eq!(initialize_locale(&mut conn).expect("初始化失败"), Locale::ZhCn);
+        assert_eq!(
+            initialize_locale(&mut conn).expect("初始化失败"),
+            Locale::ZhCn
+        );
         assert_eq!(get(&conn).expect("读取失败").locale, "zh-CN");
     }
 
@@ -318,7 +394,10 @@ mod tests {
         )
         .expect("写入失败");
 
-        assert_eq!(initialize_locale(&mut conn).expect("初始化失败"), Locale::ZhCn);
+        assert_eq!(
+            initialize_locale(&mut conn).expect("初始化失败"),
+            Locale::ZhCn
+        );
         let loaded = get(&conn).expect("读取失败");
         assert_eq!(loaded.locale, "zh-CN");
         assert_eq!(loaded.history_retention_days, 7);
@@ -334,11 +413,17 @@ mod tests {
         };
         update(&conn, &settings).expect("写入失败");
         insert_server(&conn);
-        assert_eq!(initialize_locale(&mut conn).expect("初始化失败"), Locale::EnUs);
+        assert_eq!(
+            initialize_locale(&mut conn).expect("初始化失败"),
+            Locale::EnUs
+        );
 
         settings.locale = "zh-CN".to_string();
         update(&conn, &settings).expect("写入失败");
-        assert_eq!(initialize_locale(&mut conn).expect("初始化失败"), Locale::ZhCn);
+        assert_eq!(
+            initialize_locale(&mut conn).expect("初始化失败"),
+            Locale::ZhCn
+        );
     }
 
     #[test]
@@ -349,7 +434,10 @@ mod tests {
             ..Default::default()
         };
         update(&conn, &settings).expect("写入失败");
-        assert_eq!(initialize_locale(&mut conn).expect("初始化失败"), Locale::EnUs);
+        assert_eq!(
+            initialize_locale(&mut conn).expect("初始化失败"),
+            Locale::EnUs
+        );
         assert_eq!(get(&conn).expect("读取失败").locale, "en-US");
     }
 

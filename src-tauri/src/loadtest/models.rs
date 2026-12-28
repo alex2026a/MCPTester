@@ -20,6 +20,8 @@ pub const MAX_STAGES: usize = 12;
 pub const MAX_STAGE_SECS: u64 = 3600;
 pub const MAX_TOTAL_SECS: u64 = 7200;
 pub const MAX_OPERATIONS: usize = 50;
+pub const MAX_SCENARIOS: usize = 50;
+pub const MAX_SCENARIO_STEPS: usize = 50;
 pub const MAX_WEIGHT: u32 = 1000;
 pub const MAX_THINK_MS: u64 = 60_000;
 pub const MAX_TIMEOUT_SECS: u64 = 300;
@@ -53,6 +55,26 @@ pub struct LoadOperation {
     pub case_id: String,
     #[serde(default = "default_weight")]
     pub weight: u32,
+}
+
+/// 复合场景：一轮 VU 按顺序执行 `steps` 中的全部用例。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct LoadScenario {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_weight")]
+    pub weight: u32,
+    #[serde(default)]
+    pub steps: Vec<String>,
+}
+
+/// 运行期场景快照（步骤只保留 case_id，用例快照由 operations 表解析）。
+#[derive(Clone, Debug)]
+pub struct LoadScenarioRuntime {
+    pub id: String,
+    pub name: String,
+    pub weight: u32,
+    pub steps: Vec<String>,
 }
 
 fn default_weight() -> u32 {
@@ -95,6 +117,9 @@ pub struct LoadProfile {
     pub timeout_secs: u64,
     #[serde(default)]
     pub operations: Vec<LoadOperation>,
+    /// 非空时启用复合场景模式；每个 VU 迭代执行一个完整场景。
+    #[serde(default)]
+    pub scenarios: Vec<LoadScenario>,
     #[serde(default)]
     pub allow_write: bool,
     #[serde(default)]
@@ -117,6 +142,7 @@ impl Default for LoadProfile {
             think_time_max_ms: 0,
             timeout_secs: default_timeout_secs(),
             operations: Vec::new(),
+            scenarios: Vec::new(),
             allow_write: false,
             allow_unknown: false,
             abort_error_rate: default_abort_error_rate(),
@@ -215,6 +241,25 @@ pub struct LoadOperationSummary {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
+pub struct LoadScenarioSummary {
+    pub scenario_id: String,
+    pub name: String,
+    pub weight: u32,
+    pub steps: u64,
+    pub total: u64,
+    pub ok: u64,
+    pub errors: u64,
+    pub canceled: u64,
+    pub success_rate: f64,
+    pub tps: f64,
+    pub avg_ms: f64,
+    pub p50_ms: u64,
+    pub p95_ms: u64,
+    pub p99_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct LoadSummary {
     pub total: u64,
     pub eligible: u64,
@@ -231,6 +276,14 @@ pub struct LoadSummary {
     pub error_rate: f64,
     pub duration_ms: u64,
     pub rps: f64,
+    /// 场景级 TPS（每秒完成的场景迭代数）；单调用模式等于调用 RPS。
+    pub tps: f64,
+    pub scenario_total: u64,
+    pub scenario_ok: u64,
+    pub scenario_errors: u64,
+    pub scenario_canceled: u64,
+    pub scenario_success_rate: f64,
+    pub scenario_error_rate: f64,
     pub p50_ms: u64,
     pub p90_ms: u64,
     pub p95_ms: u64,
@@ -243,6 +296,7 @@ pub struct LoadSummary {
     pub result_bytes: u64,
     pub max_vus: u32,
     pub operations: Vec<LoadOperationSummary>,
+    pub scenarios: Vec<LoadScenarioSummary>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -258,6 +312,12 @@ pub struct LoadSeriesPoint {
     pub error_delta: u64,
     pub error_rate: f64,
     pub rps: f64,
+    /// 场景级 TPS（单调用模式等于 rps）。
+    pub tps: f64,
+    pub scenario_completed_delta: u64,
+    pub scenario_ok_delta: u64,
+    pub scenario_error_delta: u64,
+    pub scenario_error_rate: f64,
     pub p50_ms: u64,
     pub p95_ms: u64,
     pub p99_ms: u64,
@@ -267,6 +327,8 @@ pub struct LoadSeriesPoint {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LoadErrorSample {
     pub at: DateTime<Utc>,
+    #[serde(default)]
+    pub scenario_name: Option<String>,
     pub case_name: String,
     pub method: TestMethod,
     pub target: String,
@@ -372,6 +434,8 @@ pub struct LoadRunSummary {
     pub total: u64,
     pub success_rate: f64,
     pub rps: f64,
+    pub tps: f64,
+    pub scenario_total: u64,
     pub p95_ms: u64,
     pub p99_ms: u64,
     pub duration_ms: u64,
@@ -380,7 +444,8 @@ pub struct LoadRunSummary {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct LoadTick {
     pub run_id: String,
     pub elapsed_ms: u64,
@@ -395,6 +460,13 @@ pub struct LoadTick {
     pub errors: u64,
     pub inflight: u64,
     pub rps: f64,
+    pub tps: f64,
+    pub scenario_mode: bool,
+    pub scenario_total: u64,
+    pub scenario_ok: u64,
+    pub scenario_errors: u64,
+    pub scenario_canceled: u64,
+    pub scenario_error_rate: f64,
     pub p50_ms: u64,
     pub p95_ms: u64,
     pub p99_ms: u64,
@@ -527,9 +599,8 @@ mod tests {
 
     #[test]
     fn old_stage_defaults_ramp_to_zero() {
-        let stage: LoadStage =
-            serde_json::from_str(r#"{"duration_secs":10,"target_vus":5}"#)
-                .expect("旧 stage 反序列化失败");
+        let stage: LoadStage = serde_json::from_str(r#"{"duration_secs":10,"target_vus":5}"#)
+            .expect("旧 stage 反序列化失败");
         assert_eq!(stage.ramp_secs, 0);
     }
 

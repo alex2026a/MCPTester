@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use crate::i18n;
+use async_trait::async_trait;
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use oauth2::TokenResponse;
@@ -23,9 +23,7 @@ use url::Url;
 use crate::credentials;
 use crate::mcp::models::{HttpConfig, OAuthConfig, OAuthParam};
 use crate::storage::Database;
-use crate::storage::oauth_repo::{
-    self, ClientSecretSource, OAuthCredentialRow, RegistrationKind,
-};
+use crate::storage::oauth_repo::{self, ClientSecretSource, OAuthCredentialRow, RegistrationKind};
 
 use super::callback::{self, CallbackListener};
 use super::error::{OAuthError, map_auth_error, sanitize_detail};
@@ -199,7 +197,10 @@ impl OAuthService {
             .with_read(move |conn| oauth_repo::get(conn, &server_id))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: i18n::ta("oauth_service.read_credentials_failed", &[("error", e.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.read_credentials_failed",
+                    &[("error", e.to_string())],
+                ),
             })
     }
 
@@ -208,7 +209,10 @@ impl OAuthService {
             .with_write(move |conn| oauth_repo::upsert(conn, &row))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: i18n::ta("oauth_service.write_credentials_failed", &[("error", e.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.write_credentials_failed",
+                    &[("error", e.to_string())],
+                ),
             })
     }
 
@@ -218,7 +222,10 @@ impl OAuthService {
             .with_write(move |conn| oauth_repo::clear_token(conn, &server_id))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: i18n::ta("oauth_service.clear_token_failed", &[("error", e.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.clear_token_failed",
+                    &[("error", e.to_string())],
+                ),
             })
     }
 
@@ -297,7 +304,10 @@ impl OAuthService {
         }
 
         let http = McpOAuthHttpClient::new(cfg).map_err(|e| OAuthError::Config {
-            message: i18n::ta("oauth_service.http_client_failed", &[("error", e.to_string())]),
+            message: i18n::ta(
+                "oauth_service.http_client_failed",
+                &[("error", e.to_string())],
+            ),
         })?;
         let mut manager =
             AuthorizationManager::new_with_oauth_http_client(cfg.url.as_str(), Arc::new(http))
@@ -323,9 +333,11 @@ impl OAuthService {
 
         if has_token {
             let metadata = match challenge {
-                Some(challenge) => manager
-                    .resolve_metadata_from_challenge(Some(challenge))
-                    .await,
+                Some(challenge) => {
+                    manager
+                        .resolve_metadata_from_challenge(Some(challenge))
+                        .await
+                }
                 None => manager.resolve_metadata().await,
             }
             .map_err(|e| OAuthError::Metadata {
@@ -347,15 +359,15 @@ impl OAuthService {
     }
 
     /// 登录用 manager：只创建 manager；store 在 begin_login 解析身份后安装
-    async fn login_manager(
-        &self,
-        cfg: &HttpConfig,
-    ) -> Result<AuthorizationManager, OAuthError> {
+    async fn login_manager(&self, cfg: &HttpConfig) -> Result<AuthorizationManager, OAuthError> {
         let oauth = cfg.oauth.as_ref().ok_or_else(|| OAuthError::Config {
             message: i18n::t("oauth_service.missing_config"),
         })?;
         let http = McpOAuthHttpClient::new(cfg).map_err(|e| OAuthError::Config {
-            message: i18n::ta("oauth_service.http_client_failed", &[("error", e.to_string())]),
+            message: i18n::ta(
+                "oauth_service.http_client_failed",
+                &[("error", e.to_string())],
+            ),
         })?;
         let mut manager =
             AuthorizationManager::new_with_oauth_http_client(cfg.url.as_str(), Arc::new(http))
@@ -401,7 +413,12 @@ impl OAuthService {
         let secret = self
             .client_secret_for(row, &client_id, identity.kind)
             .await?
-            .or_else(|| oauth.client_secret.clone().filter(|secret| !secret.is_empty()));
+            .or_else(|| {
+                oauth
+                    .client_secret
+                    .clone()
+                    .filter(|secret| !secret.is_empty())
+            });
         let config = OAuthClientConfig::new(
             client_id,
             identity
@@ -532,7 +549,10 @@ impl OAuthService {
             Ok(value) => Ok(Some(value)),
             Err(crate::core::errors::AppError::CredentialNotFound) => Ok(None),
             Err(e) => Err(OAuthError::Storage {
-                message: i18n::ta("oauth_service.read_client_secret_failed", &[("error", e.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.read_client_secret_failed",
+                    &[("error", e.to_string())],
+                ),
             }),
         }
     }
@@ -576,12 +596,7 @@ impl OAuthService {
 
         let row = self.load_row(server_id).await?;
         let requested_scopes = requested_scopes(oauth, row.as_ref(), challenge.as_deref());
-        let identity = FreshLoginIdentity::resolve(
-            oauth,
-            row.as_ref(),
-            &metadata,
-            &redirect_uri,
-        )?;
+        let identity = FreshLoginIdentity::resolve(oauth, row.as_ref(), &metadata, &redirect_uri)?;
         self.reconcile_identity(server_id, row.as_ref(), &identity)
             .await?;
         self.install_store(&mut manager, server_id, cfg, &identity)
@@ -599,7 +614,12 @@ impl OAuthService {
         } else if let Some(id) = client_id.clone() {
             self.client_secret_for(row.as_ref(), &id, Some(identity.kind))
                 .await?
-                .or_else(|| oauth.client_secret.clone().filter(|value| !value.is_empty()))
+                .or_else(|| {
+                    oauth
+                        .client_secret
+                        .clone()
+                        .filter(|value| !value.is_empty())
+                })
         } else {
             None
         };
@@ -768,7 +788,10 @@ impl OAuthService {
         match secret {
             Some(secret) if !self.portable => {
                 credentials::set_secret(&base, secret).map_err(|e| OAuthError::Storage {
-                    message: i18n::ta("oauth_service.write_client_secret_failed", &[("error", e.to_string())]),
+                    message: i18n::ta(
+                        "oauth_service.write_client_secret_failed",
+                        &[("error", e.to_string())],
+                    ),
                 })?;
                 Ok((Some(base), None))
             }
@@ -805,9 +828,9 @@ impl OAuthService {
         } else {
             None
         };
-        let identity_changed = old.as_ref().is_some_and(|row| {
-            row.client_id != client_id || row.registration_kind != kind
-        });
+        let identity_changed = old
+            .as_ref()
+            .is_some_and(|row| row.client_id != client_id || row.registration_kind != kind);
         let row = OAuthCredentialRow {
             server_id: server_id.to_string(),
             refresh_ref: None,
@@ -1034,8 +1057,12 @@ impl OAuthService {
             configured: true,
             authorized: cache_has_token || refreshable,
             refreshable,
-            client_id: identity.client_id.or_else(|| row.as_ref().and_then(|row| row.client_id.clone())),
-            registration: identity.kind.or_else(|| row.as_ref().and_then(|row| row.registration_kind)),
+            client_id: identity
+                .client_id
+                .or_else(|| row.as_ref().and_then(|row| row.client_id.clone())),
+            registration: identity
+                .kind
+                .or_else(|| row.as_ref().and_then(|row| row.registration_kind)),
             client_metadata_url: oauth.client_metadata_url.clone(),
             token_endpoint_auth_method: oauth.token_endpoint_auth_method.clone(),
             scopes: row
@@ -1169,10 +1196,7 @@ impl OAuthService {
             .and_then(|(_, token)| token)
             .map(|token| token.token_type().as_ref().to_string())
             .unwrap_or_else(|| "Bearer".to_string());
-        let expires_at = self
-            .status_with_config(server_id, cfg)
-            .await?
-            .expires_at;
+        let expires_at = self.status_with_config(server_id, cfg).await?.expires_at;
         Ok(OAuthAccessToken {
             access_token,
             token_type,
@@ -1202,7 +1226,10 @@ impl OAuthService {
             .with_write(move |conn| oauth_repo::clear_registration(conn, &server_id_owned))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: i18n::ta("oauth_service.clear_registration_failed", &[("error", e.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.clear_registration_failed",
+                    &[("error", e.to_string())],
+                ),
             })?;
         Ok(OAuthRegistrationClearResult {
             cleared: true,
@@ -1269,7 +1296,10 @@ impl OAuthService {
             Ok(value) => Ok(Some(value)),
             Err(crate::core::errors::AppError::CredentialNotFound) => Ok(None),
             Err(e) => Err(OAuthError::Storage {
-                message: i18n::ta("oauth_service.read_refresh_token_failed", &[("error", e.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.read_refresh_token_failed",
+                    &[("error", e.to_string())],
+                ),
             }),
         }
     }
@@ -1326,13 +1356,23 @@ impl OAuthService {
             .client_secret_for(Some(row), &client_id, identity.kind)
             .await
             .map_err(|e| e.to_string())?
-            .or_else(|| oauth.client_secret.clone().filter(|value| !value.is_empty()));
+            .or_else(|| {
+                oauth
+                    .client_secret
+                    .clone()
+                    .filter(|value| !value.is_empty())
+            });
         let method = choose_auth_method(&auth_methods, oauth.token_endpoint_auth_method.as_deref());
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .danger_accept_invalid_certs(cfg.allow_insecure_tls)
             .build()
-            .map_err(|e| i18n::ta("oauth_service.revoke_client_failed", &[("error", e.to_string())]))?;
+            .map_err(|e| {
+                i18n::ta(
+                    "oauth_service.revoke_client_failed",
+                    &[("error", e.to_string())],
+                )
+            })?;
         let mut form: Vec<(String, String)> = vec![
             ("token".to_string(), token.to_string()),
             ("token_type_hint".to_string(), hint.to_string()),
@@ -1346,10 +1386,7 @@ impl OAuthService {
                     url::form_urlencoded::byte_serialize(secret.as_bytes()).collect();
                 let basic = base64::engine::general_purpose::STANDARD
                     .encode(format!("{encoded_id}:{encoded_secret}"));
-                builder = builder.header(
-                    reqwest::header::AUTHORIZATION,
-                    format!("Basic {basic}"),
-                );
+                builder = builder.header(reqwest::header::AUTHORIZATION, format!("Basic {basic}"));
             }
             ("client_secret_post", Some(secret)) => {
                 form.push(("client_id".to_string(), client_id));
@@ -1360,7 +1397,10 @@ impl OAuthService {
             }
         }
         let body = url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(form.iter().map(|(key, value)| (key.as_str(), value.as_str())))
+            .extend_pairs(
+                form.iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str())),
+            )
             .finish();
         let response = builder
             .header(
@@ -1370,11 +1410,19 @@ impl OAuthService {
             .body(body)
             .send()
             .await
-            .map_err(|e| i18n::ta("oauth_service.revoke_request_failed", &[("error", e.to_string())]))?;
+            .map_err(|e| {
+                i18n::ta(
+                    "oauth_service.revoke_request_failed",
+                    &[("error", e.to_string())],
+                )
+            })?;
         if response.status().is_success() {
             Ok(())
         } else {
-            Err(i18n::ta("oauth_service.revoke_http_status", &[("status", response.status().to_string())]))
+            Err(i18n::ta(
+                "oauth_service.revoke_http_status",
+                &[("status", response.status().to_string())],
+            ))
         }
     }
 
@@ -1396,7 +1444,10 @@ impl OAuthService {
             .with_write(move |conn| oauth_repo::delete(conn, &server_id_owned))
             .await
             .map_err(|e| OAuthError::Storage {
-                message: i18n::ta("oauth_service.delete_credentials_failed", &[("error", e.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.delete_credentials_failed",
+                    &[("error", e.to_string())],
+                ),
             })?;
         self.token_caches.lock().await.remove(server_id);
         // 不删除 refresh lock：避免 clear 后新锁绕过与旧 refresh 的串行化
@@ -1417,12 +1468,8 @@ impl OAuthService {
             return Ok(());
         };
         let target = StoredIdentity::for_config(oauth, Some(&row));
-        let fingerprint = config_fingerprint(
-            cfg,
-            target.kind,
-            target.client_id.as_deref(),
-            Some(&row),
-        );
+        let fingerprint =
+            config_fingerprint(cfg, target.kind, target.client_id.as_deref(), Some(&row));
         let token_changed = row.config_fingerprint.as_deref() != Some(fingerprint.as_str());
         let kind_changed = row.registration_kind != target.kind;
         let client_changed = row.client_id != target.client_id;
@@ -1557,11 +1604,7 @@ async fn run_callback_flow(
             let current = if let Some(value) = row.refresh_token.clone() {
                 Some(value)
             } else if let Some(reference) = row.refresh_ref.as_deref() {
-                credentials::get_secret_chunked(
-                    reference,
-                    row.refresh_chunks.max(0) as u32,
-                )
-                .ok()
+                credentials::get_secret_chunked(reference, row.refresh_chunks.max(0) as u32).ok()
             } else {
                 None
             };
@@ -1576,7 +1619,10 @@ async fn run_callback_flow(
         })
         .await
         .map_err(|e| OAuthError::Storage {
-            message: i18n::ta("oauth_service.clear_canceled_token_failed", &[("error", e.to_string())]),
+            message: i18n::ta(
+                "oauth_service.clear_canceled_token_failed",
+                &[("error", e.to_string())],
+            ),
         })?;
         return Err(OAuthError::Canceled);
     }
@@ -1608,7 +1654,10 @@ async fn run_callback_flow(
     })
     .await
     .map_err(|e| OAuthError::Storage {
-        message: i18n::ta("oauth_service.update_login_state_failed", &[("error", e.to_string())]),
+        message: i18n::ta(
+            "oauth_service.update_login_state_failed",
+            &[("error", e.to_string())],
+        ),
     })?;
     Ok(())
 }
@@ -1652,7 +1701,10 @@ fn append_authorize_params(url: &str, params: &[OAuthParam]) -> Result<String, O
         return Ok(url.to_string());
     }
     let mut parsed = Url::parse(url).map_err(|e| OAuthError::Config {
-        message: i18n::ta("oauth_service.authorize_url_parse_failed", &[("error", e.to_string())]),
+        message: i18n::ta(
+            "oauth_service.authorize_url_parse_failed",
+            &[("error", e.to_string())],
+        ),
     })?;
     let existing: std::collections::HashSet<String> = parsed
         .query_pairs()
@@ -1667,12 +1719,18 @@ fn append_authorize_params(url: &str, params: &[OAuthParam]) -> Result<String, O
         }
         if is_reserved_authorize_key(key) {
             return Err(OAuthError::Config {
-                message: i18n::ta("oauth_service.authorize_key_reserved", &[("key", key.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.authorize_key_reserved",
+                    &[("key", key.to_string())],
+                ),
             });
         }
         if existing.contains(&key.to_ascii_lowercase()) {
             return Err(OAuthError::Config {
-                message: i18n::ta("oauth_service.authorize_key_conflict", &[("key", key.to_string())]),
+                message: i18n::ta(
+                    "oauth_service.authorize_key_conflict",
+                    &[("key", key.to_string())],
+                ),
             });
         }
     }
@@ -1879,7 +1937,10 @@ fn validate_metadata(
 
 fn ensure_secure_url(value: &str, allow_insecure_http: bool) -> Result<(), OAuthError> {
     let url = Url::parse(value).map_err(|e| OAuthError::Metadata {
-        message: i18n::ta("oauth_service.endpoint_invalid", &[("error", e.to_string())]),
+        message: i18n::ta(
+            "oauth_service.endpoint_invalid",
+            &[("error", e.to_string())],
+        ),
     })?;
     let loopback = url
         .host_str()
@@ -1890,9 +1951,7 @@ fn ensure_secure_url(value: &str, allow_insecure_http: bool) -> Result<(), OAuth
                 || host == "::1"
         })
         .unwrap_or(false);
-    if url.scheme() != "https"
-        && !(url.scheme() == "http" && (loopback || allow_insecure_http))
-    {
+    if url.scheme() != "https" && !(url.scheme() == "http" && (loopback || allow_insecure_http)) {
         return Err(OAuthError::Metadata {
             message: i18n::ta(
                 "oauth_service.endpoint_https",
@@ -1960,10 +2019,7 @@ mod tests {
             Some("secret-a")
         );
 
-        service
-            .logout("s1", None, None)
-            .await
-            .expect("logout 失败");
+        service.logout("s1", None, None).await.expect("logout 失败");
         assert!(
             service.has_user_client_secret("s1").await,
             "logout 应保留 secret"

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { RunResult } from "./RunResult";
 import { applyLocale } from "../../stores/locale";
 import type {
   LoadCaseSnapshot,
+  LoadErrorSample,
   LoadOperation,
   LoadOperationSummary,
   LoadRun,
@@ -58,6 +60,7 @@ function makeRun(options: {
   profileOperations?: LoadOperation[];
   summaryOperations?: LoadOperationSummary[];
   summary?: Partial<LoadSummary>;
+  errors?: LoadErrorSample[];
 }): LoadRun {
   const operations = options.operations ?? [];
   const profileOperations =
@@ -145,7 +148,7 @@ function makeRun(options: {
       ...options.summary,
     },
     series: [],
-    errors: [],
+    errors: options.errors ?? [],
     started_at: now,
     finished_at: now,
   };
@@ -501,7 +504,10 @@ describe("RunResult 操作占比", () => {
     });
     render(<RunResult run={run} />);
 
-    expect(screen.getByText("Breakdown by operation")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Errors/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Run info" })).toBeInTheDocument();
+    expect(screen.getByText("Call breakdown")).toBeInTheDocument();
     expect(screen.getByText("Configured share")).toBeInTheDocument();
     expect(screen.getAllByText("Success rate").length).toBeGreaterThan(0);
     expect(
@@ -638,5 +644,139 @@ describe("RunResult 操作占比", () => {
     expect(screen.getAllByText("0s").length).toBeGreaterThan(0);
     expect(screen.getAllByText("15s").length).toBeGreaterThan(0);
     expect(screen.getByText("S1 · 10 VU")).toBeInTheDocument();
+    expect(screen.getByText("目标 VU")).toBeInTheDocument();
+    expect(screen.getByText("活动 VU")).toBeInTheDocument();
+  });
+
+  it("默认显示概览，错误样本与运行信息在独立页签", async () => {
+    const run = makeRun({
+      summary: {
+        total: 1,
+        eligible: 1,
+        tool_error: 1,
+        success_rate: 0,
+        error_rate: 1,
+      },
+      errors: [
+        {
+          at: "2026-11-14T10:00:05Z",
+          case_name: "echo",
+          method: "tools_call",
+          target: "echo",
+          status: "tool_error",
+          duration_ms: 12,
+          message: "boom",
+        },
+      ],
+    });
+    render(<RunResult run={run} />);
+
+    const overviewTab = screen.getByRole("tab", { name: "概览" });
+    expect(overviewTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText("boom")).not.toBeInTheDocument();
+    expect(screen.queryByText("应用版本")).not.toBeInTheDocument();
+
+    const errorsTab = screen.getByRole("tab", { name: /错误/ });
+    expect(within(errorsTab).getByText("1")).toBeInTheDocument();
+
+    await userEvent.click(errorsTab);
+
+    expect(screen.getByRole("tab", { name: /错误/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("boom")).toBeInTheDocument();
+    expect(screen.getByText("工具错误")).toBeInTheDocument();
+    expect(screen.getByText("时间")).toBeInTheDocument();
+    expect(
+      screen.getByText("共 1 次错误，展示最近 1 条样本。"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("metric-p95")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "运行信息" }));
+
+    expect(screen.getByText("运行环境")).toBeInTheDocument();
+    expect(screen.getByText("压测配置")).toBeInTheDocument();
+    expect(screen.getByText("应用版本")).toBeInTheDocument();
+    expect(screen.getByText("S1 · 60s · 10 VU · 爬坡 0s")).toBeInTheDocument();
+    expect(screen.getByText("20261112")).toBeInTheDocument();
+    expect(screen.queryByText("boom")).not.toBeInTheDocument();
+  });
+
+  it("错误页签无样本时显示空态", async () => {
+    render(<RunResult run={makeRun({})} />);
+
+    await userEvent.click(screen.getByRole("tab", { name: "错误" }));
+
+    expect(screen.getByText("无错误样本")).toBeInTheDocument();
+  });
+
+  it("场景模式展示场景 TPS 与按场景拆分", () => {
+    const run = makeRun({
+      operations: [
+        caseSnapshot("c1", "list", 1),
+        caseSnapshot("c2", "create", 1),
+      ],
+      summaryOperations: [
+        opSummary("c1", "list", 1, {
+          total: 10,
+          eligible: 10,
+          ok: 10,
+          success_rate: 1,
+        }),
+        opSummary("c2", "create", 1, {
+          total: 10,
+          eligible: 10,
+          ok: 9,
+          errors: 1,
+          success_rate: 0.9,
+        }),
+      ],
+      summary: {
+        total: 20,
+        eligible: 20,
+        ok: 19,
+        tool_error: 1,
+        success_rate: 0.95,
+        error_rate: 0.05,
+        tps: 5,
+        rps: 10,
+        scenario_total: 10,
+        scenario_ok: 9,
+        scenario_errors: 1,
+        scenario_success_rate: 0.9,
+        scenario_error_rate: 0.1,
+        scenarios: [
+          {
+            scenario_id: "s1",
+            name: "下单流程",
+            weight: 1,
+            steps: 2,
+            total: 10,
+            ok: 9,
+            errors: 1,
+            canceled: 0,
+            success_rate: 0.9,
+            tps: 5,
+            avg_ms: 120,
+            p50_ms: 100,
+            p95_ms: 180,
+            p99_ms: 220,
+          },
+        ],
+      },
+    });
+    run.profile.scenarios = [
+      { id: "s1", name: "下单流程", weight: 1, steps: ["c1", "c2"] },
+    ];
+    render(<RunResult run={run} />);
+
+    expect(screen.getByTestId("metric-TPS")).toHaveTextContent("5.00");
+    expect(screen.getByTestId("metric-调用/s")).toHaveTextContent("10.00");
+    expect(screen.getByText("按场景拆分")).toBeInTheDocument();
+    const scenarioRow = row("下单流程");
+    expect(within(scenarioRow).getByText("2")).toBeInTheDocument();
+    expect(within(scenarioRow).getByText("5.00")).toBeInTheDocument();
+    expect(within(scenarioRow).getByText("90.0%")).toBeInTheDocument();
   });
 });

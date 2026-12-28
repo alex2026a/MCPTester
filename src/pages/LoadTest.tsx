@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { EmptyState } from "../components/EmptyState";
 import { ServerSelect } from "../components/ServerSelect";
 import { ServerStatusActions } from "../components/ServerStatusActions";
+import { ConnectionBanner } from "../components/ConnectionBanner";
 import { LiveDashboard } from "../components/loadtest/LiveDashboard";
 import { ProfileDialog } from "../components/loadtest/ProfileDialog";
 import { RunResult } from "../components/loadtest/RunResult";
@@ -195,6 +196,10 @@ export function LoadTest() {
         </span>
       </div>
 
+      {activeServer && !ready ? (
+        <ConnectionBanner server={activeServer} />
+      ) : null}
+
       {live ? (
         <LiveDashboard
           runId={live.runId}
@@ -266,7 +271,12 @@ export function LoadTest() {
                     <div className="mt-0.5 flex gap-2 text-[10px] text-slate-500">
                       <span>{t("loadTest.calls", { count: run.total })}</span>
                       <span>{formatPercent(run.success_rate, 0)}</span>
-                      <span>{run.rps.toFixed(1)} req/s</span>
+                      <span>
+                        {(run.scenario_total ?? 0) > 0 ||
+                        (run.tps ?? 0) > 0
+                          ? `${(run.tps ?? 0).toFixed(1)} ${t("loadTest.tpsUnit")}`
+                          : `${run.rps.toFixed(1)} req/s`}
+                      </span>
                       <span>p95 {run.p95_ms}ms</span>
                     </div>
                   </button>

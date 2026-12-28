@@ -33,6 +33,14 @@ export interface LoadOperation {
   weight: number;
 }
 
+/** 复合场景：一轮 VU 按顺序执行 steps 中的全部用例。 */
+export interface LoadScenario {
+  id: string;
+  name: string;
+  weight: number;
+  steps: string[];
+}
+
 export interface LoadProfile {
   name: string;
   session_mode: LoadSessionMode;
@@ -41,6 +49,8 @@ export interface LoadProfile {
   think_time_max_ms: number;
   timeout_secs: number;
   operations: LoadOperation[];
+  /** 非空时启用复合场景模式。 */
+  scenarios?: LoadScenario[];
   allow_write: boolean;
   allow_unknown: boolean;
   abort_error_rate: number | null;
@@ -77,6 +87,23 @@ export interface LoadOperationSummary {
   p99_ms: number;
 }
 
+export interface LoadScenarioSummary {
+  scenario_id: string;
+  name: string;
+  weight: number;
+  steps: number;
+  total: number;
+  ok: number;
+  errors: number;
+  canceled: number;
+  success_rate: number;
+  tps: number;
+  avg_ms: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+}
+
 export interface LoadSummary {
   total: number;
   eligible: number;
@@ -93,6 +120,14 @@ export interface LoadSummary {
   error_rate: number;
   duration_ms: number;
   rps: number;
+  /** 场景级 TPS；单调用模式等于 rps。 */
+  tps?: number;
+  scenario_total?: number;
+  scenario_ok?: number;
+  scenario_errors?: number;
+  scenario_canceled?: number;
+  scenario_success_rate?: number;
+  scenario_error_rate?: number;
   p50_ms: number;
   p90_ms: number;
   p95_ms: number;
@@ -105,6 +140,7 @@ export interface LoadSummary {
   result_bytes: number;
   max_vus: number;
   operations: LoadOperationSummary[];
+  scenarios?: LoadScenarioSummary[];
 }
 
 export interface LoadSeriesPoint {
@@ -117,6 +153,11 @@ export interface LoadSeriesPoint {
   error_delta: number;
   error_rate: number;
   rps: number;
+  tps?: number;
+  scenario_completed_delta?: number;
+  scenario_ok_delta?: number;
+  scenario_error_delta?: number;
+  scenario_error_rate?: number;
   p50_ms: number;
   p95_ms: number;
   p99_ms: number;
@@ -125,6 +166,7 @@ export interface LoadSeriesPoint {
 
 export interface LoadErrorSample {
   at: string;
+  scenario_name?: string | null;
   case_name: string;
   method: TestMethod;
   target: string;
@@ -189,6 +231,8 @@ export interface LoadRunSummary {
   total: number;
   success_rate: number;
   rps: number;
+  tps?: number;
+  scenario_total?: number;
   p95_ms: number;
   p99_ms: number;
   duration_ms: number;
@@ -211,6 +255,13 @@ export interface LoadTick {
   errors: number;
   inflight: number;
   rps: number;
+  tps?: number;
+  scenario_mode?: boolean;
+  scenario_total?: number;
+  scenario_ok?: number;
+  scenario_errors?: number;
+  scenario_canceled?: number;
+  scenario_error_rate?: number;
   p50_ms: number;
   p95_ms: number;
   p99_ms: number;

@@ -68,22 +68,19 @@ impl OAuthError {
 
     pub fn to_info(&self) -> McpErrorInfo {
         let message = match self {
-            OAuthError::PortInUse { port } => i18n::ta(
-                "oauth_error.port_in_use",
-                &[("port", port.to_string())],
-            ),
+            OAuthError::PortInUse { port } => {
+                i18n::ta("oauth_error.port_in_use", &[("port", port.to_string())])
+            }
             OAuthError::InvalidRedirect { message } => i18n::ta(
                 "oauth_error.invalid_redirect",
                 &[("message", message.clone())],
             ),
-            OAuthError::Metadata { message } => i18n::ta(
-                "oauth_error.metadata",
-                &[("message", message.clone())],
-            ),
-            OAuthError::Registration { message } => i18n::ta(
-                "oauth_error.registration",
-                &[("message", message.clone())],
-            ),
+            OAuthError::Metadata { message } => {
+                i18n::ta("oauth_error.metadata", &[("message", message.clone())])
+            }
+            OAuthError::Registration { message } => {
+                i18n::ta("oauth_error.registration", &[("message", message.clone())])
+            }
             OAuthError::TokenExchange { message } => i18n::ta(
                 "oauth_error.token_exchange",
                 &[("message", message.clone())],
@@ -93,18 +90,15 @@ impl OAuthError {
                 &[("seconds", timeout_secs.to_string())],
             ),
             OAuthError::Canceled => i18n::t("oauth_error.canceled"),
-            OAuthError::Storage { message } => i18n::ta(
-                "oauth_error.storage",
-                &[("message", message.clone())],
-            ),
-            OAuthError::Config { message } => i18n::ta(
-                "oauth_error.config",
-                &[("message", message.clone())],
-            ),
-            OAuthError::Materialize { message } => i18n::ta(
-                "oauth_error.materialize",
-                &[("message", message.clone())],
-            ),
+            OAuthError::Storage { message } => {
+                i18n::ta("oauth_error.storage", &[("message", message.clone())])
+            }
+            OAuthError::Config { message } => {
+                i18n::ta("oauth_error.config", &[("message", message.clone())])
+            }
+            OAuthError::Materialize { message } => {
+                i18n::ta("oauth_error.materialize", &[("message", message.clone())])
+            }
             OAuthError::NoToken => i18n::t("oauth_error.no_token"),
             OAuthError::Internal { message } => i18n::ta(
                 "oauth_error.internal_error",

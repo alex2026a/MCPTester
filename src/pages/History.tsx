@@ -107,6 +107,7 @@ export function History() {
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ["history"] });
+    void queryClient.invalidateQueries({ queryKey: ["param-history"] });
     if (selected) {
       void queryClient.invalidateQueries({
         queryKey: ["history-detail", selected],

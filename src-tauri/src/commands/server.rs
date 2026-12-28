@@ -222,7 +222,10 @@ pub(crate) async fn add_server_inner(
             for (item, _, _) in &written {
                 let _ = credentials::delete_secret(&item.reference);
             }
-            return Err(i18n::ta("server.secret_write_failed", &[("error", e.to_string())]));
+            return Err(i18n::ta(
+                "server.secret_write_failed",
+                &[("error", e.to_string())],
+            ));
         }
         written.push((
             CredentialRef {
@@ -389,7 +392,6 @@ pub(crate) async fn update_server_inner(
     config.origin = existing.origin.clone();
 
     let mut new_refs: Vec<(CredentialRef, String)> = Vec::new(); // (index, keyring ref)
-    let mut to_delete_keys: Vec<(String, String)> = Vec::new(); // (kind, name) 旧值待删
     // v0.1.1：keep 语义保护——这些 (kind, name) 的旧 keyring 条目必须保留（修复此前被误删的问题）
     let mut keep_keys: Vec<(String, String)> = Vec::new();
     for secret in &draft.secrets {
@@ -402,15 +404,14 @@ pub(crate) async fn update_server_inner(
             SecretAction::Keep => {
                 keep_keys.push((kind_str, secret.key.clone()));
             }
-            SecretAction::Clear => {
-                to_delete_keys.push((kind_str, secret.key.clone()));
-            }
+            // clear：不写新值，由下方 old_refs 差值清理索引与旧 keyring 条目
+            SecretAction::Clear => {}
             SecretAction::Replace => {
                 let Some(value) = secret.value.as_deref().filter(|v| !v.is_empty()) else {
                     return Err(i18n::ta(
-            "server.secret_no_new_value",
-            &[("key", secret.key.clone())],
-        ));
+                        "server.secret_no_new_value",
+                        &[("key", secret.key.clone())],
+                    ));
                 };
                 // v0.1.1：掩码形态的值（含 "****"）不落库，按 keep 处理
                 // （防止编辑表单回显掩码后被误写回凭据库，导致真实 token 丢失）
@@ -425,8 +426,9 @@ pub(crate) async fn update_server_inner(
                 }
                 let nonce = credentials::new_nonce();
                 let reference = credentials::secret_ref(&id, kind, &secret.key, &nonce);
-                credentials::set_secret(&reference, value)
-                    .map_err(|e| i18n::ta("server.secret_write_failed", &[("error", e.to_string())]))?;
+                credentials::set_secret(&reference, value).map_err(|e| {
+                    i18n::ta("server.secret_write_failed", &[("error", e.to_string())])
+                })?;
                 new_refs.push((
                     CredentialRef {
                         server_id: id.clone(),
@@ -436,16 +438,29 @@ pub(crate) async fn update_server_inner(
                     },
                     reference,
                 ));
-                to_delete_keys.push((kind_str, secret.key.clone()));
             }
         }
     }
 
-    // 敏感值掩码（结合旧索引：keep 的项显示掩码标记）
-    mask_config_secrets_with_old(&mut config, &new_refs, &old_refs);
+    // 旧索引中既未保留也未替换的项（clear / 删除 / 改名）需要删除索引行；
+    // 替换项由 upsert_credential 原地更新，不能放进待删集合，否则会误删刚写入的新 ref。
+    let stale_index_keys: Vec<(String, String)> = old_refs
+        .iter()
+        .filter(|item| {
+            let key = (item.kind.clone(), item.name.clone());
+            !keep_keys.contains(&key)
+                && !new_refs
+                    .iter()
+                    .any(|(r, _)| r.kind == item.kind && r.name == item.name)
+        })
+        .map(|item| (item.kind.clone(), item.name.clone()))
+        .collect();
+
+    // 敏感值掩码（结合旧索引：仅 keep 的项显示掩码标记，clear 不回填掩码）
+    mask_config_secrets_with_old(&mut config, &new_refs, &old_refs, &keep_keys);
 
     let new_refs_clone = new_refs.clone();
-    let delete_keys = to_delete_keys.clone();
+    let delete_keys = stale_index_keys.clone();
     let config_for_tx = config.clone();
     let id_for_tx = id.clone();
     let result = state.db.with_write_blocking(move |conn| {
@@ -465,7 +480,10 @@ pub(crate) async fn update_server_inner(
         for (_, reference) in &new_refs {
             let _ = credentials::delete_secret(reference);
         }
-        return Err(i18n::ta("server.update_failed", &[("error", e.to_string())]));
+        return Err(i18n::ta(
+            "server.update_failed",
+            &[("error", e.to_string())],
+        ));
     }
 
     // 删除旧 keyring 条目（失败入 secret_cleanup）
@@ -872,6 +890,8 @@ fn apply_secret_value(config: &mut ServerConfig, kind: &str, name: &str, value: 
 /// 删除服务器（默认保留历史；connection 一并释放）
 #[tauri::command]
 pub async fn delete_server(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    // 与连接生命周期操作串行化：等待进行中的连接/重连完成后再删除，避免删除后重建幽灵句柄
+    let _guard = state.manager.lock_server_operation(&id).await;
     state.manager.remove(&id).await;
     let refs = state
         .db
@@ -909,12 +929,24 @@ pub async fn connect_server(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<ConnectionState, McpErrorInfo> {
-    let config = load_resolved_config(&state, &id)?;
+    let _guard = state.manager.lock_server_operation(&id).await;
+    connect_server_inner(&state, &id).await
+}
+
+/// 连接内部实现（调用方必须已持有该服务器的操作锁）
+pub(crate) async fn connect_server_inner(
+    state: &AppState,
+    id: &str,
+) -> Result<ConnectionState, McpErrorInfo> {
+    let config = load_resolved_config(state, id)?;
+    if !config.enabled {
+        return Err(config_error(i18n::t("server.disabled_cannot_connect")));
+    }
     let auth_manager = match config.http.as_ref() {
         Some(http) if http.oauth.is_some() => Some(
             state
                 .oauth
-                .manager_for(&id, http, crate::mcp::oauth::OAuthStoreMode::Persistent)
+                .manager_for(id, http, crate::mcp::oauth::OAuthStoreMode::Persistent)
                 .await
                 .map_err(|e| e.to_info())?,
         ),
@@ -928,13 +960,14 @@ pub async fn connect_server(
     // 记录最后连接时间（仅成功时）
     let _ = state
         .db
-        .with_write_blocking(|conn| server_repo::set_last_connected(conn, &id, Utc::now()));
+        .with_write_blocking(|conn| server_repo::set_last_connected(conn, id, Utc::now()));
     Ok(handle.state().await)
 }
 
 /// 断开
 #[tauri::command]
 pub async fn disconnect_server(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let _guard = state.manager.lock_server_operation(&id).await;
     state.manager.disconnect(&id).await;
     Ok(())
 }
@@ -945,8 +978,9 @@ pub async fn reconnect_server(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<ConnectionState, McpErrorInfo> {
+    let _guard = state.manager.lock_server_operation(&id).await;
     state.manager.disconnect(&id).await;
-    connect_server(state, id).await
+    connect_server_inner(&state, &id).await
 }
 
 /// 批量连接状态
@@ -1070,10 +1104,17 @@ fn validate_oauth(
             return Err(i18n::t("server.oauth_header_name_empty"));
         }
         if !header_keys.insert(key.clone()) {
-            return Err(i18n::ta("server.oauth_header_duplicate", &[("key", key.clone())]));
+            return Err(i18n::ta(
+                "server.oauth_header_duplicate",
+                &[("key", key.clone())],
+            ));
         }
     }
-    ensure_oauth_url(&http.url, &i18n::t("server.mcp_endpoint"), oauth.allow_insecure_http)?;
+    ensure_oauth_url(
+        &http.url,
+        &i18n::t("server.mcp_endpoint"),
+        oauth.allow_insecure_http,
+    )?;
     validate_authorize_params(oauth)?;
     if oauth.client_secret.is_some() && oauth.client_id.is_none() {
         return Err(i18n::t("server.secret_requires_client_id"));
@@ -1091,13 +1132,19 @@ fn validate_oauth(
         }
     }
     if let Some(method) = oauth.token_endpoint_auth_method.as_deref()
-        && !matches!(method, "client_secret_basic" | "client_secret_post" | "none")
+        && !matches!(
+            method,
+            "client_secret_basic" | "client_secret_post" | "none"
+        )
     {
         return Err(i18n::t("server.token_auth_invalid"));
     }
     for scope in &oauth.scopes {
         if scope.is_empty() || scope.chars().any(char::is_whitespace) {
-            return Err(i18n::ta("server.scope_invalid", &[("scope", scope.clone())]));
+            return Err(i18n::ta(
+                "server.scope_invalid",
+                &[("scope", scope.clone())],
+            ));
         }
     }
     for endpoint in [
@@ -1109,10 +1156,15 @@ fn validate_oauth(
     .into_iter()
     .flatten()
     {
-        ensure_oauth_url(endpoint, &i18n::t("server.oauth_endpoint"), oauth.allow_insecure_http)?;
+        ensure_oauth_url(
+            endpoint,
+            &i18n::t("server.oauth_endpoint"),
+            oauth.allow_insecure_http,
+        )?;
     }
     if let Some(value) = oauth.revocation_endpoint.as_deref() {
-        let url = url::Url::parse(value).map_err(|e| i18n::ta("server.revocation_invalid", &[("error", e.to_string())]))?;
+        let url = url::Url::parse(value)
+            .map_err(|e| i18n::ta("server.revocation_invalid", &[("error", e.to_string())]))?;
         if url.query().is_some() || url.fragment().is_some() {
             return Err(i18n::t("server.revocation_query"));
         }
@@ -1138,9 +1190,7 @@ fn validate_oauth(
 }
 
 /// 授权请求额外参数：key 字符集、保留参数、重复 key、CR/LF。
-fn validate_authorize_params(
-    oauth: &crate::mcp::models::OAuthConfig,
-) -> Result<(), String> {
+fn validate_authorize_params(oauth: &crate::mcp::models::OAuthConfig) -> Result<(), String> {
     const RESERVED: &[&str] = &[
         "state",
         "code_challenge",
@@ -1157,27 +1207,41 @@ fn validate_authorize_params(
         if key.is_empty() {
             return Err(i18n::t("server.authorize_key_empty"));
         }
-        if !key.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')
-        }) {
-            return Err(i18n::ta("server.authorize_key_invalid", &[("key", key.to_string())]));
+        if !key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+        {
+            return Err(i18n::ta(
+                "server.authorize_key_invalid",
+                &[("key", key.to_string())],
+            ));
         }
         let lower = key.to_ascii_lowercase();
         if RESERVED.contains(&lower.as_str()) {
-            return Err(i18n::ta("server.authorize_key_reserved", &[("key", key.to_string())]));
+            return Err(i18n::ta(
+                "server.authorize_key_reserved",
+                &[("key", key.to_string())],
+            ));
         }
         if !seen.insert(lower.clone()) {
-            return Err(i18n::ta("server.authorize_key_duplicate", &[("key", key.to_string())]));
+            return Err(i18n::ta(
+                "server.authorize_key_duplicate",
+                &[("key", key.to_string())],
+            ));
         }
         if param.value.contains('\r') || param.value.contains('\n') {
-            return Err(i18n::ta("server.authorize_value_newline", &[("key", key.to_string())]));
+            return Err(i18n::ta(
+                "server.authorize_value_newline",
+                &[("key", key.to_string())],
+            ));
         }
     }
     Ok(())
 }
 
 fn validate_client_metadata_url(value: &str) -> Result<(), String> {
-    let url = url::Url::parse(value).map_err(|e| i18n::ta("server.cimd_invalid", &[("error", e.to_string())]))?;
+    let url = url::Url::parse(value)
+        .map_err(|e| i18n::ta("server.cimd_invalid", &[("error", e.to_string())]))?;
     if url.scheme() != "https" {
         return Err(i18n::t("server.cimd_https"));
     }
@@ -1194,7 +1258,12 @@ fn validate_client_metadata_url(value: &str) -> Result<(), String> {
 }
 
 fn ensure_oauth_url(value: &str, label: &str, allow_insecure_http: bool) -> Result<(), String> {
-    let url = url::Url::parse(value).map_err(|e| i18n::ta("server.endpoint_invalid", &[("label", label.to_string()), ("error", e.to_string())]))?;
+    let url = url::Url::parse(value).map_err(|e| {
+        i18n::ta(
+            "server.endpoint_invalid",
+            &[("label", label.to_string()), ("error", e.to_string())],
+        )
+    })?;
     let loopback = url
         .host_str()
         .map(|host| {
@@ -1204,9 +1273,7 @@ fn ensure_oauth_url(value: &str, label: &str, allow_insecure_http: bool) -> Resu
                 || host == "::1"
         })
         .unwrap_or(false);
-    if url.scheme() != "https"
-        && !(url.scheme() == "http" && (loopback || allow_insecure_http))
-    {
+    if url.scheme() != "https" && !(url.scheme() == "http" && (loopback || allow_insecure_http)) {
         return Err(i18n::ta(
             "server.endpoint_https",
             &[("label", label.to_string()), ("value", value.to_string())],
@@ -1216,7 +1283,8 @@ fn ensure_oauth_url(value: &str, label: &str, allow_insecure_http: bool) -> Resu
 }
 
 fn validate_redirect_uri(value: &str) -> Result<(), String> {
-    let url = url::Url::parse(value).map_err(|e| i18n::ta("server.redirect_invalid", &[("error", e.to_string())]))?;
+    let url = url::Url::parse(value)
+        .map_err(|e| i18n::ta("server.redirect_invalid", &[("error", e.to_string())]))?;
     if url.scheme() != "http" {
         return Err(i18n::t("server.redirect_http"));
     }
@@ -1224,10 +1292,7 @@ fn validate_redirect_uri(value: &str) -> Result<(), String> {
         return Err(i18n::t("server.redirect_query"));
     }
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    if !matches!(
-        host.as_str(),
-        "127.0.0.1" | "localhost" | "::1" | "[::1]"
-    ) {
+    if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]") {
         return Err(i18n::t("server.redirect_host"));
     }
     if url.port().unwrap_or(0) == 0 {
@@ -1399,15 +1464,16 @@ fn mask_config_secrets_with_old(
     config: &mut ServerConfig,
     new_refs: &[(CredentialRef, String)],
     old_refs: &[CredentialRef],
+    keep_keys: &[(String, String)],
 ) {
     if let Some(stdio) = config.stdio.as_mut() {
         for item in stdio.env.iter_mut() {
-            apply_old_mask(item, "env", new_refs, old_refs);
+            apply_old_mask(item, "env", new_refs, old_refs, keep_keys);
         }
     }
     if let Some(http) = config.http.as_mut() {
         for item in http.headers.iter_mut() {
-            apply_old_mask(item, "header", new_refs, old_refs);
+            apply_old_mask(item, "header", new_refs, old_refs, keep_keys);
         }
     }
 }
@@ -1417,6 +1483,7 @@ fn apply_old_mask(
     kind: &str,
     new_refs: &[(CredentialRef, String)],
     old_refs: &[CredentialRef],
+    keep_keys: &[(String, String)],
 ) {
     let has_new = new_refs
         .iter()
@@ -1424,12 +1491,15 @@ fn apply_old_mask(
     let has_old = old_refs
         .iter()
         .any(|r| r.kind == kind && r.name == item.key);
-    if has_new || has_old {
+    let kept = keep_keys
+        .iter()
+        .any(|(k, name)| k == kind && name == &item.key);
+    if has_new {
         item.secret = true;
-        if !has_new {
-            // keep 场景：值不落库，仅标记为已配置
-            item.value = Some(i18n::t("server.mask_configured"));
-        }
+    } else if has_old && kept {
+        item.secret = true;
+        // keep 场景：值不落库，仅标记为已配置；clear/删除项保持空值
+        item.value = Some(i18n::t("server.mask_configured"));
     }
 }
 
@@ -1462,23 +1532,15 @@ pub(crate) async fn duplicate_server_inner(
     // 安装版：敏感值写入新 keyring，DB 只保存掩码。
     let mut written: Vec<CredentialRef> = Vec::new();
     if let Some(stdio) = config.stdio.as_mut()
-        && let Err(error) = write_duplicate_secrets(
-            &new_id,
-            SecretKind::Env,
-            &mut stdio.env,
-            &mut written,
-        )
+        && let Err(error) =
+            write_duplicate_secrets(&new_id, SecretKind::Env, &mut stdio.env, &mut written)
     {
         cleanup_duplicate_secrets(state, &written);
         return Err(error);
     }
     if let Some(http) = config.http.as_mut()
-        && let Err(error) = write_duplicate_secrets(
-            &new_id,
-            SecretKind::Header,
-            &mut http.headers,
-            &mut written,
-        )
+        && let Err(error) =
+            write_duplicate_secrets(&new_id, SecretKind::Header, &mut http.headers, &mut written)
     {
         cleanup_duplicate_secrets(state, &written);
         return Err(error);
@@ -1548,7 +1610,8 @@ fn build_duplicate_config(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     source.id = new_id;
-    source.name = trimmed.unwrap_or_else(|| i18n::ta("server.copy_name", &[("name", source.name.clone())]));
+    source.name =
+        trimmed.unwrap_or_else(|| i18n::ta("server.copy_name", &[("name", source.name.clone())]));
     source.origin = None;
     source.created_at = now;
     source.updated_at = now;
@@ -1562,9 +1625,7 @@ fn build_duplicate_config(
 /// 待配置判定：空、导入占位符、掩码形态都不应写入新 keyring。
 fn is_pending_secret_value(value: &str) -> bool {
     let trimmed = value.trim();
-    trimmed.is_empty()
-        || trimmed == SECRET_PLACEHOLDER
-        || looks_like_masked_secret(trimmed)
+    trimmed.is_empty() || trimmed == SECRET_PLACEHOLDER || looks_like_masked_secret(trimmed)
 }
 
 fn normalize_pending_secrets(config: &mut ServerConfig) {
@@ -1581,11 +1642,7 @@ fn normalize_pending_items(items: &mut [KeyValue]) {
         if !item.secret {
             continue;
         }
-        if item
-            .value
-            .as_deref()
-            .is_none_or(is_pending_secret_value)
-        {
+        if item.value.as_deref().is_none_or(is_pending_secret_value) {
             item.value = None;
         }
     }
@@ -1611,11 +1668,12 @@ fn write_duplicate_secrets(
         }
         let nonce = credentials::new_nonce();
         let reference = credentials::secret_ref(new_id, kind, &item.key, &nonce);
-        credentials::set_secret(&reference, &value)
-            .map_err(|e| i18n::ta(
-                    "server.secret_write_named_failed",
-                    &[("key", item.key.clone()), ("error", e.to_string())],
-                ))?;
+        credentials::set_secret(&reference, &value).map_err(|e| {
+            i18n::ta(
+                "server.secret_write_named_failed",
+                &[("key", item.key.clone()), ("error", e.to_string())],
+            )
+        })?;
         written.push(CredentialRef {
             server_id: new_id.to_string(),
             kind: kind.path_segment().to_string(),
@@ -1633,9 +1691,7 @@ fn cleanup_duplicate_secrets(state: &AppState, written: &[CredentialRef]) {
             let reference = item.reference.clone();
             let _ = state
                 .db
-                .with_write_blocking(move |conn| {
-                    server_repo::add_secret_cleanup(conn, &reference)
-                });
+                .with_write_blocking(move |conn| server_repo::add_secret_cleanup(conn, &reference));
         }
     }
 }
@@ -1957,13 +2013,7 @@ mod tests {
 
         // CIMD 是授权服务器拉取的文档地址，仍必须 HTTPS
         let mut draft = oauth_draft();
-        let oauth = draft
-            .http
-            .as_mut()
-            .unwrap()
-            .oauth
-            .as_mut()
-            .unwrap();
+        let oauth = draft.http.as_mut().unwrap().oauth.as_mut().unwrap();
         oauth.allow_insecure_http = true;
         oauth.client_metadata_url = Some("http://client.example.com/metadata.json".to_string());
         assert!(validate_draft(&draft).is_err(), "CIMD 仍必须 HTTPS");
@@ -2052,15 +2102,8 @@ mod tests {
         assert!(validate_draft(&draft).is_err(), "CIMD 必须 HTTPS");
 
         let mut draft = oauth_draft();
-        let oauth = draft
-            .http
-            .as_mut()
-            .unwrap()
-            .oauth
-            .as_mut()
-            .unwrap();
-        oauth.client_metadata_url =
-            Some("https://client.example.com/metadata.json".to_string());
+        let oauth = draft.http.as_mut().unwrap().oauth.as_mut().unwrap();
+        oauth.client_metadata_url = Some("https://client.example.com/metadata.json".to_string());
         oauth.client_secret = Some("****".to_string());
         assert!(validate_draft(&draft).is_err(), "CIMD 不能配 secret");
     }
@@ -2137,6 +2180,13 @@ mod tests {
             run_slot: Arc::new(std::sync::Mutex::new(None)),
         };
         (dir, state)
+    }
+
+    fn reset_mock_keyring() {
+        keyring_core::unset_default_store();
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().expect("mock store 创建失败"),
+        );
     }
 
     fn installed_state() -> (tempfile::TempDir, AppState) {
@@ -2282,7 +2332,16 @@ mod tests {
         assert_eq!(copy.created_at, now);
         assert_eq!(copy.updated_at, now);
         assert_eq!(copy.tags, vec!["prod".to_string()]);
-        assert!(copy.http.as_ref().unwrap().oauth.as_ref().unwrap().client_secret.is_none());
+        assert!(
+            copy.http
+                .as_ref()
+                .unwrap()
+                .oauth
+                .as_ref()
+                .unwrap()
+                .client_secret
+                .is_none()
+        );
     }
 
     #[test]
@@ -2394,5 +2453,214 @@ mod tests {
         let value = credentials::get_secret(&refs[0].reference).expect("读取新凭据失败");
         assert_eq!(value, "Bearer secret");
         keyring_core::unset_default_store();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn installed_update_replace_keeps_index_and_resolves_real_value() {
+        reset_mock_keyring();
+        let (_dir, state) = installed_state();
+        let created = add_server_inner(&state, http_draft("Bearer old-token"))
+            .await
+            .expect("新增失败");
+        let old_refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取旧索引失败");
+        assert_eq!(old_refs.len(), 1);
+
+        update_server_inner(&state, created.id.clone(), http_draft("Bearer new-token"))
+            .await
+            .expect("更新失败");
+
+        let refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取索引失败");
+        assert_eq!(refs.len(), 1, "替换后凭据索引必须保留");
+        assert_ne!(refs[0].reference, old_refs[0].reference);
+        assert_eq!(
+            credentials::get_secret(&refs[0].reference).expect("读取新凭据失败"),
+            "Bearer new-token"
+        );
+        assert!(
+            credentials::get_secret(&old_refs[0].reference).is_err(),
+            "旧 keyring 条目应删除"
+        );
+        let resolved = load_resolved_config(&state, &created.id).expect("连接配置应可解析");
+        let auth = &resolved.http.as_ref().unwrap().headers[0];
+        assert_eq!(auth.value.as_deref(), Some("Bearer new-token"));
+        assert!(auth.secret);
+        keyring_core::unset_default_store();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn installed_update_repairs_legacy_masked_header() {
+        reset_mock_keyring();
+        let (_dir, state) = installed_state();
+        let created = add_server_inner(&state, http_draft("Bearer real-token"))
+            .await
+            .expect("新增失败");
+        let old_refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取旧索引失败");
+        assert_eq!(old_refs.len(), 1);
+
+        // 模拟旧版本损坏：keyring 与 config_json 都被写成掩码
+        credentials::set_secret(&old_refs[0].reference, "Beare****w0aO").expect("写入遗留掩码失败");
+        let mut legacy = state
+            .db
+            .with_read_blocking(|conn| server_repo::get(conn, &created.id))
+            .expect("读取配置失败")
+            .expect("服务器应存在");
+        legacy.http.as_mut().unwrap().headers[0].value = Some("Beare****w0aO".to_string());
+        state
+            .db
+            .with_write_blocking(|conn| server_repo::upsert(conn, &legacy))
+            .expect("写入遗留配置失败");
+        let before = load_resolved_config(&state, &created.id).expect_err("掩码遗留应报错");
+        assert_eq!(before.kind, "credential_mask");
+
+        update_server_inner(
+            &state,
+            created.id.clone(),
+            http_draft("Bearer recovered-token"),
+        )
+        .await
+        .expect("重新填写保存应成功");
+
+        let refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取索引失败");
+        assert_eq!(refs.len(), 1, "修复后应保留新凭据索引");
+        let resolved = load_resolved_config(&state, &created.id).expect("修复后应解析成功");
+        let auth = &resolved.http.as_ref().unwrap().headers[0];
+        assert_eq!(auth.value.as_deref(), Some("Bearer recovered-token"));
+        assert!(auth.secret);
+        keyring_core::unset_default_store();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn installed_update_keep_preserves_index_and_keyring() {
+        reset_mock_keyring();
+        let (_dir, state) = installed_state();
+        let created = add_server_inner(&state, http_draft("Bearer keep-token"))
+            .await
+            .expect("新增失败");
+        let old_refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取旧索引失败");
+        assert_eq!(old_refs.len(), 1);
+
+        let mut draft = http_draft("Bearer keep-token");
+        draft.http.as_mut().unwrap().headers[0].value = Some("****（已配置）".to_string());
+        draft.secrets[0].action = SecretAction::Keep;
+        draft.secrets[0].value = None;
+        update_server_inner(&state, created.id.clone(), draft)
+            .await
+            .expect("keep 更新失败");
+
+        let refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取索引失败");
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].reference, old_refs[0].reference);
+        assert_eq!(
+            credentials::get_secret(&refs[0].reference).expect("读取旧凭据失败"),
+            "Bearer keep-token"
+        );
+        let resolved = load_resolved_config(&state, &created.id).expect("keep 后应解析成功");
+        let auth = &resolved.http.as_ref().unwrap().headers[0];
+        assert_eq!(auth.value.as_deref(), Some("Bearer keep-token"));
+        keyring_core::unset_default_store();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn installed_update_remove_header_cleans_index_and_old_secret() {
+        reset_mock_keyring();
+        let (_dir, state) = installed_state();
+        let created = add_server_inner(&state, http_draft("Bearer remove-token"))
+            .await
+            .expect("新增失败");
+        let old_refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取旧索引失败");
+        assert_eq!(old_refs.len(), 1);
+
+        let mut draft = http_draft("Bearer remove-token");
+        draft.http.as_mut().unwrap().headers.clear();
+        draft.secrets.clear();
+        update_server_inner(&state, created.id.clone(), draft)
+            .await
+            .expect("删除请求头更新失败");
+
+        let refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取索引失败");
+        assert!(refs.is_empty(), "删除行后旧凭据索引应清理");
+        assert!(
+            credentials::get_secret(&old_refs[0].reference).is_err(),
+            "删除行后旧 keyring 条目应清理"
+        );
+        let resolved = load_resolved_config(&state, &created.id).expect("删除行后应可解析");
+        assert!(resolved.http.as_ref().unwrap().headers.is_empty());
+        keyring_core::unset_default_store();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn installed_update_clear_does_not_become_mask() {
+        reset_mock_keyring();
+        let (_dir, state) = installed_state();
+        let created = add_server_inner(&state, http_draft("Bearer clear-token"))
+            .await
+            .expect("新增失败");
+
+        let mut draft = http_draft("Bearer clear-token");
+        draft.http.as_mut().unwrap().headers[0].value = None;
+        draft.secrets[0].action = SecretAction::Clear;
+        draft.secrets[0].value = None;
+        update_server_inner(&state, created.id.clone(), draft)
+            .await
+            .expect("clear 更新失败");
+
+        let refs = state
+            .db
+            .with_read_blocking(|conn| server_repo::list_credentials(conn, &created.id))
+            .expect("读取索引失败");
+        assert!(refs.is_empty(), "clear 后凭据索引应清理");
+        let stored = state
+            .db
+            .with_read_blocking(|conn| server_repo::get(conn, &created.id))
+            .expect("读取配置失败")
+            .expect("服务器应存在");
+        assert_eq!(stored.http.as_ref().unwrap().headers[0].value, None);
+        let error = load_resolved_config(&state, &created.id).expect_err("clear 后应提示未配置");
+        assert_eq!(error.kind, "credential_pending");
+        keyring_core::unset_default_store();
+    }
+
+    #[tokio::test]
+    async fn disabled_server_connect_is_rejected_without_creating_handle() {
+        let (_dir, state) = portable_state();
+        let mut draft = http_draft("Bearer disabled");
+        draft.enabled = false;
+        let created = add_server_inner(&state, draft)
+            .await
+            .expect("新增停用服务器失败");
+        let error = connect_server_inner(&state, &created.id)
+            .await
+            .expect_err("停用服务器不应允许连接");
+        assert_eq!(error.kind, "config");
+        assert!(state.manager.handle(&created.id).await.is_none());
     }
 }

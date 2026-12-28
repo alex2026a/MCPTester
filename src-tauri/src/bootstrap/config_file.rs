@@ -13,12 +13,12 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::bootstrap::state as bootstrap_state;
-use crate::i18n;
 use crate::commands::AppState;
 use crate::commands::import_export::{SecretHints, build_draft_with_options, detect_entries};
 use crate::commands::server::{
     apply_plaintext_secrets, draft_to_config, load_resolved_config, validate_draft,
 };
+use crate::i18n;
 use crate::mcp::models::ServerConfig;
 use crate::mcp::models::ServerOrigin;
 use crate::storage::server_repo;
@@ -402,6 +402,8 @@ pub fn spawn_auto_connect(app: AppHandle) {
             return;
         };
 
+        // 与手动连接/删除/登出等生命周期操作串行化；持锁后重新校验服务器仍存在、启用且未连接
+        let _guard = state.manager.lock_server_operation(&id).await;
         let config = match load_resolved_config(state.inner(), &id) {
             Ok(config) => config,
             Err(error) => {
@@ -467,8 +469,9 @@ fn parse_config(text: &str) -> Result<ConfigDocument, String> {
         )
     })?;
     let options = match root.get("mcptester") {
-        Some(value) => serde_json::from_value(value.clone())
-            .map_err(|error| i18n::ta("bootstrap.invalid_config", &[("error", error.to_string())]))?,
+        Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
+            i18n::ta("bootstrap.invalid_config", &[("error", error.to_string())])
+        })?,
         None => ConfigOptions::default(),
     };
     if options.version != 1 {
@@ -477,28 +480,29 @@ fn parse_config(text: &str) -> Result<ConfigDocument, String> {
             &[("version", options.version.to_string())],
         ));
     }
-    let entries = detect_entries(&root)
-        .ok_or_else(|| i18n::t("bootstrap.unknown_format"))?;
+    let entries = detect_entries(&root).ok_or_else(|| i18n::t("bootstrap.unknown_format"))?;
     Ok(ConfigDocument { options, entries })
 }
 
 fn read_config_text(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|error| i18n::ta(
+    let bytes = std::fs::read(path).map_err(|error| {
+        i18n::ta(
             "bootstrap.read_failed",
             &[
                 ("path", path.display().to_string()),
                 ("error", error.to_string()),
             ],
-        ))?;
-    let text = String::from_utf8(bytes)
-        .map_err(|error| i18n::ta(
+        )
+    })?;
+    let text = String::from_utf8(bytes).map_err(|error| {
+        i18n::ta(
             "bootstrap.utf8_failed",
             &[
                 ("path", path.display().to_string()),
                 ("error", error.to_string()),
             ],
-        ))?;
+        )
+    })?;
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
 }
 

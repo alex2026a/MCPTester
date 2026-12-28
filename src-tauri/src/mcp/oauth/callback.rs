@@ -129,7 +129,10 @@ pub async fn bind(
     if actual_port != port {
         let message = i18n::ta(
             "oauth_callback.port_fallback",
-            &[("port", port.to_string()), ("actual", actual_port.to_string())],
+            &[
+                ("port", port.to_string()),
+                ("actual", actual_port.to_string()),
+            ],
         );
         warning = Some(match warning {
             Some(existing) => i18n::ta(
@@ -280,7 +283,12 @@ async fn handle_stream(
         }
         buffer.extend_from_slice(&chunk[..read]);
         if buffer.len() > MAX_HEADER_BYTES {
-            let _ = respond(&mut stream, 400, &i18n::t("oauth_callback.request_too_large")).await;
+            let _ = respond(
+                &mut stream,
+                400,
+                &i18n::t("oauth_callback.request_too_large"),
+            )
+            .await;
             return Ok(None);
         }
         if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
@@ -290,7 +298,12 @@ async fn handle_stream(
     let text = String::from_utf8_lossy(&buffer);
     let request_line = text.lines().next().unwrap_or_default();
     if request_line.len() > MAX_REQUEST_LINE_BYTES {
-        let _ = respond(&mut stream, 400, &i18n::t("oauth_callback.request_line_too_large")).await;
+        let _ = respond(
+            &mut stream,
+            400,
+            &i18n::t("oauth_callback.request_line_too_large"),
+        )
+        .await;
         return Ok(None);
     }
     let mut parts = request_line.split_whitespace();
@@ -301,7 +314,12 @@ async fn handle_stream(
         return Ok(None);
     }
     let Ok(url) = Url::parse(&format!("http://127.0.0.1{target}")) else {
-        let _ = respond(&mut stream, 400, &i18n::t("oauth_callback.invalid_callback")).await;
+        let _ = respond(
+            &mut stream,
+            400,
+            &i18n::t("oauth_callback.invalid_callback"),
+        )
+        .await;
         return Ok(None);
     };
     if url.path() != expected_path {
@@ -315,16 +333,16 @@ async fn handle_stream(
         .query_pairs()
         .any(|(key, value)| key == "state" && !value.is_empty());
     if !has_code || !has_state {
-        let _ = respond(&mut stream, 400, &i18n::t("oauth_callback.missing_code_state")).await;
+        let _ = respond(
+            &mut stream,
+            400,
+            &i18n::t("oauth_callback.missing_code_state"),
+        )
+        .await;
         return Ok(None);
     }
     let query = url.query().unwrap_or_default().to_string();
-    let _ = respond(
-        &mut stream,
-        200,
-        &i18n::t("oauth_callback.success"),
-    )
-    .await;
+    let _ = respond(&mut stream, 200, &i18n::t("oauth_callback.success")).await;
     Ok(Some(query))
 }
 
@@ -413,12 +431,9 @@ mod tests {
             .await
             .expect("占用端口失败");
         let port = occupied.local_addr().expect("地址失败").port();
-        let listener = bind(
-            &format!("http://127.0.0.1:{port}/oauth/callback"),
-            true,
-        )
-        .await
-        .expect("回退绑定失败");
+        let listener = bind(&format!("http://127.0.0.1:{port}/oauth/callback"), true)
+            .await
+            .expect("回退绑定失败");
         assert_ne!(listener.port(), port);
         assert!(listener.warning.is_some());
     }
@@ -429,11 +444,7 @@ mod tests {
             .await
             .expect("占用端口失败");
         let port = occupied.local_addr().expect("地址失败").port();
-        let result = bind(
-            &format!("http://127.0.0.1:{port}/oauth/callback"),
-            false,
-        )
-        .await;
+        let result = bind(&format!("http://127.0.0.1:{port}/oauth/callback"), false).await;
         assert!(matches!(
             result,
             Err(OAuthError::PortInUse { port: actual }) if actual == port

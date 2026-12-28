@@ -123,6 +123,7 @@ pub async fn logout_oauth(
     state: State<'_, AppState>,
     server_id: String,
 ) -> Result<OAuthLogoutResult, McpErrorInfo> {
+    let _guard = state.manager.lock_server_operation(&server_id).await;
     let challenge = if let Some(handle) = state.manager.handle(&server_id).await {
         handle.last_oauth_challenge().await.map(|c| c.raw)
     } else {
@@ -249,6 +250,7 @@ pub async fn clear_oauth_registration(
     state: State<'_, AppState>,
     server_id: String,
 ) -> Result<OAuthRegistrationClearResult, McpErrorInfo> {
+    let _guard = state.manager.lock_server_operation(&server_id).await;
     state.manager.disconnect(&server_id).await;
     state
         .oauth

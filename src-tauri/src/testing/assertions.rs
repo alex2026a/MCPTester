@@ -56,7 +56,11 @@ pub fn evaluate(
             status: TestRunCaseStatus::Error,
             failure_kind: Some(FailureKind::TransportError),
             assertions: Vec::new(),
-            message: Some(i18n::translate_at(locale, "assertions.transport_closed", &[])),
+            message: Some(i18n::translate_at(
+                locale,
+                "assertions.transport_closed",
+                &[],
+            )),
         };
     }
     if matches!(actual, ActualOutcome::Canceled) {
@@ -72,7 +76,11 @@ pub fn evaluate(
             status: TestRunCaseStatus::Error,
             failure_kind: Some(FailureKind::InputRequired),
             assertions: Vec::new(),
-            message: Some(i18n::translate_at(locale, "assertions.input_unsupported", &[])),
+            message: Some(i18n::translate_at(
+                locale,
+                "assertions.input_unsupported",
+                &[],
+            )),
         };
     }
 
@@ -82,11 +90,18 @@ pub fn evaluate(
     let mut has_warning = false;
 
     // 负向用例实际成功时，mcp_shape/output_schema 跳过，由 expect 决定 warning/failed。
-    let skip_shape = expect.outcome == TestOutcome::Rejected
-        && matches!(actual, ActualOutcome::Success);
+    let skip_shape =
+        expect.outcome == TestOutcome::Rejected && matches!(actual, ActualOutcome::Success);
 
     for assertion in assertions.iter().filter(|item| item.enabled) {
-        let result = evaluate_assertion(assertion, record, &actual, output_schema, skip_shape, locale);
+        let result = evaluate_assertion(
+            assertion,
+            record,
+            &actual,
+            output_schema,
+            skip_shape,
+            locale,
+        );
         if !result.passed {
             match result.severity {
                 AssertionSeverity::Error => has_error_failure = true,
@@ -109,8 +124,7 @@ pub fn evaluate(
                 FailureKind::AssertionFailed,
                 i18n::translate_at(locale, "assertions.warning_assertion_failed", &[]),
             ));
-        } else if expect.outcome == TestOutcome::Any
-            && !assertions.iter().any(|item| item.enabled)
+        } else if expect.outcome == TestOutcome::Any && !assertions.iter().any(|item| item.enabled)
         {
             expectation_failure = Some((
                 TestRunCaseStatus::Warning,
@@ -264,6 +278,9 @@ fn classify(record: &CallRecord) -> ActualOutcome {
     match &record.error {
         Some(CallError::Timeout { .. }) => ActualOutcome::Timeout,
         Some(CallError::TransportClosed { .. }) => ActualOutcome::TransportError,
+        Some(CallError::HttpStatus { .. } | CallError::ProtocolError { .. }) => {
+            ActualOutcome::RpcError
+        }
         Some(
             CallError::InputRequired
             | CallError::InputTimeout { .. }
@@ -347,12 +364,13 @@ fn evaluate_assertion(
                 result.message = Some(i18n::translate_at(locale, "assertions.no_structured", &[]));
                 return result;
             };
-            let schema = assertion
-                .schema
-                .as_ref()
-                .or(output_schema);
+            let schema = assertion.schema.as_ref().or(output_schema);
             let Some(schema) = schema else {
-                result.message = Some(i18n::translate_at(locale, "assertions.no_output_schema", &[]));
+                result.message = Some(i18n::translate_at(
+                    locale,
+                    "assertions.no_output_schema",
+                    &[],
+                ));
                 return result;
             };
             let report = schema::validate(schema, structured, locale);
@@ -405,7 +423,11 @@ fn evaluate_assertion(
             result.actual = Some(Value::String(text));
             if !passed {
                 result.passed = false;
-                result.message = Some(i18n::translate_at(locale, "assertions.content_mismatch", &[]));
+                result.message = Some(i18n::translate_at(
+                    locale,
+                    "assertions.content_mismatch",
+                    &[],
+                ));
             }
         }
         AssertionKind::Duration => {
@@ -413,13 +435,24 @@ fn evaluate_assertion(
             result.actual = Some(json!(record.duration_ms));
             if record.duration_ms > limit {
                 result.passed = false;
-                result.message = Some(i18n::translate_at(locale, "assertions.duration_exceeded", &[("actual", record.duration_ms.to_string()), ("limit", limit.to_string())]));
+                result.message = Some(i18n::translate_at(
+                    locale,
+                    "assertions.duration_exceeded",
+                    &[
+                        ("actual", record.duration_ms.to_string()),
+                        ("limit", limit.to_string()),
+                    ],
+                ));
             }
         }
         AssertionKind::Snapshot => {
             let Some(expected) = &assertion.expected else {
                 result.passed = false;
-                result.message = Some(i18n::translate_at(locale, "assertions.snapshot_missing_expected", &[]));
+                result.message = Some(i18n::translate_at(
+                    locale,
+                    "assertions.snapshot_missing_expected",
+                    &[],
+                ));
                 return result;
             };
             let Some(actual_value) = record.result.as_ref() else {
@@ -427,7 +460,14 @@ fn evaluate_assertion(
                 result.message = Some(i18n::translate_at(locale, "assertions.no_comparable", &[]));
                 return result;
             };
-            let diffs = diff_values(expected, actual_value, "$", &assertion.ignore_paths, 200, locale);
+            let diffs = diff_values(
+                expected,
+                actual_value,
+                "$",
+                &assertion.ignore_paths,
+                200,
+                locale,
+            );
             result.actual = Some(actual_value.clone());
             if !diffs.is_empty() {
                 result.passed = false;
@@ -445,70 +485,131 @@ fn mcp_shape(
 ) -> Result<Option<Value>, String> {
     if matches!(actual, ActualOutcome::RpcError) {
         let Some(CallError::RpcError { code, message, .. }) = &record.error else {
-            return Err(i18n::translate_at(locale, "assertions.missing_envelope", &[]));
+            return Err(i18n::translate_at(
+                locale,
+                "assertions.missing_envelope",
+                &[],
+            ));
         };
         if *code == 0 {
-            return Err(i18n::translate_at(locale, "assertions.tool_error_as_protocol", &[]));
+            return Err(i18n::translate_at(
+                locale,
+                "assertions.tool_error_as_protocol",
+                &[],
+            ));
         }
-        return Ok(Some(json!({ "rpc_error": { "code": code, "message": message } })));
+        return Ok(Some(
+            json!({ "rpc_error": { "code": code, "message": message } }),
+        ));
     }
     let Some(result) = record.result.as_ref() else {
         return Err(i18n::translate_at(locale, "assertions.empty_result", &[]));
     };
     let Some(object) = result.as_object() else {
-        return Err(i18n::translate_at(locale, "assertions.result_not_object", &[]));
+        return Err(i18n::translate_at(
+            locale,
+            "assertions.result_not_object",
+            &[],
+        ));
     };
     match record.method {
         CallMethod::ToolsCall => {
             if let Some(is_error) = object.get("isError").or_else(|| object.get("is_error"))
                 && !is_error.is_boolean()
             {
-                return Err(i18n::translate_at(locale, "assertions.is_error_not_bool", &[]));
+                return Err(i18n::translate_at(
+                    locale,
+                    "assertions.is_error_not_bool",
+                    &[],
+                ));
             }
             let Some(content) = object.get("content") else {
                 if matches!(actual, ActualOutcome::ToolError) {
                     return Ok(Some(json!({"tool_error": true})));
                 }
-                return Err(i18n::translate_at(locale, "assertions.missing_content", &[]));
+                return Err(i18n::translate_at(
+                    locale,
+                    "assertions.missing_content",
+                    &[],
+                ));
             };
             let Some(items) = content.as_array() else {
-                return Err(i18n::translate_at(locale, "assertions.content_not_array", &[]));
+                return Err(i18n::translate_at(
+                    locale,
+                    "assertions.content_not_array",
+                    &[],
+                ));
             };
             for item in items {
                 let Some(item) = item.as_object() else {
-                    return Err(i18n::translate_at(locale, "assertions.content_item_not_object", &[]));
+                    return Err(i18n::translate_at(
+                        locale,
+                        "assertions.content_item_not_object",
+                        &[],
+                    ));
                 };
                 let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
-                if !matches!(kind, "text" | "image" | "audio" | "resource" | "resource_link") {
-                    return Err(i18n::translate_at(locale, "assertions.unknown_content_type", &[("kind", kind.to_string())]));
+                if !matches!(
+                    kind,
+                    "text" | "image" | "audio" | "resource" | "resource_link"
+                ) {
+                    return Err(i18n::translate_at(
+                        locale,
+                        "assertions.unknown_content_type",
+                        &[("kind", kind.to_string())],
+                    ));
                 }
             }
             Ok(Some(json!({ "content_blocks": items.len() })))
         }
         CallMethod::ResourcesRead => {
             let Some(contents) = object.get("contents").and_then(Value::as_array) else {
-                return Err(i18n::translate_at(locale, "assertions.missing_contents", &[]));
+                return Err(i18n::translate_at(
+                    locale,
+                    "assertions.missing_contents",
+                    &[],
+                ));
             };
             for item in contents {
                 let Some(item) = item.as_object() else {
-                    return Err(i18n::translate_at(locale, "assertions.contents_item_not_object", &[]));
+                    return Err(i18n::translate_at(
+                        locale,
+                        "assertions.contents_item_not_object",
+                        &[],
+                    ));
                 };
                 if !item.get("uri").map(Value::is_string).unwrap_or(false) {
-                    return Err(i18n::translate_at(locale, "assertions.contents_missing_uri", &[]));
+                    return Err(i18n::translate_at(
+                        locale,
+                        "assertions.contents_missing_uri",
+                        &[],
+                    ));
                 }
             }
             Ok(Some(json!({ "resource_contents": contents.len() })))
         }
         CallMethod::PromptsGet => {
             let Some(messages) = object.get("messages").and_then(Value::as_array) else {
-                return Err(i18n::translate_at(locale, "assertions.missing_messages", &[]));
+                return Err(i18n::translate_at(
+                    locale,
+                    "assertions.missing_messages",
+                    &[],
+                ));
             };
             for item in messages {
                 let Some(item) = item.as_object() else {
-                    return Err(i18n::translate_at(locale, "assertions.messages_item_not_object", &[]));
+                    return Err(i18n::translate_at(
+                        locale,
+                        "assertions.messages_item_not_object",
+                        &[],
+                    ));
                 };
                 if !item.get("role").map(Value::is_string).unwrap_or(false) {
-                    return Err(i18n::translate_at(locale, "assertions.messages_missing_role", &[]));
+                    return Err(i18n::translate_at(
+                        locale,
+                        "assertions.messages_missing_role",
+                        &[],
+                    ));
                 }
             }
             Ok(Some(json!({ "prompt_messages": messages.len() })))
@@ -518,13 +619,11 @@ fn mcp_shape(
 }
 
 fn structured_content(result: Option<&Value>) -> Option<&Value> {
-    result
-        .and_then(Value::as_object)
-        .and_then(|object| {
-            object
-                .get("structuredContent")
-                .or_else(|| object.get("structured_content"))
-        })
+    result.and_then(Value::as_object).and_then(|object| {
+        object
+            .get("structuredContent")
+            .or_else(|| object.get("structured_content"))
+    })
 }
 
 fn target_value<'a>(record: &'a CallRecord, target: Option<&str>) -> Option<&'a Value> {
@@ -638,7 +737,11 @@ fn eval_json_path(
     Ok((
         actual.unwrap_or(Value::Null),
         passed,
-        i18n::translate_at(locale, "assertions.json_path_failed", &[("path", path.to_string()), ("op", op.to_string())]),
+        i18n::translate_at(
+            locale,
+            "assertions.json_path_failed",
+            &[("path", path.to_string()), ("op", op.to_string())],
+        ),
     ))
 }
 
@@ -653,7 +756,11 @@ fn parse_path(path: &str, locale: Locale) -> Result<Vec<PathToken>, String> {
     let mut tokens = Vec::new();
     let mut chars = path.chars().peekable();
     if chars.next() != Some('$') {
-        return Err(i18n::translate_at(locale, "assertions.path_must_start", &[]));
+        return Err(i18n::translate_at(
+            locale,
+            "assertions.path_must_start",
+            &[],
+        ));
     }
     while let Some(ch) = chars.next() {
         match ch {
@@ -684,11 +791,19 @@ fn parse_path(path: &str, locale: Locale) -> Result<Vec<PathToken>, String> {
                     tokens.push(PathToken::Index(index));
                 } else {
                     tokens.push(PathToken::Key(
-                        content.trim_matches(|ch| ch == '\'' || ch == '"').to_string(),
+                        content
+                            .trim_matches(|ch| ch == '\'' || ch == '"')
+                            .to_string(),
                     ));
                 }
             }
-            _ => return Err(i18n::translate_at(locale, "assertions.path_invalid_char", &[("ch", ch.to_string())])),
+            _ => {
+                return Err(i18n::translate_at(
+                    locale,
+                    "assertions.path_invalid_char",
+                    &[("ch", ch.to_string())],
+                ));
+            }
         }
     }
     Ok(tokens)
@@ -755,7 +870,15 @@ fn diff_values(
     locale: Locale,
 ) -> Vec<String> {
     let mut diffs = Vec::new();
-    diff_at(expected, actual, path, ignore_paths, limit, &mut diffs, locale);
+    diff_at(
+        expected,
+        actual,
+        path,
+        ignore_paths,
+        limit,
+        &mut diffs,
+        locale,
+    );
     diffs
 }
 
@@ -782,15 +905,31 @@ fn diff_at(
                     (Some(left), Some(right)) => {
                         diff_at(left, right, &next, ignore_paths, limit, diffs, locale)
                     }
-                    (Some(_), None) => diffs.push(i18n::translate_at(locale, "assertions.diff_missing", &[("path", next.clone())])),
-                    (None, Some(_)) => diffs.push(i18n::translate_at(locale, "assertions.diff_extra", &[("path", next.clone())])),
+                    (Some(_), None) => diffs.push(i18n::translate_at(
+                        locale,
+                        "assertions.diff_missing",
+                        &[("path", next.clone())],
+                    )),
+                    (None, Some(_)) => diffs.push(i18n::translate_at(
+                        locale,
+                        "assertions.diff_extra",
+                        &[("path", next.clone())],
+                    )),
                     (None, None) => {}
                 }
             }
         }
         (Value::Array(left), Value::Array(right)) => {
             if left.len() != right.len() {
-                diffs.push(i18n::translate_at(locale, "assertions.diff_length", &[("path", path.to_string()), ("actual", left.len().to_string()), ("expected", right.len().to_string())]));
+                diffs.push(i18n::translate_at(
+                    locale,
+                    "assertions.diff_length",
+                    &[
+                        ("path", path.to_string()),
+                        ("actual", left.len().to_string()),
+                        ("expected", right.len().to_string()),
+                    ],
+                ));
             }
             for (index, (left, right)) in left.iter().zip(right.iter()).enumerate() {
                 diff_at(
@@ -801,10 +940,18 @@ fn diff_at(
                     limit,
                     diffs,
                     locale,
-                    );
+                );
             }
         }
-        _ if expected != actual => diffs.push(i18n::translate_at(locale, "assertions.diff_value", &[("path", path.to_string()), ("expected", compact(expected)), ("actual", compact(actual))])),
+        _ if expected != actual => diffs.push(i18n::translate_at(
+            locale,
+            "assertions.diff_value",
+            &[
+                ("path", path.to_string()),
+                ("expected", compact(expected)),
+                ("actual", compact(actual)),
+            ],
+        )),
         _ => {}
     }
 }
@@ -902,7 +1049,13 @@ mod tests {
             None,
             CallMethod::ToolsCall,
         );
-        let evaluation = evaluate(&expect(TestOutcome::Success), &[], &record, None, Locale::ZhCn);
+        let evaluation = evaluate(
+            &expect(TestOutcome::Success),
+            &[],
+            &record,
+            None,
+            Locale::ZhCn,
+        );
         assert_eq!(evaluation.status, TestRunCaseStatus::Error);
         assert_eq!(evaluation.failure_kind, Some(FailureKind::InputRequired));
     }
@@ -929,15 +1082,36 @@ mod tests {
             CallMethod::ToolsCall,
         );
         assert_eq!(
-            evaluate(&expect(TestOutcome::ToolError), &[], &tool_error, None, Locale::ZhCn).status,
+            evaluate(
+                &expect(TestOutcome::ToolError),
+                &[],
+                &tool_error,
+                None,
+                Locale::ZhCn
+            )
+            .status,
             TestRunCaseStatus::Passed
         );
         assert_eq!(
-            evaluate(&expect(TestOutcome::Success), &[], &tool_error, None, Locale::ZhCn).status,
+            evaluate(
+                &expect(TestOutcome::Success),
+                &[],
+                &tool_error,
+                None,
+                Locale::ZhCn
+            )
+            .status,
             TestRunCaseStatus::Failed
         );
         assert_eq!(
-            evaluate(&expect(TestOutcome::Rejected), &[], &tool_error, None, Locale::ZhCn).status,
+            evaluate(
+                &expect(TestOutcome::Rejected),
+                &[],
+                &tool_error,
+                None,
+                Locale::ZhCn
+            )
+            .status,
             TestRunCaseStatus::Passed
         );
     }
@@ -995,12 +1169,24 @@ mod tests {
         path.path = Some("$.structuredContent.items[0].id".to_string());
         path.op = Some("eq".to_string());
         path.expected = Some(json!(1));
-        let eval = evaluate(&expect(TestOutcome::Any), &[path], &record, None, Locale::ZhCn);
+        let eval = evaluate(
+            &expect(TestOutcome::Any),
+            &[path],
+            &record,
+            None,
+            Locale::ZhCn,
+        );
         assert_eq!(eval.status, TestRunCaseStatus::Passed);
 
         let mut snapshot = assertion(AssertionKind::Snapshot);
         snapshot.expected = Some(json!({"structuredContent": {"items": [{"id": 2}], "ok": true}}));
-        let eval = evaluate(&expect(TestOutcome::Any), &[snapshot], &record, None, Locale::ZhCn);
+        let eval = evaluate(
+            &expect(TestOutcome::Any),
+            &[snapshot],
+            &record,
+            None,
+            Locale::ZhCn,
+        );
         assert_eq!(eval.status, TestRunCaseStatus::Failed);
     }
 

@@ -87,4 +87,42 @@ describe("RunProgress", () => {
     );
     expect(onFinished).toHaveBeenCalledWith("run-1");
   });
+
+  it("完成事件带 stop_reason 时显示本地化停止原因", async () => {
+    const handlers = new Map<string, (event: { payload: unknown }) => void>();
+    listenMock.mockImplementation(((
+      event: string,
+      handler: (event: { payload: unknown }) => void,
+    ) => {
+      handlers.set(event, handler);
+      return Promise.resolve(() => {});
+    }) as never);
+
+    render(
+      <RunProgress runId="run-1" onClose={() => {}} onFinished={() => {}} />,
+    );
+
+    act(() => {
+      handlers.get("test://run-finished")?.({
+        payload: {
+          run_id: "run-1",
+          status: "failed",
+          stop_reason: "server_unhealthy",
+          summary: {
+            total: 3,
+            passed: 1,
+            failed: 0,
+            warning: 0,
+            skipped: 2,
+            error: 0,
+            canceled: 0,
+            pass_rate: 1 / 3,
+            effective_pass_rate: 1,
+          },
+        },
+      });
+    });
+
+    expect(screen.getByText("停止原因：服务器不可用")).toBeInTheDocument();
+  });
 });

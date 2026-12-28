@@ -337,7 +337,11 @@ impl WireLog {
     }
 
     pub fn capture_count(&self) -> usize {
-        self.captures.lock().expect("原始帧采集锁异常").entries.len()
+        self.captures
+            .lock()
+            .expect("原始帧采集锁异常")
+            .entries
+            .len()
     }
 
     pub fn buffer(&self) -> Vec<WireEntry> {
@@ -408,7 +412,9 @@ fn rpc_key(value: &Value) -> Option<String> {
 
 /// 原始帧限长；超限不保存该帧，但仍保留 rpc_id
 fn bounded_capture(value: &Value) -> (Option<Value>, usize, bool) {
-    let bytes = serde_json::to_vec(value).map(|text| text.len()).unwrap_or(0);
+    let bytes = serde_json::to_vec(value)
+        .map(|text| text.len())
+        .unwrap_or(0);
     if bytes <= FRAME_MAX_BYTES {
         (Some(value.clone()), bytes, false)
     } else {
@@ -499,7 +505,11 @@ where
             let item = self.inner.receive().await;
             if enabled && let Some(message) = &item {
                 let value = serde_json::to_value(message).unwrap_or(Value::Null);
-                wire.push(WireDirection::ServerToClient, summarize_message(&value), value);
+                wire.push(
+                    WireDirection::ServerToClient,
+                    summarize_message(&value),
+                    value,
+                );
             }
             item
         }
@@ -558,10 +568,8 @@ fn sanitize(value: &mut Value) {
                 sanitize(item);
             }
         }
-        Value::String(text) => {
-            if looks_like_secret(text) {
-                *text = "****".to_string();
-            }
+        Value::String(text) if looks_like_secret(text) => {
+            *text = "****".to_string();
         }
         _ => {}
     }
@@ -819,7 +827,11 @@ mod tests {
     fn since_returns_only_new_entries() {
         let log = WireLog::new(10, 1024);
         for i in 0..5 {
-            log.push(WireDirection::ClientToServer, format!("request #{i}"), json!({ "i": i }));
+            log.push(
+                WireDirection::ClientToServer,
+                format!("request #{i}"),
+                json!({ "i": i }),
+            );
         }
         assert_eq!(log.latest_seq(), 5);
         let tail = log.since(2);
@@ -857,7 +869,11 @@ mod tests {
     fn ring_buffer_capacity_and_order() {
         let log = WireLog::new(10, 1024);
         for i in 0..25 {
-            log.push(WireDirection::ClientToServer, format!("request #{i}"), json!({ "i": i }));
+            log.push(
+                WireDirection::ClientToServer,
+                format!("request #{i}"),
+                json!({ "i": i }),
+            );
         }
         let buf = log.buffer();
         assert_eq!(buf.len(), 10);

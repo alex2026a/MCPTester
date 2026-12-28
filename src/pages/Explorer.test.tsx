@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Explorer } from "./Explorer";
 import { applyLocale } from "../stores/locale";
@@ -12,6 +19,7 @@ import { useReplayStore } from "../stores/replay";
 import { useToastStore } from "../stores/toast";
 import type {
   CapabilitySnapshot,
+  ConnectionState,
   InterfaceUsage,
   ServerSummary,
 } from "../types/models";
@@ -99,17 +107,32 @@ const snapshot: CapabilitySnapshot = {
   warnings: [],
 };
 
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="explorer-location">
+      {`${location.pathname}${location.search}`}
+    </div>
+  );
+}
+
 function renderExplorer() {
+  return renderExplorerWithClient().ui;
+}
+
+function renderExplorerWithClient() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  const ui = render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/explorer"]}>
         <Explorer />
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { client, ui };
 }
 
 const echoUsage: InterfaceUsage = {
@@ -119,6 +142,27 @@ const echoUsage: InterfaceUsage = {
   last_used_at: "2026-11-21T10:00:00.000Z",
   use_count: 1,
   pinned_at: null,
+};
+
+const defaultSettings = {
+  locale: "zh-CN",
+  request_timeout_secs: 30,
+  connect_timeout_secs: 15,
+  history_retention_days: 30,
+  history_max_rows: 10000,
+  stderr_buffer_lines: 2000,
+  notification_buffer_lines: 1000,
+  auto_reconnect: true,
+  auto_refresh_on_list_changed: true,
+  test_call_retention_days: 30,
+  test_call_max_rows: 5000,
+  test_run_retention_days: 90,
+  test_run_max_rows: 100,
+  load_run_retention_days: 30,
+  load_run_max_rows: 50,
+  explorer_recent_limit: 10,
+  param_history_enabled: true,
+  param_form_layout: "single" as "single" | "double",
 };
 
 const defaultInvoke = ((cmd: string) => {
@@ -143,24 +187,7 @@ const defaultInvoke = ((cmd: string) => {
     case "get_capabilities":
       return Promise.resolve(snapshot);
     case "get_settings":
-      return Promise.resolve({
-        locale: "zh-CN",
-        request_timeout_secs: 30,
-        connect_timeout_secs: 15,
-        history_retention_days: 30,
-        history_max_rows: 10000,
-        stderr_buffer_lines: 2000,
-        notification_buffer_lines: 1000,
-        auto_reconnect: true,
-        auto_refresh_on_list_changed: true,
-        test_call_retention_days: 30,
-        test_call_max_rows: 5000,
-        test_run_retention_days: 90,
-        test_run_max_rows: 100,
-        load_run_retention_days: 30,
-        load_run_max_rows: 50,
-        explorer_recent_limit: 10,
-      });
+      return Promise.resolve(defaultSettings);
     case "list_interface_usage":
       return Promise.resolve([]);
     case "record_interface_usage":
@@ -171,6 +198,8 @@ const defaultInvoke = ((cmd: string) => {
       return Promise.resolve(
         "server_name,server_id,category\r\nMock Server,srv-1,tool\r\n",
       );
+    case "list_param_history":
+      return Promise.resolve({});
     case "list_recent_call_params":
       return Promise.resolve([
         {
@@ -411,7 +440,9 @@ describe("Explorer 能力降级与事件面板", () => {
 
     renderExplorer();
 
-    expect(await screen.findByText("服务器未连接")).toBeInTheDocument();
+    expect((await screen.findAllByText("服务器未连接")).length).toBeGreaterThan(
+      0,
+    );
     expect(
       screen.getByRole("button", { name: /事件面板/ }),
     ).toBeInTheDocument();
@@ -1067,21 +1098,7 @@ describe("Explorer 最近使用（v0.8.2 P0）", () => {
           return Promise.resolve([echoUsage]);
         case "get_settings":
           return Promise.resolve({
-            locale: "zh-CN",
-            request_timeout_secs: 30,
-            connect_timeout_secs: 15,
-            history_retention_days: 30,
-            history_max_rows: 10000,
-            stderr_buffer_lines: 2000,
-            notification_buffer_lines: 1000,
-            auto_reconnect: true,
-            auto_refresh_on_list_changed: true,
-            test_call_retention_days: 30,
-            test_call_max_rows: 5000,
-            test_run_retention_days: 90,
-            test_run_max_rows: 100,
-            load_run_retention_days: 30,
-            load_run_max_rows: 50,
+            ...defaultSettings,
             explorer_recent_limit: 0,
           });
         default:
@@ -1158,5 +1175,599 @@ describe("Explorer 参数草稿（v0.8.3）", () => {
     await userEvent.click(screen.getByRole("button", { name: /资源模板/ }));
 
     expect(await screen.findByLabelText("path")).toHaveValue("a.txt");
+  });
+});
+
+describe("Explorer 断线态（v0.8.9）", () => {
+  const readyState: ConnectionState = server.state;
+  const lostState: ConnectionState = {
+    state: "lost",
+    reason: "连接已关闭（服务器退出或网络中断）",
+    can_reconnect: true,
+  };
+
+  it("已缓存能力后失联：保留列表/参数/结果，禁用发送与快捷键，重连后恢复且不自动重发", async () => {
+    // 该用例覆盖完整调用/失联/重连链路，放宽超时以适配并发测试环境
+
+    let currentState: ConnectionState = readyState;
+    const invokeWithState = ((cmd: string) => {
+      switch (cmd) {
+        case "list_servers":
+          return Promise.resolve([{ ...server, state: currentState }]);
+        case "reconnect_server":
+          currentState = readyState;
+          return Promise.resolve(readyState);
+        default:
+          return defaultInvoke(cmd);
+      }
+    }) as typeof invoke;
+    invokeMock.mockImplementation(invokeWithState);
+
+    const { client } = renderExplorerWithClient();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    const input = await screen.findByLabelText("text");
+    await userEvent.type(input, "keep-me");
+    await userEvent.click(screen.getByRole("button", { name: "发送调用" }));
+    expect(await screen.findByText("成功")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "call_tool",
+        expect.objectContaining({ name: "echo" }),
+      ),
+    );
+    const callCountBefore = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "call_tool",
+    ).length;
+
+    act(() => {
+      currentState = lostState;
+      client.setQueryData(["servers"], [{ ...server, state: lostState }]);
+    });
+
+    const banner = await screen.findByRole("status");
+    expect(within(banner).getByText(/连接已关闭/)).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /echo/ }),
+    ).toBeInTheDocument();
+    expect(await screen.findByLabelText("text")).toHaveValue("keep-me");
+    expect(screen.getByText("成功")).toBeInTheDocument();
+
+    const sendButton = screen.getByRole("button", { name: "发送调用" });
+    expect(sendButton).toBeDisabled();
+    fireEvent.keyDown(await screen.findByLabelText("text"), {
+      key: "Enter",
+      ctrlKey: true,
+    });
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "call_tool").length,
+    ).toBe(callCountBefore);
+
+    await userEvent.click(
+      within(screen.getByRole("status")).getByRole("button", { name: "重连" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("reconnect_server", {
+        id: "srv-1",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "发送调用" })).toBeEnabled(),
+    );
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "call_tool").length,
+    ).toBe(callCountBefore);
+  }, 60_000);
+
+  it("断线时资源模板与提示词操作按钮禁用", async () => {
+    let currentState: ConnectionState = readyState;
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "list_servers") {
+        return Promise.resolve([{ ...server, state: currentState }]);
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+    const { client } = renderExplorerWithClient();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await screen.findByLabelText("text");
+    act(() => {
+      currentState = lostState;
+      client.setQueryData(["servers"], [{ ...server, state: lostState }]);
+    });
+    expect(await screen.findByRole("status")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /^资源模板/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /files/ }));
+    expect(
+      screen.getByRole("button", { name: "生成 URI 并读取" }),
+    ).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: /^Prompts/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /greet/ }));
+    expect(screen.getByRole("button", { name: "获取提示词" })).toBeDisabled();
+  });
+
+  it("已缓存能力但 capabilities 查询报错且非 ready 时仍保留布局", async () => {
+    let currentState: ConnectionState = readyState;
+    invokeMock.mockImplementation(((cmd: string) => {
+      switch (cmd) {
+        case "list_servers":
+          return Promise.resolve([{ ...server, state: currentState }]);
+        case "get_capabilities":
+          if (currentState === readyState) return Promise.resolve(snapshot);
+          return Promise.reject(new Error("capability failed"));
+        default:
+          return defaultInvoke(cmd);
+      }
+    }) as typeof invoke);
+
+    const { client } = renderExplorerWithClient();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    const input = await screen.findByLabelText("text");
+
+    act(() => {
+      currentState = lostState;
+      client.setQueryData(["servers"], [{ ...server, state: lostState }]);
+      void client.invalidateQueries({ queryKey: ["capabilities", "srv-1"] });
+    });
+
+    expect(await screen.findByRole("status")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /echo/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("text")).toBe(input);
+    expect(screen.getByRole("button", { name: "发送调用" })).toBeDisabled();
+  });
+
+  it("transport_closed 结果显示本地化原因与就近重连，且不自动重发", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "call_tool") {
+        return Promise.resolve({
+          id: "call-lost",
+          server_id: "srv-1",
+          server_name: "Mock Server",
+          method: "tools_call",
+          target: "echo",
+          params: {},
+          result: null,
+          error: {
+            kind: "transport_closed",
+            reason: "无法连接服务器 http://127.0.0.1:1/mcp（连接被拒绝）",
+          },
+          status: "error",
+          duration_ms: 5,
+          protocol_version: "2026-07-28",
+          transport: "http",
+          truncated: false,
+          size_bytes: 0,
+          created_at: "2026-10-20T00:00:00Z",
+        });
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await userEvent.type(await screen.findByLabelText("text"), "hello");
+    await userEvent.click(screen.getByRole("button", { name: "发送调用" }));
+
+    expect(
+      await screen.findByText(/调用发送失败：连接可能已断开/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/连接已断开：无法连接服务器/)).toBeInTheDocument();
+    const callCount = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "call_tool",
+    ).length;
+    await userEvent.click(
+      within(screen.getByRole("status")).getByRole("button", { name: "重连" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("reconnect_server", {
+        id: "srv-1",
+      }),
+    );
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "call_tool").length,
+    ).toBe(callCount);
+  });
+
+  it("http_status / protocol_error 不显示就近重连", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "call_tool") {
+        return Promise.resolve({
+          id: "call-400",
+          server_id: "srv-1",
+          server_name: "Mock Server",
+          method: "tools_call",
+          target: "echo",
+          params: {},
+          result: null,
+          error: {
+            kind: "http_status",
+            status: 400,
+            message: "服务器返回 HTTP 400：bad request",
+          },
+          status: "error",
+          duration_ms: 5,
+          protocol_version: "2026-07-28",
+          transport: "http",
+          truncated: false,
+          size_bytes: 0,
+          created_at: "2026-10-20T00:00:00Z",
+        });
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await userEvent.type(await screen.findByLabelText("text"), "hello");
+    await userEvent.click(screen.getByRole("button", { name: "发送调用" }));
+
+    expect(
+      await screen.findByText("服务器返回 HTTP 400：bad request"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/调用发送失败：连接可能已断开/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("首次打开即 disconnected 显示横幅与引导空状态", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "list_servers") {
+        return Promise.resolve([
+          { ...server, state: { state: "disconnected" } },
+        ]);
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+    const banner = await screen.findByRole("status");
+    expect(
+      within(banner).getByRole("button", { name: "连接" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("服务器未连接").length).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole("button", { name: /echo/ }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("Explorer 参数历史值提示（v0.8.10）", () => {
+  function settingsWith(paramHistoryEnabled: boolean) {
+    return {
+      ...defaultSettings,
+      param_history_enabled: paramHistoryEnabled,
+    };
+  }
+
+  it("聚焦输入框显示历史值，选择后只更新输入不发送", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "list_param_history") {
+        return Promise.resolve({ text: ["历史一", "历史二"] });
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    const input = await screen.findByLabelText("text");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "list_param_history",
+        expect.objectContaining({
+          serverId: "srv-1",
+          method: "tools_call",
+          target: "echo",
+          fields: ["text"],
+        }),
+      ),
+    );
+
+    await userEvent.click(input);
+    expect(
+      await screen.findByRole("option", { name: "历史一" }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "历史一" }));
+    expect(input).toHaveValue("历史一");
+    expect(
+      invokeMock.mock.calls.filter(([cmd]) => cmd === "call_tool"),
+    ).toHaveLength(0);
+  });
+
+  it("Prompts 参数同样显示历史值", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "list_param_history") {
+        return Promise.resolve({ who: ["世界"] });
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Prompts/ }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /greet/ }));
+    const input = await screen.findByLabelText("who");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "list_param_history",
+        expect.objectContaining({
+          method: "prompts_get",
+          target: "greet",
+          fields: ["who"],
+        }),
+      ),
+    );
+    await userEvent.click(input);
+    expect(
+      await screen.findByRole("option", { name: "世界" }),
+    ).toBeInTheDocument();
+  });
+
+  it("全局开关关闭时不查询也不显示下拉", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "get_settings") {
+        return Promise.resolve(settingsWith(false));
+      }
+      if (cmd === "list_param_history") {
+        return Promise.resolve({ text: ["不应出现"] });
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    const input = await screen.findByLabelText("text");
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("get_settings"),
+    );
+    expect(input).not.toHaveAttribute("role");
+    await userEvent.click(input);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "list_param_history",
+      expect.anything(),
+    );
+  });
+});
+
+describe("Explorer 参数布局（双列）", () => {
+  it("读取全局设置以双列渲染参数表单", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "get_settings") {
+        return Promise.resolve({
+          ...defaultSettings,
+          param_form_layout: "double",
+        });
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    const { container } = renderExplorer();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await screen.findByLabelText("text");
+    await waitFor(() =>
+      expect(container.querySelector(".param-form-grid")).toHaveClass(
+        "param-form-grid--double",
+      ),
+    );
+    expect(screen.getByRole("button", { name: "双列" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("工具栏双列开关调用 update_settings 并刷新布局", async () => {
+    const saved: Record<string, unknown>[] = [];
+    invokeMock.mockImplementation(((
+      cmd: string,
+      args?: { settings?: Record<string, unknown> },
+    ) => {
+      if (cmd === "update_settings") {
+        const next = args?.settings ?? {};
+        saved.push(next);
+        return Promise.resolve(next);
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    const { container } = renderExplorer();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await screen.findByLabelText("text");
+    const toggle = screen.getByRole("button", { name: "双列" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual(
+      expect.objectContaining({ param_form_layout: "double" }),
+    );
+    await waitFor(() =>
+      expect(container.querySelector(".param-form-grid")).toHaveClass(
+        "param-form-grid--double",
+      ),
+    );
+    expect(screen.getByRole("button", { name: "双列" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "双列" }));
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved[1]).toEqual(
+      expect.objectContaining({ param_form_layout: "single" }),
+    );
+    await waitFor(() =>
+      expect(container.querySelector(".param-form-grid")).not.toHaveClass(
+        "param-form-grid--double",
+      ),
+    );
+  });
+});
+
+describe("Explorer 结果最大化与分栏", () => {
+  async function sendEcho(text = "hello") {
+    renderExplorer();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    await userEvent.type(await screen.findByLabelText("text"), text);
+    await userEvent.click(screen.getByRole("button", { name: "发送调用" }));
+    return screen.findByRole("button", { name: "最大化" });
+  }
+
+  it("发送后可将结果最大化，摘要条保留接口信息且编辑状态不丢", async () => {
+    await sendEcho("hello");
+    expect(
+      screen.getByRole("separator", { name: "调整请求区与响应区高度" }),
+    ).toBeInTheDocument();
+    const input = screen.getByLabelText("text");
+    expect(input).toHaveValue("hello");
+
+    await userEvent.click(screen.getByRole("button", { name: "最大化" }));
+    expect(screen.getByText("请求：tools/call · echo")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("separator", { name: "调整请求区与响应区高度" }),
+    ).not.toBeInTheDocument();
+    expect(input.closest(".hidden")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "还原" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "编辑参数" }));
+    expect(
+      screen.queryByText("请求：tools/call · echo"),
+    ).not.toBeInTheDocument();
+    expect(input.closest(".hidden")).toBeNull();
+    expect(input).toHaveValue("hello");
+    expect(
+      screen.getByRole("separator", { name: "调整请求区与响应区高度" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "最大化" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("最大化后收起结果仍显示请求表单，展开回到最大化，再还原分栏", async () => {
+    await sendEcho("hi");
+    await userEvent.click(screen.getByRole("button", { name: "最大化" }));
+    expect(
+      screen.getByText("请求：tools/call · echo"),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTitle("收起结果"));
+    expect(
+      screen.queryByText("请求：tools/call · echo"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("text").closest(".hidden")).toBeNull();
+    expect(screen.queryByTitle("最大化结果")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("还原分栏")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByTitle("展开结果"));
+    expect(screen.getByText("请求：tools/call · echo")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "还原" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "还原" }));
+    expect(
+      screen.queryByText("请求：tools/call · echo"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "最大化" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("separator", { name: "调整请求区与响应区高度" }),
+    ).toBeInTheDocument();
+  });
+
+  it("切换标签页或接口后自动回到分栏", async () => {
+    await sendEcho("hi");
+    await userEvent.click(screen.getByRole("button", { name: "最大化" }));
+    expect(screen.getByText("请求：tools/call · echo")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /^Prompts/ }));
+    expect(
+      screen.queryByText("请求：tools/call · echo"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /^Tools/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    expect(
+      await screen.findByRole("button", { name: "最大化" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.getByRole("separator", { name: "调整请求区与响应区高度" }),
+    ).toBeInTheDocument();
+  });
+
+  it("最大化时 Esc 还原分栏，模态浮层或输入控件上的 Esc 不触发", async () => {
+    await sendEcho("hi");
+    await userEvent.click(screen.getByRole("button", { name: "最大化" }));
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    try {
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.getByText("请求：tools/call · echo")).toBeInTheDocument();
+    } finally {
+      dialog.remove();
+    }
+
+    fireEvent.keyDown(screen.getByLabelText("text"), { key: "Escape" });
+    expect(screen.getByText("请求：tools/call · echo")).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(
+      screen.queryByText("请求：tools/call · echo"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("separator", { name: "调整请求区与响应区高度" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("Explorer 生成用例弹窗", () => {
+  it("接口页点击生成用例原地打开弹窗且不跳转", async () => {
+    invokeMock.mockImplementation(((cmd: string) => {
+      if (cmd === "list_test_suites") {
+        return Promise.resolve([
+          {
+            id: "suite-1",
+            name: "回归套件",
+            server_id: "srv-1",
+            server_name: "Mock Server",
+            case_count: 0,
+            enabled_count: 0,
+            baseline_run_id: null,
+            last_run_at: null,
+            last_run_status: null,
+          },
+        ]);
+      }
+      return defaultInvoke(cmd);
+    }) as typeof invoke);
+
+    renderExplorer();
+    await userEvent.click(await screen.findByRole("button", { name: /echo/ }));
+    expect(await screen.findByTestId("explorer-location")).toHaveTextContent(
+      "/explorer",
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "生成用例" }),
+    );
+
+    expect(await screen.findByText("为 echo 生成用例")).toBeInTheDocument();
+    expect(screen.getByText("当前接口")).toBeInTheDocument();
+    expect(screen.queryByText("生成范围")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: "指定接口" }),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("保存到套件")).toHaveValue("suite-1");
+    expect(screen.getByTestId("explorer-location")).toHaveTextContent(
+      "/explorer",
+    );
   });
 });

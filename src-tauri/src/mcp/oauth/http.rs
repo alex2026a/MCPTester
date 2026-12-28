@@ -10,8 +10,8 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use futures::StreamExt;
 use crate::i18n;
+use futures::StreamExt;
 use oauth2::http::Response as OAuthResponse;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
@@ -83,11 +83,7 @@ impl McpOAuthHttpClient {
             cfg.allow_insecure_tls,
             redirect_policy(true, resource_origin.clone()),
         )?;
-        let stop_redirects = build_client(
-            timeout,
-            cfg.allow_insecure_tls,
-            Policy::none(),
-        )?;
+        let stop_redirects = build_client(timeout, cfg.allow_insecure_tls, Policy::none())?;
 
         Ok(Self {
             follow_redirects,
@@ -181,9 +177,9 @@ fn build_headers(cfg: &HttpConfig) -> Result<HeaderMap, OAuthHttpClientError> {
     for item in &cfg.headers {
         let key = item.key.trim();
         if key.is_empty() {
-            return Err(Box::new(OAuthHttpError::InvalidHeader(
-                i18n::t("oauth_http.header_name_empty"),
-            )));
+            return Err(Box::new(OAuthHttpError::InvalidHeader(i18n::t(
+                "oauth_http.header_name_empty",
+            ))));
         }
         let lower = key.to_ascii_lowercase();
         if RESERVED_HEADERS.contains(&lower.as_str()) {
@@ -226,10 +222,9 @@ enum OAuthHttpError {
 impl std::fmt::Display for OAuthHttpError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = match self {
-            OAuthHttpError::InsecureUrl(value) => i18n::ta(
-                "oauth_http.endpoint_https",
-                &[("value", value.clone())],
-            ),
+            OAuthHttpError::InsecureUrl(value) => {
+                i18n::ta("oauth_http.endpoint_https", &[("value", value.clone())])
+            }
             OAuthHttpError::InvalidHeader(message) => message.clone(),
             OAuthHttpError::BodyTooLarge(bytes) => i18n::ta(
                 "oauth_http.response_too_large",
@@ -359,7 +354,10 @@ mod tests {
     #[test]
     fn forward_headers_to_auth_server_enables_cross_origin() {
         let mut cfg = http_config(vec![key_value("X-Api-Key", "k1")]);
-        cfg.oauth.as_mut().expect("oauth").forward_headers_to_auth_server = true;
+        cfg.oauth
+            .as_mut()
+            .expect("oauth")
+            .forward_headers_to_auth_server = true;
         let client = McpOAuthHttpClient::new(&cfg).expect("client 创建失败");
         let cross = Url::parse("https://auth.example.com/token").expect("URL 解析失败");
         assert!(client.should_apply_headers(&cross));

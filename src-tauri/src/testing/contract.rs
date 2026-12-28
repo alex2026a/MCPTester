@@ -63,16 +63,17 @@ pub fn build_snapshot(snapshot: &CapabilitySnapshot) -> ContractSnapshot {
 
 /// 对比套件保存的快照与当前能力快照。
 pub fn diff_contract(old: &Value, current: &CapabilitySnapshot) -> ContractDiff {
-    let old: CapabilitySnapshot = serde_json::from_value(old.clone()).unwrap_or(CapabilitySnapshot {
-        server_id: current.server_id.clone(),
-        tools: Vec::new(),
-        resources: Vec::new(),
-        resource_templates: Vec::new(),
-        prompts: Vec::new(),
-        fetched_at: Utc::now(),
-        stale: true,
-        warnings: Vec::new(),
-    });
+    let old: CapabilitySnapshot =
+        serde_json::from_value(old.clone()).unwrap_or(CapabilitySnapshot {
+            server_id: current.server_id.clone(),
+            tools: Vec::new(),
+            resources: Vec::new(),
+            resource_templates: Vec::new(),
+            prompts: Vec::new(),
+            fetched_at: Utc::now(),
+            stale: true,
+            warnings: Vec::new(),
+        });
 
     let mut diff = ContractDiff {
         changed: false,
@@ -83,7 +84,10 @@ pub fn diff_contract(old: &Value, current: &CapabilitySnapshot) -> ContractDiff 
 
     compare_group(
         "tool",
-        old.tools.iter().map(|item| (item.name.clone(), item)).collect(),
+        old.tools
+            .iter()
+            .map(|item| (item.name.clone(), item))
+            .collect(),
         current
             .tools
             .iter()
@@ -93,7 +97,10 @@ pub fn diff_contract(old: &Value, current: &CapabilitySnapshot) -> ContractDiff 
     );
     compare_group(
         "resource",
-        old.resources.iter().map(|item| (item.uri.clone(), item)).collect(),
+        old.resources
+            .iter()
+            .map(|item| (item.uri.clone(), item))
+            .collect(),
         current
             .resources
             .iter()
@@ -116,7 +123,10 @@ pub fn diff_contract(old: &Value, current: &CapabilitySnapshot) -> ContractDiff 
     );
     compare_group(
         "prompt",
-        old.prompts.iter().map(|item| (item.name.clone(), item)).collect(),
+        old.prompts
+            .iter()
+            .map(|item| (item.name.clone(), item))
+            .collect(),
         current
             .prompts
             .iter()
@@ -352,19 +362,24 @@ mod tests {
             annotations: None,
         });
         current.resources.clear();
-        current.resource_templates.push(crate::mcp::models::ResourceTemplateInfo {
-            uri_template: "mock://item/{id}".to_string(),
-            name: "item".to_string(),
-            title: None,
-            description: None,
-            mime_type: None,
-        });
+        current
+            .resource_templates
+            .push(crate::mcp::models::ResourceTemplateInfo {
+                uri_template: "mock://item/{id}".to_string(),
+                name: "item".to_string(),
+                title: None,
+                description: None,
+                mime_type: None,
+            });
         let diff = diff_contract(&old_value, &current);
         assert!(diff.changed);
         assert!(diff.added.contains(&"tool/add".to_string()));
         assert!(diff.removed.contains(&"resource/mock://hello".to_string()));
         assert!(diff.modified.iter().any(|item| item.name == "echo"));
-        assert!(diff.added.contains(&"template/mock://item/{id}".to_string()));
+        assert!(
+            diff.added
+                .contains(&"template/mock://item/{id}".to_string())
+        );
     }
 
     #[test]

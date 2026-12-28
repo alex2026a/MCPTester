@@ -1,0 +1,27 @@
+{
+  "id": "call-1",
+  "server_id": "srv-1",
+  "server_name": "Demo Server",
+  "method": "tools_call",
+  "target": "echo",
+  "params": {
+    "text": "hello"
+  },
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "hello"
+      }
+    ]
+  },
+  "error": null,
+  "status": "ok",
+  "duration_ms": 42,
+  "protocol_version": "2026-07-28",
+  "transport": "stdio",
+  "truncated": false,
+  "size_bytes": 128,
+  "origin": "manual",
+  "created_at": "2026-01-02T03:04:05Z"
+}

@@ -58,6 +58,23 @@ export function listRecentCallParams(input: {
   });
 }
 
+/** 某接口指定字段的历史值建议（仅手工调用；字段名由后端再过滤敏感字段） */
+export function listParamHistory(input: {
+  serverId: string;
+  method: CallMethod;
+  target: string;
+  fields: string[];
+  limit?: number;
+}): Promise<Record<string, string[]>> {
+  return invoke<Record<string, string[]>>("list_param_history", {
+    serverId: input.serverId,
+    method: input.method,
+    target: input.target,
+    fields: input.fields,
+    limit: input.limit ?? null,
+  });
+}
+
 /** 只读取一次调用的参数，不读取结果 */
 export function getCallParams(recordId: string): Promise<CallParams> {
   return invoke<CallParams>("get_call_params", { recordId });

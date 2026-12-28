@@ -12,11 +12,7 @@ import type {
   LoadTick,
   LoadRunStatus,
 } from "../../types/loadtest";
-import {
-  buildStageBands,
-  formatShortDuration,
-  totalDurationMs,
-} from "./chart";
+import { buildStageBands, formatShortDuration, totalDurationMs } from "./chart";
 import { SeriesChart } from "./SeriesChart";
 
 interface Finished {
@@ -34,6 +30,8 @@ type ChartTick = Pick<
   | "active_vus"
   | "eligible"
   | "rps"
+  | "tps"
+  | "scenario_mode"
   | "p95_ms"
   | "p99_ms"
   | "error_rate"
@@ -50,6 +48,8 @@ function toChartTick(tick: LoadTick): ChartTick {
     active_vus: tick.active_vus,
     eligible: tick.eligible,
     rps: tick.rps,
+    tps: tick.tps ?? tick.rps,
+    scenario_mode: tick.scenario_mode ?? false,
     p95_ms: tick.p95_ms,
     p99_ms: tick.p99_ms,
     error_rate: tick.error_rate,
@@ -80,7 +80,7 @@ function statusLabel(status: string): MessageKey | null {
   return STATUS_KEY[status as LoadRunStatus] ?? null;
 }
 
-/** 实时看板：监听 loadtest://tick，展示 RPS/分位/错误率。 */
+/** 实时看板：监听 loadtest://tick，展示 TPS/分位/错误率。 */
 export function LiveDashboard({
   runId,
   suiteName,
@@ -135,6 +135,7 @@ export function LiveDashboard({
   }, [runId, onFinished, t]);
 
   const current = ticks[ticks.length - 1];
+  const scenarioMode = current?.scenario_mode ?? false;
   const times = ticks.map((tick) => tick.elapsed_ms);
   const elapsed = current?.elapsed_ms ?? 0;
   const stageProgress =
@@ -198,7 +199,14 @@ export function LiveDashboard({
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-6">
-        <Metric label="RPS" value={current?.rps.toFixed(1) ?? "-"} />
+        <Metric
+          label={t("liveDashboard.tps")}
+          value={current ? (current.tps ?? current.rps).toFixed(1) : "-"}
+        />
+        <Metric
+          label={t("liveDashboard.callRps")}
+          value={current ? current.rps.toFixed(1) : "-"}
+        />
         <Metric label="p95" value={current ? `${current.p95_ms}ms` : "-"} />
         <Metric label="p99" value={current ? `${current.p99_ms}ms` : "-"} />
         <Metric
@@ -210,26 +218,51 @@ export function LiveDashboard({
           label={t("liveDashboard.activeVus")}
           value={current ? `${current.active_vus}/${current.target_vus}` : "-"}
         />
-        <Metric
-          label={t("liveDashboard.completedCalls")}
-          value={current ? String(current.eligible) : "-"}
-        />
       </div>
 
       <div className="mt-3 grid gap-2 md:grid-cols-2">
         <SeriesChart
           series={[
             {
-              label: "RPS",
+              label: t("runResult.chartTargetVus"),
+              color: "#94a3b8",
+              values: ticks.map((tick) => tick.target_vus),
+              dashed: true,
+            },
+            {
+              label: t("runResult.chartActiveVus"),
               color: "#0284c7",
-              values: ticks.map((tick) => tick.rps),
+              values: ticks.map((tick) => tick.active_vus),
             },
           ]}
           times={times}
           xMaxMs={totalMs || undefined}
           stages={bands}
           showStageLabels
-          unit="req/s"
+          unit={t("runResult.unitVus")}
+        />
+        <SeriesChart
+          series={[
+            {
+              label: t("runResult.chartTps"),
+              color: "#0284c7",
+              values: ticks.map((tick) => tick.tps ?? tick.rps),
+            },
+            ...(scenarioMode
+              ? [
+                  {
+                    label: t("runResult.chartCallRps"),
+                    color: "#94a3b8",
+                    values: ticks.map((tick) => tick.rps),
+                    dashed: true,
+                  },
+                ]
+              : []),
+          ]}
+          times={times}
+          xMaxMs={totalMs || undefined}
+          stages={bands}
+          unit={t("runResult.unitTps")}
         />
         <SeriesChart
           series={[
@@ -262,24 +295,24 @@ export function LiveDashboard({
           stages={bands}
           unit="%"
         />
-        <div className="rounded border border-slate-200 bg-white p-2">
-          <div className="text-[10px] text-slate-400">
-            {t("liveDashboard.recentErrors")}
-          </div>
-          <div className="mt-1 max-h-24 space-y-1 overflow-y-auto text-[11px]">
-            {recentErrors.length === 0 ? (
-              <div className="text-slate-400">{t("liveDashboard.none")}</div>
-            ) : (
-              recentErrors.map((error, index) => (
-                <div
-                  key={`${error.at}-${index}`}
-                  className="truncate text-red-600"
-                >
-                  {error.case_name} · {error.status} · {error.message}
-                </div>
-              ))
-            )}
-          </div>
+      </div>
+      <div className="mt-2 rounded border border-slate-200 bg-white p-2">
+        <div className="text-[10px] text-slate-400">
+          {t("liveDashboard.recentErrors")}
+        </div>
+        <div className="mt-1 max-h-24 space-y-1 overflow-y-auto text-[11px]">
+          {recentErrors.length === 0 ? (
+            <div className="text-slate-400">{t("liveDashboard.none")}</div>
+          ) : (
+            recentErrors.map((error, index) => (
+              <div
+                key={`${error.at}-${index}`}
+                className="truncate text-red-600"
+              >
+                {error.case_name} · {error.status} · {error.message}
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

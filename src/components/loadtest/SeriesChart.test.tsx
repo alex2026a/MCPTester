@@ -13,9 +13,7 @@ describe("SeriesChart", () => {
   it("渲染 X/Y 轴、阶段带与阶段标签", () => {
     const { container } = render(
       <SeriesChart
-        series={[
-          { label: "RPS", color: "#0284c7", values: [10, 20, 30] },
-        ]}
+        series={[{ label: "RPS", color: "#0284c7", values: [10, 20, 30] }]}
         times={[0, 60_000, 120_000]}
         xMaxMs={120_000}
         stages={buildStageBands(stages)}
@@ -65,16 +63,42 @@ describe("SeriesChart", () => {
   });
 
   it("无数据时显示空态", () => {
-    render(<SeriesChart series={[{ label: "RPS", color: "#0284c7", values: [] }]} />);
+    render(
+      <SeriesChart series={[{ label: "RPS", color: "#0284c7", values: [] }]} />,
+    );
     expect(screen.getByText("暂无数据")).toBeInTheDocument();
+  });
+
+  it("VU 单位使用整数刻度并支持虚线目标序列", () => {
+    const { container } = render(
+      <SeriesChart
+        series={[
+          {
+            label: "目标 VU",
+            color: "#94a3b8",
+            values: [5, 10],
+            dashed: true,
+          },
+          { label: "活动 VU", color: "#0284c7", values: [3, 8] },
+        ]}
+        times={[0, 60_000]}
+        xMaxMs={60_000}
+        unit="VU"
+      />,
+    );
+
+    const polyline = container.querySelector("polyline");
+    expect(polyline).not.toBeNull();
+    expect(polyline?.getAttribute("stroke-dasharray")).toBe("4 2");
+    expect(container.querySelector(".border-dashed")).not.toBeNull();
+    expect(screen.queryByText("2.5")).toBeNull();
+    expect(screen.getByText("10")).toBeInTheDocument();
   });
 
   it("hover 显示时间、序列值与爬坡瞬时目标", () => {
     render(
       <SeriesChart
-        series={[
-          { label: "RPS", color: "#0284c7", values: [10, 20, 30] },
-        ]}
+        series={[{ label: "RPS", color: "#0284c7", values: [10, 20, 30] }]}
         times={[0, 60_000, 120_000]}
         xMaxMs={120_000}
         stages={buildStageBands(stages)}

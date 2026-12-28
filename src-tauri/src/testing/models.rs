@@ -709,10 +709,21 @@ pub enum GenerationProfile {
     Thorough,
 }
 
+/// 显式生成目标：按 `method + target` 精确匹配。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct GenerationTarget {
+    pub method: TestMethod,
+    /// 工具名 / 资源 URI / 资源模板 uri_template / 提示词名
+    pub target: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GenerationOptions {
     #[serde(default)]
     pub target: Option<String>,
+    /// 多目标显式选择；`Some` 时优先于旧 `target`，`Some([])` 表示未选择任何接口。
+    #[serde(default)]
+    pub targets: Option<Vec<GenerationTarget>>,
     #[serde(default = "default_scope")]
     pub scope: GenerationScope,
     #[serde(default)]
@@ -753,6 +764,7 @@ impl Default for GenerationOptions {
     fn default() -> Self {
         Self {
             target: None,
+            targets: None,
             scope: GenerationScope::All,
             profile: GenerationProfile::Standard,
             include_boundary: true,
@@ -850,6 +862,9 @@ impl RunControl {
     }
 
     pub fn current_call(&self) -> Option<String> {
-        self.current_call_id.lock().ok().and_then(|guard| guard.clone())
+        self.current_call_id
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
     }
 }

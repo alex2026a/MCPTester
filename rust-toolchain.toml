@@ -1,0 +1,6 @@
+[toolchain]
+# 与 CI 和发布构建保持一致；升级时同步修改 .github/workflows/*.yml。
+# 最低支持版本见 src-tauri/Cargo.toml 的 rust-version。
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

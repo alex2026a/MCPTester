@@ -97,6 +97,74 @@ describe("SchemaForm", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("参数布局：默认单列，双列短字段并排、长字段整行", () => {
+    const layoutSchema = {
+      type: "object",
+      properties: {
+        page: { type: "integer" },
+        page_size: { type: "integer" },
+        keyword: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        status: { type: "string", enum: ["open", "closed"] },
+      },
+    };
+    const { container, rerender } = render(
+      <SchemaForm schema={layoutSchema} onChange={() => {}} />,
+    );
+    const grid = () => container.querySelector(".param-form-grid");
+    expect(grid()).not.toHaveClass("param-form-grid--double");
+    expect(
+      screen.getByLabelText("page").closest(".param-form-field--wide"),
+    ).toBeNull();
+
+    rerender(
+      <SchemaForm schema={layoutSchema} onChange={() => {}} layout="double" />,
+    );
+    expect(grid()).toHaveClass("param-form-grid--double");
+    const wide = (key: string) =>
+      screen.getByLabelText(key).closest(".param-form-field--wide");
+    expect(wide("page")).toBeNull();
+    expect(wide("page_size")).toBeNull();
+    expect(wide("status")).toBeNull();
+    expect(wide("keyword")).not.toBeNull();
+    expect(wide("tags")).not.toBeNull();
+  });
+
+  it("工具栏双列开关切换布局并仅在表单模式显示", async () => {
+    const onLayoutChange = vi.fn();
+    const { rerender } = render(
+      <SchemaForm
+        schema={schema}
+        onChange={() => {}}
+        onLayoutChange={onLayoutChange}
+      />,
+    );
+    const toggle = screen.getByRole("button", { name: "双列" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(toggle);
+    expect(onLayoutChange).toHaveBeenLastCalledWith("double");
+
+    rerender(
+      <SchemaForm
+        schema={schema}
+        onChange={() => {}}
+        layout="double"
+        onLayoutChange={onLayoutChange}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "双列" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "双列" }));
+    expect(onLayoutChange).toHaveBeenLastCalledWith("single");
+
+    await userEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    expect(
+      screen.queryByRole("button", { name: "双列" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("showHeaderParams 仅对 x-mcp-header 字段显示 HTTP 头徽标", () => {
     const headerSchema = {
       type: "object",
@@ -143,6 +211,48 @@ describe("SchemaForm", () => {
     );
     expect(screen.getByLabelText("token")).toHaveAttribute("type", "password");
     expect(screen.getByLabelText("name")).toHaveAttribute("type", "text");
+  });
+
+  it("fieldHistory 为字符串/数字字段提供历史建议，敏感字段不提供", async () => {
+    const onChange = vi.fn();
+    render(
+      <SchemaForm
+        schema={{
+          type: "object",
+          properties: {
+            text: { type: "string" },
+            count: { type: "number" },
+            token: { type: "string" },
+          },
+        }}
+        onChange={onChange}
+        fieldHistory={{
+          text: ["hello", "world", "Bearer abc"],
+          count: ["42", "bad"],
+          token: ["secret-value"],
+        }}
+      />,
+    );
+    const text = screen.getByLabelText("text");
+    expect(text).toHaveAttribute("role", "combobox");
+    await userEvent.click(text);
+    expect(screen.getByRole("option", { name: "hello" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "Bearer abc" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "hello" }));
+    expect(onChange).toHaveBeenLastCalledWith({ text: "hello" });
+
+    const count = screen.getByLabelText("count");
+    await userEvent.click(count);
+    expect(screen.getByRole("option", { name: "42" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "bad" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "42" }));
+    expect(onChange).toHaveBeenLastCalledWith({ text: "hello", count: 42 });
+
+    expect(screen.getByLabelText("token")).not.toHaveAttribute("role");
   });
 
   it("未操作时不提示必填，提交后给出错误", async () => {

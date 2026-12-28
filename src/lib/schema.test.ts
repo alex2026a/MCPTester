@@ -3,7 +3,9 @@ import {
   buildArgumentsSkeleton,
   buildOptionalArgumentsSkeleton,
   filterKnownTopLevel,
+  isCompactField,
   mergeMissingFields,
+  normalizeFormLayout,
   parseJsonErrorInfo,
   skeletonForField,
 } from "./schema";
@@ -281,5 +283,39 @@ describe("parseJsonErrorInfo", () => {
 
   it("无法定位返回 null", () => {
     expect(parseJsonErrorInfo("x", "something broke")).toBeNull();
+  });
+});
+
+describe("isCompactField / normalizeFormLayout", () => {
+  it("数字/开关/枚举始终视为短字段", () => {
+    expect(isCompactField({ type: "integer" })).toBe(true);
+    expect(isCompactField({ type: "number" })).toBe(true);
+    expect(isCompactField({ type: "boolean" })).toBe(true);
+    expect(isCompactField({ type: "string", enum: ["a", "b"] })).toBe(true);
+  });
+
+  it("string 仅在短 maxLength 或日期格式时并排", () => {
+    expect(isCompactField({ type: "string" })).toBe(false);
+    expect(isCompactField({ type: "string", maxLength: 64 })).toBe(true);
+    expect(isCompactField({ type: "string", maxLength: 65 })).toBe(false);
+    expect(isCompactField({ type: "string", maxLength: -1 })).toBe(false);
+    expect(isCompactField({ type: "string", format: "date" })).toBe(true);
+    expect(isCompactField({ type: "string", format: "date-time" })).toBe(true);
+    expect(isCompactField({ type: "string", format: "uri" })).toBe(false);
+  });
+
+  it("复杂类型占整行", () => {
+    expect(isCompactField({ type: "array", items: { type: "string" } })).toBe(
+      false,
+    );
+    expect(isCompactField({ type: "object", properties: {} })).toBe(false);
+    expect(isCompactField({})).toBe(false);
+  });
+
+  it("normalizeFormLayout 未知值回退单列", () => {
+    expect(normalizeFormLayout("double")).toBe("double");
+    expect(normalizeFormLayout("single")).toBe("single");
+    expect(normalizeFormLayout(undefined)).toBe("single");
+    expect(normalizeFormLayout("triple")).toBe("single");
   });
 });

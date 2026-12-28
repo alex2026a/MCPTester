@@ -21,10 +21,7 @@ use crate::mcp::handler::EventHub;
 use crate::mcp::models::{ShellWrap, StdioConfig};
 
 /// 构建 stdio 传输：spawn 子进程并启动 stderr 读取任务（进程树回收已绑定）
-pub fn build_stdio(
-    cfg: &StdioConfig,
-    hub: &Arc<EventHub>,
-) -> Result<TokioChildProcess, McpError> {
+pub fn build_stdio(cfg: &StdioConfig, hub: &Arc<EventHub>) -> Result<TokioChildProcess, McpError> {
     let (program, args) = resolve_program(cfg)?;
 
     let envs: HashMap<String, String> = cfg
@@ -66,9 +63,9 @@ pub fn build_stdio(
                         Ok(None) => break,
                         Err(e) => {
                             hub.push_stderr(i18n::ta(
-            "transport.stderr_read_failed",
-            &[("error", e.to_string())],
-        ));
+                                "transport.stderr_read_failed",
+                                &[("error", e.to_string())],
+                            ));
                             break;
                         }
                     }
@@ -85,13 +82,14 @@ pub fn build_stdio(
 fn resolve_program(cfg: &StdioConfig) -> Result<(String, Vec<String>), McpError> {
     match cfg.shell_wrap {
         ShellWrap::Resolve => {
-            let resolved =
-                rmcp::transport::which_command(&cfg.command).map_err(|e| McpError::SpawnFailed {
+            let resolved = rmcp::transport::which_command(&cfg.command).map_err(|e| {
+                McpError::SpawnFailed {
                     message: i18n::ta(
                         "transport.stdio_command_not_found",
                         &[("command", cfg.command.clone()), ("error", e.to_string())],
                     ),
-                })?;
+                }
+            })?;
             let program = resolved
                 .as_std()
                 .get_program()
@@ -118,9 +116,7 @@ fn resolve_program(cfg: &StdioConfig) -> Result<(String, Vec<String>), McpError>
 
 fn spawn_error(cfg: &StdioConfig, e: std::io::Error) -> McpError {
     let hint = match cfg.shell_wrap {
-        ShellWrap::Resolve => {
-            i18n::t("transport.stdio_hint_path")
-        }
+        ShellWrap::Resolve => i18n::t("transport.stdio_hint_path"),
         ShellWrap::CmdShell => i18n::t("transport.stdio_hint_cmd_shell"),
         ShellWrap::Never => i18n::t("transport.stdio_hint_never"),
     };

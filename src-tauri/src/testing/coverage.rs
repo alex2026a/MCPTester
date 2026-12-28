@@ -49,10 +49,7 @@ pub fn compute(cases: &[TestCase], snapshot: &CapabilitySnapshot) -> Coverage {
                 let covered = selected.iter().any(|case| {
                     case.method == super::models::TestMethod::ToolsCall
                         && case.target == tool.name
-                        && case
-                            .arguments
-                            .get(key)
-                            .is_some()
+                        && case.arguments.get(key).is_some()
                 });
                 if covered {
                     required_covered += 1;

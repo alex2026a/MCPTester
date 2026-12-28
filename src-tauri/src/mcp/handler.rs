@@ -23,9 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n;
 
-use super::input::{
-    ActiveCalls, InputContext, InputError, InputHandler, INPUT_WAIT_TIMEOUT_SECS,
-};
+use super::input::{ActiveCalls, INPUT_WAIT_TIMEOUT_SECS, InputContext, InputError, InputHandler};
 use super::models::{RuntimeSettings, ServerInput};
 
 /// 通知缓冲条目（seq 连接内单调递增；连接重建后从 0 重新计数）
@@ -239,7 +237,10 @@ impl ClientHandler for AppClientHandler {
                     serde_json::from_value::<ElicitResult>(value).map_err(|error| {
                         ErrorData::new(
                             ErrorCode::INTERNAL_ERROR,
-                            i18n::ta("handler.elicitation_parse_failed", &[("error", error.to_string())]),
+                            i18n::ta(
+                                "handler.elicitation_parse_failed",
+                                &[("error", error.to_string())],
+                            ),
                             None,
                         )
                     })?
@@ -252,9 +253,7 @@ impl ClientHandler for AppClientHandler {
                     ));
                 }
                 Err(
-                    InputError::Timeout { .. }
-                    | InputError::Canceled
-                    | InputError::Disconnected,
+                    InputError::Timeout { .. } | InputError::Canceled | InputError::Disconnected,
                 ) => ElicitResult::new(ElicitationAction::Cancel),
                 Err(InputError::NoPending | InputError::InvalidAnswer { .. }) => {
                     return Err(ErrorData::new(
@@ -323,7 +322,10 @@ impl ClientHandler for AppClientHandler {
         &self,
         _context: NotificationContext<RoleClient>,
     ) -> impl Future<Output = ()> + Send + '_ {
-        self.record("notifications/resources/list_changed", &serde_json::Value::Null);
+        self.record(
+            "notifications/resources/list_changed",
+            &serde_json::Value::Null,
+        );
         std::future::ready(())
     }
 
@@ -339,7 +341,10 @@ impl ClientHandler for AppClientHandler {
         &self,
         _context: NotificationContext<RoleClient>,
     ) -> impl Future<Output = ()> + Send + '_ {
-        self.record("notifications/prompts/list_changed", &serde_json::Value::Null);
+        self.record(
+            "notifications/prompts/list_changed",
+            &serde_json::Value::Null,
+        );
         std::future::ready(())
     }
 
@@ -358,7 +363,10 @@ impl ClientHandler for AppClientHandler {
 pub fn unsupported_method(method: &str) -> ErrorData {
     ErrorData::new(
         ErrorCode::METHOD_NOT_FOUND,
-        i18n::ta("handler.unsupported_client_method", &[("method", method.to_string())]),
+        i18n::ta(
+            "handler.unsupported_client_method",
+            &[("method", method.to_string())],
+        ),
         None,
     )
 }

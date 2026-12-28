@@ -8,7 +8,8 @@ use hdrhistogram::Histogram;
 
 use super::models::{
     ABORT_WINDOW_TICKS, LoadCallStatus, LoadCaseSnapshot, LoadErrorSample, LoadOperationSummary,
-    LoadSeriesPoint, LoadSummary, MAX_ERROR_SAMPLES, MAX_SERIES_POINTS, MAX_TICK_ERRORS,
+    LoadScenarioRuntime, LoadScenarioSummary, LoadSeriesPoint, LoadSummary, MAX_ERROR_SAMPLES,
+    MAX_SERIES_POINTS, MAX_TICK_ERRORS,
 };
 use super::validate::clamp_error_message;
 
@@ -22,6 +23,19 @@ struct OpMetrics {
     weight: u32,
     total: u64,
     eligible: u64,
+    ok: u64,
+    errors: u64,
+    canceled: u64,
+    sum_ms: u64,
+    hist: Histogram<u64>,
+}
+
+struct ScenarioMetrics {
+    scenario_id: String,
+    name: String,
+    weight: u32,
+    steps: u64,
+    total: u64,
     ok: u64,
     errors: u64,
     canceled: u64,
@@ -45,11 +59,18 @@ struct MetricsInner {
     tick_hist: Histogram<u64>,
     recent: VecDeque<TickWindow>,
     per_op: HashMap<String, OpMetrics>,
+    per_scenario: HashMap<String, ScenarioMetrics>,
+    scenario_total: u64,
+    scenario_ok: u64,
+    scenario_canceled: u64,
     errors: VecDeque<LoadErrorSample>,
     consecutive_transport_errors: u64,
     last_completed: u64,
     last_eligible: u64,
     last_errors: u64,
+    last_scenario_total: u64,
+    last_scenario_ok: u64,
+    last_scenario_canceled: u64,
     last_at_ms: u64,
     last_success_ms: Option<u64>,
 }
@@ -58,6 +79,8 @@ pub struct LoadMetrics {
     inner: Mutex<MetricsInner>,
     /// stop 后冻结累计指标，保证 final summary/inflight 是 stop 时刻口径。
     closed: AtomicBool,
+    /// 场景模式：TPS 使用场景完成数；否则 TPS 回退为调用 RPS。
+    scenario_mode: AtomicBool,
 }
 
 impl Default for LoadMetrics {
@@ -79,16 +102,32 @@ impl LoadMetrics {
                 tick_hist: new_hist(),
                 recent: VecDeque::new(),
                 per_op: HashMap::new(),
+                per_scenario: HashMap::new(),
+                scenario_total: 0,
+                scenario_ok: 0,
+                scenario_canceled: 0,
                 errors: VecDeque::new(),
                 consecutive_transport_errors: 0,
                 last_completed: 0,
                 last_eligible: 0,
                 last_errors: 0,
+                last_scenario_total: 0,
+                last_scenario_ok: 0,
+                last_scenario_canceled: 0,
                 last_at_ms: 0,
                 last_success_ms: None,
             }),
             closed: AtomicBool::new(false),
+            scenario_mode: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_scenario_mode(&self, enabled: bool) {
+        self.scenario_mode.store(enabled, Ordering::Relaxed);
+    }
+
+    fn is_scenario_mode(&self) -> bool {
+        self.scenario_mode.load(Ordering::Relaxed)
     }
 
     /// stop 后冻结：begin/end/record 不再改变指标，snapshot/summary 仍可读。
@@ -125,6 +164,7 @@ impl LoadMetrics {
         duration_ms: u64,
         result_bytes: u64,
         message: Option<String>,
+        scenario_name: Option<&str>,
         at_ms: u64,
     ) {
         if self.is_closed() {
@@ -181,14 +221,13 @@ impl LoadMetrics {
                 }
                 inner.errors.push_back(LoadErrorSample {
                     at: chrono::Utc::now(),
+                    scenario_name: scenario_name.map(str::to_string),
                     case_name: operation.name.clone(),
                     method: operation.method.clone(),
                     target: operation.target.clone(),
                     status,
                     duration_ms,
-                    message: clamp_error_message(
-                        message.as_deref().unwrap_or(status.as_str()),
-                    ),
+                    message: clamp_error_message(message.as_deref().unwrap_or(status.as_str())),
                 });
             }
         }
@@ -207,6 +246,55 @@ impl LoadMetrics {
         }
     }
 
+    /// 记录一轮场景完成；`canceled` 场景不计入 TPS 分母。
+    pub fn record_scenario(
+        &self,
+        scenario: &LoadScenarioRuntime,
+        duration_ms: u64,
+        ok: bool,
+        canceled: bool,
+    ) {
+        if self.is_closed() {
+            return;
+        }
+        let duration_ms = duration_ms.min(MAX_HIST_MS);
+        let mut inner = self.inner.lock().expect("压测指标锁异常");
+        inner.scenario_total += 1;
+        if canceled {
+            inner.scenario_canceled += 1;
+        } else if ok {
+            inner.scenario_ok += 1;
+        }
+
+        {
+            let item = inner
+                .per_scenario
+                .entry(scenario.id.clone())
+                .or_insert_with(|| ScenarioMetrics {
+                    scenario_id: scenario.id.clone(),
+                    name: scenario.name.clone(),
+                    weight: scenario.weight,
+                    steps: scenario.steps.len() as u64,
+                    total: 0,
+                    ok: 0,
+                    errors: 0,
+                    canceled: 0,
+                    sum_ms: 0,
+                    hist: new_hist(),
+                });
+            item.total += 1;
+            if canceled {
+                item.canceled += 1;
+            } else if ok {
+                item.ok += 1;
+            } else {
+                item.errors += 1;
+            }
+            item.sum_ms = item.sum_ms.saturating_add(duration_ms);
+            let _ = item.hist.record(duration_ms);
+        }
+    }
+
     /// 生成 1s 时间序列点；返回 (point, 滚动窗口 eligible/errors/p99)。
     pub fn snapshot(
         &self,
@@ -217,8 +305,8 @@ impl LoadMetrics {
     ) -> (LoadSeriesPoint, RollingStats) {
         let mut inner = self.inner.lock().expect("压测指标锁异常");
         let completed_delta = inner.completed.saturating_sub(inner.last_completed);
-        let eligible_delta = (inner.completed.saturating_sub(inner.status[6]))
-            .saturating_sub(inner.last_eligible);
+        let eligible_delta =
+            (inner.completed.saturating_sub(inner.status[6])).saturating_sub(inner.last_eligible);
         let error_delta = inner
             .completed
             .saturating_sub(inner.status[0])
@@ -236,6 +324,29 @@ impl LoadMetrics {
         } else {
             0.0
         };
+        let scenario_total_delta = inner
+            .scenario_total
+            .saturating_sub(inner.last_scenario_total);
+        let scenario_canceled_delta = inner
+            .scenario_canceled
+            .saturating_sub(inner.last_scenario_canceled);
+        let scenario_ok_delta = inner.scenario_ok.saturating_sub(inner.last_scenario_ok);
+        let scenario_completed_delta = scenario_total_delta.saturating_sub(scenario_canceled_delta);
+        let scenario_error_delta = scenario_completed_delta.saturating_sub(scenario_ok_delta);
+        let scenario_error_rate = if scenario_completed_delta > 0 {
+            scenario_error_delta as f64 / scenario_completed_delta as f64
+        } else {
+            0.0
+        };
+        let tps = if self.is_scenario_mode() {
+            if scenario_completed_delta > 0 {
+                scenario_completed_delta as f64 / interval_secs
+            } else {
+                0.0
+            }
+        } else {
+            rps
+        };
 
         let point = LoadSeriesPoint {
             at_ms,
@@ -247,6 +358,11 @@ impl LoadMetrics {
             error_delta,
             error_rate,
             rps,
+            tps,
+            scenario_completed_delta,
+            scenario_ok_delta,
+            scenario_error_delta,
+            scenario_error_rate,
             p50_ms: quantile(&inner.tick_hist, 0.50),
             p95_ms: quantile(&inner.tick_hist, 0.95),
             p99_ms: quantile(&inner.tick_hist, 0.99),
@@ -269,6 +385,9 @@ impl LoadMetrics {
             .completed
             .saturating_sub(inner.status[0])
             .saturating_sub(inner.status[6]);
+        inner.last_scenario_total = inner.scenario_total;
+        inner.last_scenario_ok = inner.scenario_ok;
+        inner.last_scenario_canceled = inner.scenario_canceled;
         inner.last_at_ms = at_ms;
 
         let rolling = merge_rolling(&inner.recent);
@@ -313,6 +432,57 @@ impl LoadMetrics {
             .collect();
         operations.sort_by(|a, b| a.name.cmp(&b.name));
 
+        let scenario_total = inner.scenario_total;
+        let scenario_canceled = inner.scenario_canceled;
+        let scenario_eligible = scenario_total.saturating_sub(scenario_canceled);
+        let scenario_errors = scenario_eligible.saturating_sub(inner.scenario_ok);
+        let rps = if duration_ms > 0 {
+            eligible as f64 / duration_secs
+        } else {
+            0.0
+        };
+        let tps = if self.is_scenario_mode() {
+            if duration_ms > 0 {
+                scenario_eligible as f64 / duration_secs
+            } else {
+                0.0
+            }
+        } else {
+            rps
+        };
+        let mut scenarios: Vec<LoadScenarioSummary> = inner
+            .per_scenario
+            .values()
+            .map(|item| {
+                let item_eligible = item.total.saturating_sub(item.canceled);
+                LoadScenarioSummary {
+                    scenario_id: item.scenario_id.clone(),
+                    name: item.name.clone(),
+                    weight: item.weight,
+                    steps: item.steps,
+                    total: item.total,
+                    ok: item.ok,
+                    errors: item.errors,
+                    canceled: item.canceled,
+                    success_rate: ratio(item.ok, item_eligible),
+                    tps: if duration_ms > 0 {
+                        item_eligible as f64 / duration_secs
+                    } else {
+                        0.0
+                    },
+                    avg_ms: if item.total > 0 {
+                        item.sum_ms as f64 / item.total as f64
+                    } else {
+                        0.0
+                    },
+                    p50_ms: quantile(&item.hist, 0.50),
+                    p95_ms: quantile(&item.hist, 0.95),
+                    p99_ms: quantile(&item.hist, 0.99),
+                }
+            })
+            .collect();
+        scenarios.sort_by(|a, b| a.name.cmp(&b.name));
+
         LoadSummary {
             total: completed,
             eligible,
@@ -328,11 +498,14 @@ impl LoadMetrics {
             success_rate: ratio(inner.status[0], eligible),
             error_rate: ratio(errors, eligible),
             duration_ms,
-            rps: if duration_ms > 0 {
-                eligible as f64 / duration_secs
-            } else {
-                0.0
-            },
+            rps,
+            tps,
+            scenario_total,
+            scenario_ok: inner.scenario_ok,
+            scenario_errors,
+            scenario_canceled,
+            scenario_success_rate: ratio(inner.scenario_ok, scenario_eligible),
+            scenario_error_rate: ratio(scenario_errors, scenario_eligible),
             p50_ms: quantile(&inner.hist, 0.50),
             p90_ms: quantile(&inner.hist, 0.90),
             p95_ms: quantile(&inner.hist, 0.95),
@@ -345,6 +518,7 @@ impl LoadMetrics {
             result_bytes: inner.result_bytes,
             max_vus,
             operations,
+            scenarios,
         }
     }
 
@@ -392,7 +566,25 @@ impl LoadMetrics {
         let eligible = completed.saturating_sub(canceled);
         let ok = inner.status[0];
         let errors = eligible.saturating_sub(ok);
-        (inner.started, completed, eligible, ok, errors, inner.inflight)
+        (
+            inner.started,
+            completed,
+            eligible,
+            ok,
+            errors,
+            inner.inflight,
+        )
+    }
+
+    /// (total, eligible, ok, errors, canceled)
+    pub fn scenario_cumulative(&self) -> (u64, u64, u64, u64, u64) {
+        let inner = self.inner.lock().expect("压测指标锁异常");
+        let total = inner.scenario_total;
+        let canceled = inner.scenario_canceled;
+        let eligible = total.saturating_sub(canceled);
+        let ok = inner.scenario_ok;
+        let errors = eligible.saturating_sub(ok);
+        (total, eligible, ok, errors, canceled)
     }
 
     pub fn series_capacity_reached(series_len: usize) -> bool {
@@ -522,6 +714,7 @@ mod tests {
                 10 + index,
                 100,
                 None,
+                None,
                 index * 100,
             );
             metrics.end_call();
@@ -534,21 +727,56 @@ mod tests {
         assert!((summary.success_rate - 0.9).abs() < 1e-9);
         assert_eq!(summary.operations.len(), 1);
         assert_eq!(summary.operations[0].eligible, 10);
+        assert!((summary.tps - summary.rps).abs() < 1e-9);
+        assert!(summary.scenarios.is_empty());
         assert_eq!(metrics.all_errors().len(), 1);
+    }
+
+    #[test]
+    fn scenario_tps_counts_completed_iterations() {
+        let metrics = LoadMetrics::new();
+        metrics.set_scenario_mode(true);
+        let scenario = LoadScenarioRuntime {
+            id: "s1".to_string(),
+            name: "flow".to_string(),
+            weight: 1,
+            steps: vec!["c1".to_string()],
+        };
+        metrics.record(&op(), LoadCallStatus::Ok, 10, 0, None, Some("flow"), 100);
+        metrics.record_scenario(&scenario, 10, true, false);
+        metrics.record_scenario(&scenario, 20, false, false);
+        metrics.record_scenario(&scenario, 5, false, true);
+
+        let summary = metrics.summary(1000, 1);
+        assert_eq!(summary.scenario_total, 3);
+        assert_eq!(summary.scenario_ok, 1);
+        assert_eq!(summary.scenario_errors, 1);
+        assert_eq!(summary.scenario_canceled, 1);
+        assert!((summary.scenario_success_rate - 0.5).abs() < 1e-9);
+        assert!((summary.tps - 2.0).abs() < 1e-9);
+        assert_eq!(summary.scenarios.len(), 1);
+        assert_eq!(summary.scenarios[0].steps, 1);
+        assert!((summary.scenarios[0].tps - 2.0).abs() < 1e-9);
+
+        let (point, _) = metrics.snapshot(1, 1, 0, 1000);
+        assert_eq!(point.scenario_completed_delta, 2);
+        assert_eq!(point.scenario_ok_delta, 1);
+        assert_eq!(point.scenario_error_delta, 1);
+        assert!((point.tps - 2.0).abs() < 1e-9);
     }
 
     #[test]
     fn freeze_stops_begin_end_and_record() {
         let metrics = LoadMetrics::new();
         metrics.begin_call();
-        metrics.record(&op(), LoadCallStatus::Ok, 10, 0, None, 10);
+        metrics.record(&op(), LoadCallStatus::Ok, 10, 0, None, None, 10);
         metrics.end_call();
 
         metrics.begin_call();
         metrics.freeze();
         metrics.end_call();
         metrics.begin_call();
-        metrics.record(&op(), LoadCallStatus::Ok, 20, 0, None, 20);
+        metrics.record(&op(), LoadCallStatus::Ok, 20, 0, None, None, 20);
 
         let summary = metrics.summary(1000, 1);
         assert_eq!(summary.total, 1);
@@ -574,6 +802,7 @@ mod tests {
                 100 + index,
                 0,
                 None,
+                None,
                 100,
             );
             metrics.end_call();
@@ -589,7 +818,7 @@ mod tests {
     #[test]
     fn canceled_is_not_in_eligible() {
         let metrics = LoadMetrics::new();
-        metrics.record(&op(), LoadCallStatus::Canceled, 5, 0, None, 1);
+        metrics.record(&op(), LoadCallStatus::Canceled, 5, 0, None, None, 1);
         let summary = metrics.summary(1000, 1);
         assert_eq!(summary.total, 1);
         assert_eq!(summary.eligible, 0);
@@ -611,9 +840,18 @@ mod tests {
             should_abort(rolling, None, Some(500), 0, 0, 10_000, 1),
             Some("p99")
         );
-        assert_eq!(should_abort(rolling, None, None, 12, 0, 10_000, 1), Some("transport_error"));
-        assert_eq!(should_abort(rolling, None, None, 0, 20_000, 10_000, 0), Some("idle"));
-        assert_eq!(should_abort(rolling, None, None, 0, 20_000, 10_000, 1), None);
+        assert_eq!(
+            should_abort(rolling, None, None, 12, 0, 10_000, 1),
+            Some("transport_error")
+        );
+        assert_eq!(
+            should_abort(rolling, None, None, 0, 20_000, 10_000, 0),
+            Some("idle")
+        );
+        assert_eq!(
+            should_abort(rolling, None, None, 0, 20_000, 10_000, 1),
+            None
+        );
     }
 
     #[test]
@@ -626,6 +864,7 @@ mod tests {
                 10,
                 0,
                 Some(format!("Bearer secret {index}")),
+                None,
                 index,
             );
         }

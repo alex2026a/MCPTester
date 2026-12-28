@@ -1,9 +1,11 @@
 [package]
 name = "mcptester"
-version = "0.8.0"
+version = "0.8.12"
 description = "MCP Tester - MCP 服务接口测试桌面工具"
 authors = ["Wxl"]
 edition = "2024"
+# 最低支持 Rust 1.88；推荐版本由仓库根目录 rust-toolchain.toml 锁定。
+rust-version = "1.88"
 # 存在多个 bin target（main + mock-mcp-server + probe），显式声明主二进制供 Tauri CLI 识别
 default-run = "mcptester"
 
@@ -128,6 +130,7 @@ debug = false
 [dev-dependencies]
 serial_test = "3.5.0"
 tempfile = "3.27.0"
+syn = { version = "2", features = ["full", "visit"] }
 
 [target."cfg(windows)".dependencies]
 windows-native-keyring-store = "1.1.0"

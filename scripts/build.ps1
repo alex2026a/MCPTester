@@ -136,11 +136,14 @@ function Invoke-CargoClean {
 function Invoke-Verify {
     Write-Step '质量校验'
     Invoke-Native 'pnpm lint' { & pnpm lint }
+    Invoke-Native 'pnpm ipc:check' { & pnpm ipc:check }
     Invoke-Native 'pnpm test' { & pnpm test }
+    Invoke-Native 'pnpm exec tsc' { & pnpm exec tsc }
     Push-Location (Join-Path $root 'src-tauri')
     try {
-        Invoke-Native 'cargo test --features mock-server' { & cargo test --features mock-server }
-        Invoke-Native 'cargo clippy --all-targets' { & cargo clippy --all-targets }
+        Invoke-Native 'cargo fmt --check' { & cargo fmt --check }
+        Invoke-Native 'cargo test --features mock-server --locked' { & cargo test --features mock-server --locked }
+        Invoke-Native 'cargo clippy --all-targets --features mock-server,dev-tools --locked -- -D warnings' { & cargo clippy --all-targets --features mock-server,dev-tools --locked -- -D warnings }
     } finally {
         Pop-Location
     }
@@ -270,6 +273,13 @@ if ($Target -eq 'clean') {
     Write-Host '清理完成。' -ForegroundColor Green
     return
 }
+
+# ---------------------------------------------------------------------------
+# 版本徽章与 README 版本号校验
+# ---------------------------------------------------------------------------
+
+Write-Step '校验版本徽章'
+Invoke-Native '版本徽章与 README 版本校验' { & node (Join-Path $root 'scripts\update-badges.mjs') --check }
 
 # ---------------------------------------------------------------------------
 # 质量校验（在编译前执行，避免打包失败代码）

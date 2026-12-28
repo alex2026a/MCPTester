@@ -304,7 +304,10 @@ mod tests {
     #[test]
     fn preregistered_wins() {
         let identity = FreshLoginIdentity::resolve(
-            &oauth(Some("client-1"), Some("https://client.example.com/cimd.json")),
+            &oauth(
+                Some("client-1"),
+                Some("https://client.example.com/cimd.json"),
+            ),
             Some(&row(Some(RegistrationKind::Dcr), "dcr-1")),
             &metadata(true, true),
             "http://127.0.0.1:33318/oauth/callback",
@@ -332,7 +335,10 @@ mod tests {
     fn cimd_row_without_support_falls_back_to_project_dcr() {
         let identity = FreshLoginIdentity::resolve(
             &oauth(None, Some("https://client.example.com/cimd.json")),
-            Some(&row(Some(RegistrationKind::Cimd), "https://client.example.com/cimd.json")),
+            Some(&row(
+                Some(RegistrationKind::Cimd),
+                "https://client.example.com/cimd.json",
+            )),
             &metadata(false, true),
             "http://127.0.0.1:33318/oauth/callback",
         )

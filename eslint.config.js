@@ -22,6 +22,24 @@ export default tseslint.config(
     },
   },
   {
+    // 统一走 src/api 封装；测试需要直接 mock invoke，故豁免。
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/api/**", "src/test/**", "**/*.test.*"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@tauri-apps/api/core",
+              message: "统一走 src/api 封装；测试请在 src/test 或 *.test.* 中直接 mock",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // P5 起为 error：产品代码不得出现中文字面量；测试/catalog 仍豁免。
     files: ["src/**/*.{ts,tsx}"],
     rules: {

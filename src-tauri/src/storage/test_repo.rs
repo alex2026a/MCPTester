@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::i18n;
 use crate::testing::models::{
-    TestCase, TestCaseDraft, TestPriority, TestRisk, TestRunStatus, TestSource, TestSuite,
-    TestSuiteDraft, TestSuiteSummary, TestSuiteUpdateDraft, TestMethod,
+    TestCase, TestCaseDraft, TestMethod, TestPriority, TestRisk, TestRunStatus, TestSource,
+    TestSuite, TestSuiteDraft, TestSuiteSummary, TestSuiteUpdateDraft,
 };
 
 /// 列表：按服务器过滤（None=全部），带用例计数与最近运行。
@@ -242,14 +242,14 @@ pub fn insert_cases(
     suite_id: &str,
     drafts: &[TestCaseDraft],
 ) -> anyhow::Result<Vec<TestCase>> {
-    let mut next: i64 = conn.query_row(
+    let first_order_index: i64 = conn.query_row(
         "SELECT COALESCE(MAX(order_index), -1) + 1 FROM test_cases WHERE suite_id = ?1",
         [suite_id],
         |row| row.get(0),
     )?;
     let now = Utc::now();
     let mut inserted = Vec::new();
-    for draft in drafts {
+    for (order_index, draft) in (first_order_index..).zip(drafts) {
         let case = TestCase {
             id: Uuid::new_v4().to_string(),
             suite_id: suite_id.to_string(),
@@ -266,7 +266,7 @@ pub fn insert_cases(
             source: draft.source.clone(),
             generation_note: draft.generation_note.clone(),
             enabled: draft.enabled,
-            order_index: next,
+            order_index,
             timeout_secs: draft.timeout_secs,
             retry_count: draft.retry_count,
             created_at: now,
@@ -274,7 +274,6 @@ pub fn insert_cases(
         };
         insert_case_row(conn, &case)?;
         inserted.push(case);
-        next += 1;
     }
     touch_suite(conn, suite_id)?;
     Ok(inserted)
@@ -311,7 +310,8 @@ pub fn update_case(conn: &Connection, id: &str, draft: &TestCaseDraft) -> anyhow
     if changed == 0 {
         anyhow::bail!(i18n::t("test_repo.case_missing"));
     }
-    let case = get_case(conn, id)?.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.case_missing")))?;
+    let case =
+        get_case(conn, id)?.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.case_missing")))?;
     touch_suite(conn, &case.suite_id)?;
     Ok(case)
 }
@@ -328,7 +328,8 @@ pub fn delete_cases(conn: &Connection, ids: &[String]) -> anyhow::Result<u64> {
 }
 
 pub fn duplicate_case(conn: &Connection, id: &str) -> anyhow::Result<TestCase> {
-    let source = get_case(conn, id)?.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.case_missing")))?;
+    let source =
+        get_case(conn, id)?.ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.case_missing")))?;
     let draft = TestCaseDraft {
         name: i18n::ta("test_repo.copy_name", &[("name", source.name.clone())]),
         description: source.description,
@@ -347,14 +348,16 @@ pub fn duplicate_case(conn: &Connection, id: &str) -> anyhow::Result<TestCase> {
         retry_count: source.retry_count,
     };
     let mut inserted = insert_cases(conn, &source.suite_id, &[draft])?;
-    inserted.pop().ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.copy_failed")))
+    inserted
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!(i18n::t("test_repo.copy_failed")))
 }
 
 /// 按传入 id 顺序重排；ids 必须全部属于同一套件。
 pub fn reorder_cases(conn: &Connection, suite_id: &str, ids: &[String]) -> anyhow::Result<()> {
     let existing: Vec<String> = {
-        let mut stmt = conn
-            .prepare("SELECT id FROM test_cases WHERE suite_id = ?1 ORDER BY order_index, id")?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM test_cases WHERE suite_id = ?1 ORDER BY order_index, id")?;
         let rows = stmt.query_map([suite_id], |row| row.get::<_, String>(0))?;
         rows.filter_map(Result::ok).collect()
     };
@@ -433,8 +436,7 @@ pub fn cleanup_runs(
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM test_runs", [], |row| row.get(0))?;
     let overflow = total - max_rows as i64;
     if overflow > 0 {
-        let mut stmt =
-            conn.prepare("SELECT id FROM test_runs ORDER BY started_at ASC LIMIT ?1")?;
+        let mut stmt = conn.prepare("SELECT id FROM test_runs ORDER BY started_at ASC LIMIT ?1")?;
         let old: Vec<String> = stmt
             .query_map([overflow], |row| row.get::<_, String>(0))?
             .filter_map(Result::ok)
@@ -581,13 +583,12 @@ fn source_str(value: &TestSource) -> &'static str {
 }
 
 fn parse_enum<T: DeserializeOwned>(value: &str) -> anyhow::Result<T> {
-    serde_json::from_value(Value::String(value.to_string()))
-        .map_err(|error| {
-            anyhow::anyhow!(i18n::ta(
-                "test_repo.invalid_enum",
-                &[("value", value.to_string()), ("error", error.to_string())],
-            ))
-        })
+    serde_json::from_value(Value::String(value.to_string())).map_err(|error| {
+        anyhow::anyhow!(i18n::ta(
+            "test_repo.invalid_enum",
+            &[("value", value.to_string()), ("error", error.to_string())],
+        ))
+    })
 }
 
 fn parse_time(value: &str) -> anyhow::Result<DateTime<Utc>> {
@@ -985,9 +986,8 @@ pub fn get_all_run_cases(
     conn: &Connection,
     run_id: &str,
 ) -> anyhow::Result<Vec<crate::testing::models::TestRunCaseDetail>> {
-    let mut stmt = conn.prepare(
-        "SELECT id FROM test_run_cases WHERE run_id = ?1 ORDER BY order_index, id",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT id FROM test_run_cases WHERE run_id = ?1 ORDER BY order_index, id")?;
     let ids: Vec<String> = stmt
         .query_map([run_id], |row| row.get::<_, String>(0))?
         .filter_map(Result::ok)
@@ -1083,8 +1083,12 @@ mod tests {
         let copy = duplicate_case(&conn, &cases[1].id).expect("复制");
         assert!(copy.name.contains("副本"));
 
-        reorder_cases(&conn, &suite.id, &[copy.id.clone(), cases[0].id.clone(), cases[1].id.clone()])
-            .expect("排序");
+        reorder_cases(
+            &conn,
+            &suite.id,
+            &[copy.id.clone(), cases[0].id.clone(), cases[1].id.clone()],
+        )
+        .expect("排序");
         let listed = list_cases(&conn, &suite.id).expect("列表");
         assert_eq!(listed[0].id, copy.id);
 
@@ -1108,7 +1112,11 @@ mod tests {
         delete_suite(&conn, &suite.id).expect("删除套件");
         assert_eq!(list_cases(&conn, &suite.id).expect("列表").len(), 0);
         let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM test_runs WHERE id = 'r1'", [], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM test_runs WHERE id = 'r1'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(count, 1);
     }
@@ -1191,9 +1199,7 @@ mod tests {
                 attempts: 1,
                 assertions: Vec::new(),
                 evidence: Evidence {
-                    response_error: Some(crate::mcp::error::CallError::Timeout {
-                        timeout_secs: 5,
-                    }),
+                    response_error: Some(crate::mcp::error::CallError::Timeout { timeout_secs: 5 }),
                     ..Default::default()
                 },
                 message: None,

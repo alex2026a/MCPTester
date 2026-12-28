@@ -84,6 +84,15 @@ function ResultViewerBody({
         ? { text: t("result.framePartial"), className: "text-amber-600" }
         : { text: t("result.frameRebuilt"), className: "text-slate-400" };
   const isError = record.status === "error";
+  const transportClosed =
+    record.error?.kind === "transport_closed" ? record.error : null;
+  const errorMessage = transportClosed
+    ? transportClosed.reason
+      ? t("result.transportClosedWithReason", {
+          reason: transportClosed.reason,
+        })
+      : t("result.transportClosed")
+    : (record.error?.message ?? t("result.errorFallback"));
   const statusKey = STATUS_KEY[record.status];
   const status = {
     text: statusKey ? t(statusKey) : record.status,
@@ -272,9 +281,7 @@ function ResultViewerBody({
             </span>
           ) : null}
           <div className="min-w-0 space-y-1">
-            <p className="break-all">
-              {record.error.message ?? t("result.errorFallback")}
-            </p>
+            <p className="break-all">{errorMessage}</p>
             {record.error.required_scope ? (
               <p className="text-amber-700">
                 {t("result.missingScope", {

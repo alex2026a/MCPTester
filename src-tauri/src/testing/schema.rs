@@ -55,7 +55,16 @@ pub fn validate(schema: &Value, value: &Value, locale: Locale) -> ValidationRepo
         warnings: Vec::new(),
     };
     let mut seen = HashSet::new();
-    validate_at(schema, value, schema, "$", 0, &mut seen, &mut report, locale);
+    validate_at(
+        schema,
+        value,
+        schema,
+        "$",
+        0,
+        &mut seen,
+        &mut report,
+        locale,
+    );
     report.valid = report.errors.is_empty();
     report
 }
@@ -72,13 +81,21 @@ fn validate_at(
     locale: Locale,
 ) {
     if depth > 32 {
-        report.warnings.push(i18n::translate_at(locale, "schema.deep", &[("path", path.to_string())]));
+        report.warnings.push(i18n::translate_at(
+            locale,
+            "schema.deep",
+            &[("path", path.to_string())],
+        ));
         return;
     }
     match schema {
         Value::Bool(true) | Value::Null => {}
         Value::Bool(false) => {
-            report.errors.push(i18n::translate_at(locale, "schema.false_schema", &[("path", path.to_string())]));
+            report.errors.push(i18n::translate_at(
+                locale,
+                "schema.false_schema",
+                &[("path", path.to_string())],
+            ));
         }
         Value::Object(object) => {
             if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
@@ -88,41 +105,63 @@ fn validate_at(
                         if let Some(target) = resolve_ref(root, reference) {
                             validate_at(target, value, root, path, depth + 1, seen, report, locale);
                         } else {
-                            report
-                                .warnings
-                                .push(i18n::translate_at(locale, "schema.unresolved_ref", &[("path", path.to_string()), ("reference", reference.to_string())]));
+                            report.warnings.push(i18n::translate_at(
+                                locale,
+                                "schema.unresolved_ref",
+                                &[
+                                    ("path", path.to_string()),
+                                    ("reference", reference.to_string()),
+                                ],
+                            ));
                         }
                     }
                 } else {
-                    report
-                        .warnings
-                        .push(i18n::translate_at(locale, "schema.remote_ref", &[("path", path.to_string()), ("reference", reference.to_string())]));
+                    report.warnings.push(i18n::translate_at(
+                        locale,
+                        "schema.remote_ref",
+                        &[
+                            ("path", path.to_string()),
+                            ("reference", reference.to_string()),
+                        ],
+                    ));
                 }
             }
 
             if let Some(expected) = object.get("type")
                 && !type_matches(expected, value)
             {
-                report
-                    .errors
-                    .push(i18n::translate_at(locale, "schema.type_mismatch", &[("path", path.to_string()), ("expected", expected.to_string())]));
+                report.errors.push(i18n::translate_at(
+                    locale,
+                    "schema.type_mismatch",
+                    &[
+                        ("path", path.to_string()),
+                        ("expected", expected.to_string()),
+                    ],
+                ));
                 return;
             }
 
             if let Some(constant) = object.get("const")
                 && constant != value
             {
-                report
-                    .errors
-                    .push(i18n::translate_at(locale, "schema.const_mismatch", &[("path", path.to_string()), ("constant", constant.to_string())]));
+                report.errors.push(i18n::translate_at(
+                    locale,
+                    "schema.const_mismatch",
+                    &[
+                        ("path", path.to_string()),
+                        ("constant", constant.to_string()),
+                    ],
+                ));
             }
 
             if let Some(Value::Array(items)) = object.get("enum")
                 && !items.iter().any(|item| item == value)
             {
-                report
-                    .errors
-                    .push(i18n::translate_at(locale, "schema.enum_mismatch", &[("path", path.to_string())]));
+                report.errors.push(i18n::translate_at(
+                    locale,
+                    "schema.enum_mismatch",
+                    &[("path", path.to_string())],
+                ));
             }
 
             if let Some(Value::Array(items)) = object.get("allOf") {
@@ -135,16 +174,27 @@ fn validate_at(
                 for item in items {
                     let mut trial = ValidationReport::ok();
                     let mut trial_seen = HashSet::new();
-                    validate_at(item, value, root, path, depth + 1, &mut trial_seen, &mut trial, locale);
+                    validate_at(
+                        item,
+                        value,
+                        root,
+                        path,
+                        depth + 1,
+                        &mut trial_seen,
+                        &mut trial,
+                        locale,
+                    );
                     if trial.valid {
                         ok = true;
                         break;
                     }
                 }
                 if !ok {
-                    report
-                        .errors
-                        .push(i18n::translate_at(locale, "schema.any_of", &[("path", path.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.any_of",
+                        &[("path", path.to_string())],
+                    ));
                 }
             }
             if let Some(Value::Array(items)) = object.get("oneOf") {
@@ -152,23 +202,47 @@ fn validate_at(
                 for item in items {
                     let mut trial = ValidationReport::ok();
                     let mut trial_seen = HashSet::new();
-                    validate_at(item, value, root, path, depth + 1, &mut trial_seen, &mut trial, locale);
+                    validate_at(
+                        item,
+                        value,
+                        root,
+                        path,
+                        depth + 1,
+                        &mut trial_seen,
+                        &mut trial,
+                        locale,
+                    );
                     if trial.valid {
                         matches += 1;
                     }
                 }
                 if matches != 1 {
-                    report
-                        .errors
-                        .push(i18n::translate_at(locale, "schema.one_of", &[("path", path.to_string()), ("matches", matches.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.one_of",
+                        &[("path", path.to_string()), ("matches", matches.to_string())],
+                    ));
                 }
             }
             if let Some(not) = object.get("not") {
                 let mut trial = ValidationReport::ok();
                 let mut trial_seen = HashSet::new();
-                validate_at(not, value, root, path, depth + 1, &mut trial_seen, &mut trial, locale);
+                validate_at(
+                    not,
+                    value,
+                    root,
+                    path,
+                    depth + 1,
+                    &mut trial_seen,
+                    &mut trial,
+                    locale,
+                );
                 if trial.valid {
-                    report.errors.push(i18n::translate_at(locale, "schema.not_matched", &[("path", path.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.not_matched",
+                        &[("path", path.to_string())],
+                    ));
                 }
             }
 
@@ -185,9 +259,11 @@ fn validate_at(
                 validate_object(object, map, root, path, depth, seen, report, locale);
             }
         }
-        _ => report
-            .warnings
-            .push(i18n::translate_at(locale, "schema.invalid_node", &[("path", path.to_string()), ("schema", schema.to_string())])),
+        _ => report.warnings.push(i18n::translate_at(
+            locale,
+            "schema.invalid_node",
+            &[("path", path.to_string()), ("schema", schema.to_string())],
+        )),
     }
 }
 
@@ -201,12 +277,20 @@ fn validate_number(
     if let Some(min) = object.get("minimum").and_then(Value::as_f64)
         && number < min
     {
-        report.errors.push(i18n::translate_at(locale, "schema.minimum", &[("path", path.to_string()), ("min", min.to_string())]));
+        report.errors.push(i18n::translate_at(
+            locale,
+            "schema.minimum",
+            &[("path", path.to_string()), ("min", min.to_string())],
+        ));
     }
     if let Some(max) = object.get("maximum").and_then(Value::as_f64)
         && number > max
     {
-        report.errors.push(i18n::translate_at(locale, "schema.maximum", &[("path", path.to_string()), ("max", max.to_string())]));
+        report.errors.push(i18n::translate_at(
+            locale,
+            "schema.maximum",
+            &[("path", path.to_string()), ("max", max.to_string())],
+        ));
     }
     if let Some(min) = object.get("exclusiveMinimum") {
         match min {
@@ -214,18 +298,22 @@ fn validate_number(
                 if let Some(bound) = value.as_f64()
                     && number <= bound
                 {
-                    report
-                        .errors
-                        .push(i18n::translate_at(locale, "schema.exclusive_minimum", &[("path", path.to_string()), ("bound", bound.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.exclusive_minimum",
+                        &[("path", path.to_string()), ("bound", bound.to_string())],
+                    ));
                 }
             }
             Value::Bool(true) => {
                 if let Some(bound) = object.get("minimum").and_then(Value::as_f64)
                     && number <= bound
                 {
-                    report
-                        .errors
-                        .push(i18n::translate_at(locale, "schema.minimum_strict", &[("path", path.to_string()), ("bound", bound.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.minimum_strict",
+                        &[("path", path.to_string()), ("bound", bound.to_string())],
+                    ));
                 }
             }
             _ => {}
@@ -237,18 +325,22 @@ fn validate_number(
                 if let Some(bound) = value.as_f64()
                     && number >= bound
                 {
-                    report
-                        .errors
-                        .push(i18n::translate_at(locale, "schema.exclusive_maximum", &[("path", path.to_string()), ("bound", bound.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.exclusive_maximum",
+                        &[("path", path.to_string()), ("bound", bound.to_string())],
+                    ));
                 }
             }
             Value::Bool(true) => {
                 if let Some(bound) = object.get("maximum").and_then(Value::as_f64)
                     && number >= bound
                 {
-                    report
-                        .errors
-                        .push(i18n::translate_at(locale, "schema.maximum_strict", &[("path", path.to_string()), ("bound", bound.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.maximum_strict",
+                        &[("path", path.to_string()), ("bound", bound.to_string())],
+                    ));
                 }
             }
             _ => {}
@@ -259,9 +351,14 @@ fn validate_number(
     {
         let quotient = number / multiple;
         if (quotient - quotient.round()).abs() > 1e-9 {
-            report
-                .errors
-                .push(i18n::translate_at(locale, "schema.multiple_of", &[("path", path.to_string()), ("multiple", multiple.to_string())]));
+            report.errors.push(i18n::translate_at(
+                locale,
+                "schema.multiple_of",
+                &[
+                    ("path", path.to_string()),
+                    ("multiple", multiple.to_string()),
+                ],
+            ));
         }
     }
 }
@@ -277,34 +374,48 @@ fn validate_string(
     if let Some(min) = object.get("minLength").and_then(Value::as_u64)
         && length < min
     {
-        report.errors.push(i18n::translate_at(locale, "schema.min_length", &[("path", path.to_string()), ("min", min.to_string())]));
+        report.errors.push(i18n::translate_at(
+            locale,
+            "schema.min_length",
+            &[("path", path.to_string()), ("min", min.to_string())],
+        ));
     }
     if let Some(max) = object.get("maxLength").and_then(Value::as_u64)
         && length > max
     {
-        report.errors.push(i18n::translate_at(locale, "schema.max_length", &[("path", path.to_string()), ("max", max.to_string())]));
+        report.errors.push(i18n::translate_at(
+            locale,
+            "schema.max_length",
+            &[("path", path.to_string()), ("max", max.to_string())],
+        ));
     }
     if let Some(pattern) = object.get("pattern").and_then(Value::as_str) {
         match Regex::new(pattern) {
             Ok(regex) => {
                 if !regex.is_match(text) {
-                    report
-                        .errors
-                        .push(i18n::translate_at(locale, "schema.pattern", &[("path", path.to_string()), ("pattern", pattern.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.pattern",
+                        &[("path", path.to_string()), ("pattern", pattern.to_string())],
+                    ));
                 }
             }
-            Err(_) => report
-                .warnings
-                .push(i18n::translate_at(locale, "schema.invalid_pattern", &[("path", path.to_string())])),
+            Err(_) => report.warnings.push(i18n::translate_at(
+                locale,
+                "schema.invalid_pattern",
+                &[("path", path.to_string())],
+            )),
         }
     }
     if let Some(format) = object.get("format").and_then(Value::as_str)
         && !format_matches(format, text)
     {
         // format 在多数 MCP 服务端不强制，按 warning 处理。
-        report
-            .warnings
-            .push(i18n::translate_at(locale, "schema.format", &[("path", path.to_string()), ("format", format.to_string())]));
+        report.warnings.push(i18n::translate_at(
+            locale,
+            "schema.format",
+            &[("path", path.to_string()), ("format", format.to_string())],
+        ));
     }
 }
 
@@ -320,19 +431,31 @@ fn validate_array(
     if let Some(min) = object.get("minItems").and_then(Value::as_u64)
         && (array.len() as u64) < min
     {
-        report.errors.push(i18n::translate_at(locale, "schema.min_items", &[("path", path.to_string()), ("min", min.to_string())]));
+        report.errors.push(i18n::translate_at(
+            locale,
+            "schema.min_items",
+            &[("path", path.to_string()), ("min", min.to_string())],
+        ));
     }
     if let Some(max) = object.get("maxItems").and_then(Value::as_u64)
         && (array.len() as u64) > max
     {
-        report.errors.push(i18n::translate_at(locale, "schema.max_items", &[("path", path.to_string()), ("max", max.to_string())]));
+        report.errors.push(i18n::translate_at(
+            locale,
+            "schema.max_items",
+            &[("path", path.to_string()), ("max", max.to_string())],
+        ));
     }
     if object.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
         let mut seen = HashSet::new();
         for item in array {
             let key = super::contract::canonical_json(item);
             if !seen.insert(key) {
-                report.errors.push(i18n::translate_at(locale, "schema.unique_items", &[("path", path.to_string())]));
+                report.errors.push(i18n::translate_at(
+                    locale,
+                    "schema.unique_items",
+                    &[("path", path.to_string())],
+                ));
                 break;
             }
         }
@@ -390,9 +513,11 @@ fn validate_object(
     if let Some(required) = object.get("required").and_then(Value::as_array) {
         for key in required.iter().filter_map(Value::as_str) {
             if !map.contains_key(key) {
-                report
-                    .errors
-                    .push(i18n::translate_at(locale, "schema.required", &[("path", path.to_string()), ("key", key.to_string())]));
+                report.errors.push(i18n::translate_at(
+                    locale,
+                    "schema.required",
+                    &[("path", path.to_string()), ("key", key.to_string())],
+                ));
             }
         }
     }
@@ -421,9 +546,11 @@ fn validate_object(
                 .unwrap_or_default();
             for key in map.keys() {
                 if !known.contains(key) {
-                    report
-                        .errors
-                        .push(i18n::translate_at(locale, "schema.additional", &[("path", path.to_string()), ("key", key.to_string())]));
+                    report.errors.push(i18n::translate_at(
+                        locale,
+                        "schema.additional",
+                        &[("path", path.to_string()), ("key", key.to_string())],
+                    ));
                 }
             }
         }
@@ -444,7 +571,7 @@ fn validate_object(
                             depth + 1,
                             seen,
                             report,
-                    locale,
+                            locale,
                         );
                     }
                 }
@@ -537,8 +664,11 @@ impl ValueGenerator {
                         return resolve_ref(root, reference)
                             .and_then(|target| self.value(target, root, depth + 1));
                     }
-                    self.warnings
-                        .push(i18n::translate_at(self.locale, "schema.remote_ref_null", &[("reference", reference.to_string())]));
+                    self.warnings.push(i18n::translate_at(
+                        self.locale,
+                        "schema.remote_ref_null",
+                        &[("reference", reference.to_string())],
+                    ));
                     return Some(Value::Null);
                 }
                 if let Some(value) = object.get("const") {
@@ -604,7 +734,11 @@ impl ValueGenerator {
                     Some("boolean") => Some(Value::Bool(true)),
                     Some("null") => Some(Value::Null),
                     Some(other) => {
-                        self.warnings.push(i18n::translate_at(self.locale, "schema.unknown_type", &[("other", other.to_string())]));
+                        self.warnings.push(i18n::translate_at(
+                            self.locale,
+                            "schema.unknown_type",
+                            &[("other", other.to_string())],
+                        ));
                         Some(Value::Null)
                     }
                 }
@@ -676,8 +810,11 @@ impl ValueGenerator {
             }
         }
         if object.contains_key("pattern") {
-            self.warnings
-                .push(i18n::translate_at(self.locale, "schema.pattern_sample", &[]));
+            self.warnings.push(i18n::translate_at(
+                self.locale,
+                "schema.pattern_sample",
+                &[],
+            ));
         }
         let min = object.get("minLength").and_then(Value::as_u64).unwrap_or(0) as usize;
         let max = object
@@ -757,8 +894,22 @@ mod tests {
         assert!(validate(&schema, &json!({"name": "ok", "age": 1}), Locale::ZhCn).valid);
         assert!(!validate(&schema, &json!({"name": "o", "age": 1}), Locale::ZhCn).valid);
         assert!(!validate(&schema, &json!({"name": "ok", "age": 121}), Locale::ZhCn).valid);
-        assert!(!validate(&schema, &json!({"name": "ok", "age": 1, "x": 1}), Locale::ZhCn).valid);
-        assert!(!validate(&schema, &json!({"name": "ok", "age": 1, "tag": "c"}), Locale::ZhCn).valid);
+        assert!(
+            !validate(
+                &schema,
+                &json!({"name": "ok", "age": 1, "x": 1}),
+                Locale::ZhCn
+            )
+            .valid
+        );
+        assert!(
+            !validate(
+                &schema,
+                &json!({"name": "ok", "age": 1, "tag": "c"}),
+                Locale::ZhCn
+            )
+            .valid
+        );
     }
 
     #[test]

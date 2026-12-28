@@ -19,7 +19,6 @@ import { getAppInfo } from "../api/app";
 import { clearOAuthRegistration, logoutOAuth } from "../api/oauth";
 import {
   addServer,
-  connectServer,
   deleteServer,
   disconnectServer,
   duplicateServer,
@@ -28,7 +27,6 @@ import {
   listServers,
   previewExportServers,
   probeServer,
-  reconnectServer,
   reorderServers,
   testServerConnection,
   updateServer,
@@ -37,6 +35,7 @@ import {
 import { translate, useT } from "../i18n";
 import type { MessageKey } from "../i18n/types";
 import { confirmAction } from "../lib/confirm";
+import { reconnectController } from "../stores/reconnect";
 import { toErrorInfo, type ErrorInfo } from "../lib/errors";
 import { moveItem } from "../lib/serverOrder";
 import { useInterfaceSelectionStore } from "../stores/interfaceSelection";
@@ -93,7 +92,7 @@ export function Servers() {
   };
 
   const connect = useMutation({
-    mutationFn: (id: string) => connectServer(id),
+    mutationFn: (id: string) => reconnectController.connectNow(id),
     onSuccess: invalidate,
     onError: (error) => {
       toast.fromError(error);
@@ -101,11 +100,14 @@ export function Servers() {
     },
   });
   const disconnect = useMutation({
-    mutationFn: (id: string) => disconnectServer(id),
+    mutationFn: async (id: string) => {
+      reconnectController.cancelAuto(id);
+      await disconnectServer(id);
+    },
     onSuccess: invalidate,
   });
   const reconnect = useMutation({
-    mutationFn: (id: string) => reconnectServer(id),
+    mutationFn: (id: string) => reconnectController.reconnectNow(id),
     onSuccess: invalidate,
     onError: (error) => {
       toast.fromError(error);
@@ -160,8 +162,12 @@ export function Servers() {
       toast.fromError(error, translate("servers.toast.probeFailed")),
   });
   const remove = useMutation({
-    mutationFn: (id: string) => deleteServer(id),
+    mutationFn: async (id: string) => {
+      reconnectController.cancelAuto(id);
+      await deleteServer(id);
+    },
     onSuccess: (_data, id) => {
+      reconnectController.forget(id);
       queryClient.removeQueries({ queryKey: ["interface-usage", id] });
       useInterfaceSelectionStore.getState().clearServer(id);
       invalidate();
@@ -170,7 +176,10 @@ export function Servers() {
       toast.fromError(error, translate("servers.toast.deleteFailed")),
   });
   const logout = useMutation({
-    mutationFn: (id: string) => logoutOAuth(id),
+    mutationFn: async (id: string) => {
+      reconnectController.cancelAuto(id);
+      return logoutOAuth(id);
+    },
     onSuccess: (result) => {
       toast.success(
         translate(
@@ -186,7 +195,10 @@ export function Servers() {
       toast.fromError(error, translate("servers.toast.logoutFailed")),
   });
   const clearRegistration = useMutation({
-    mutationFn: (id: string) => clearOAuthRegistration(id),
+    mutationFn: async (id: string) => {
+      reconnectController.cancelAuto(id);
+      return clearOAuthRegistration(id);
+    },
     onSuccess: (result) => {
       toast.success(
         translate(

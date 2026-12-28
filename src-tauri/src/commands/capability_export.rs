@@ -99,12 +99,7 @@ pub async fn preview_capability_export(
     include_schema: Option<bool>,
 ) -> Result<String, String> {
     let (snapshot, meta) = collect_export(&state, &id).await?;
-    build_export(
-        &snapshot,
-        &meta,
-        &format,
-        include_schema.unwrap_or(false),
-    )
+    build_export(&snapshot, &meta, &format, include_schema.unwrap_or(false))
 }
 
 /// 导出接口清单 CSV / 能力快照 JSON 到文件，返回路径。
@@ -117,21 +112,25 @@ pub async fn export_capability_export(
     include_schema: Option<bool>,
 ) -> Result<String, String> {
     let (snapshot, meta) = collect_export(&state, &id).await?;
-    let payload = build_export(
-        &snapshot,
-        &meta,
-        &format,
-        include_schema.unwrap_or(false),
-    )?;
+    let payload = build_export(&snapshot, &meta, &format, include_schema.unwrap_or(false))?;
     let target = match path {
         Some(path) => PathBuf::from(path),
         None => state.data_dir.join(default_filename(&meta, &format)),
     };
     if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| i18n::ta("capability_export.create_dir_failed", &[("error", e.to_string())]))?;
+        std::fs::create_dir_all(parent).map_err(|e| {
+            i18n::ta(
+                "capability_export.create_dir_failed",
+                &[("error", e.to_string())],
+            )
+        })?;
     }
-    std::fs::write(&target, payload)
-        .map_err(|e| i18n::ta("capability_export.write_failed", &[("error", e.to_string())]))?;
+    std::fs::write(&target, payload).map_err(|e| {
+        i18n::ta(
+            "capability_export.write_failed",
+            &[("error", e.to_string())],
+        )
+    })?;
     Ok(target.display().to_string())
 }
 
@@ -144,10 +143,7 @@ async fn collect_export(
         .handle(id)
         .await
         .ok_or_else(|| i18n::t("call.not_connected"))?;
-    let snapshot = handle
-        .capabilities(false)
-        .await
-        .map_err(|e| e.message())?;
+    let snapshot = handle.capabilities(false).await.map_err(|e| e.message())?;
     let protocol_version = match handle.state().await {
         ConnectionState::Ready { handshake } => Some(handshake.protocol_version),
         _ => None,
@@ -185,15 +181,14 @@ fn build_export(
         FORMAT_CSV => Ok(build_csv(snapshot, meta, include_schema)),
         FORMAT_CSV_PARAMS => Ok(build_csv_params(snapshot, meta)),
         FORMAT_JSON => build_json(snapshot, meta),
-        other => Err(i18n::ta("capability_export.unsupported_format", &[("format", other.to_string())])),
+        other => Err(i18n::ta(
+            "capability_export.unsupported_format",
+            &[("format", other.to_string())],
+        )),
     }
 }
 
-fn build_csv(
-    snapshot: &CapabilitySnapshot,
-    meta: &ExportMeta,
-    include_schema: bool,
-) -> String {
+fn build_csv(snapshot: &CapabilitySnapshot, meta: &ExportMeta, include_schema: bool) -> String {
     let mut records = Vec::new();
     let header_params_enabled = supports_header_params(meta);
 
@@ -590,8 +585,7 @@ impl ParamCtx<'_> {
             && matches!(
                 schema.get("type").and_then(Value::as_str),
                 Some("string" | "integer" | "boolean")
-            )
-        {
+            ) {
             schema
                 .get("x-mcp-header")
                 .and_then(Value::as_str)
@@ -902,7 +896,11 @@ fn base_fields(
                 .unwrap_or_default(),
         ),
         text_cell(mime_type.unwrap_or("")),
-        raw_cell(&size_bytes.map(|value| value.to_string()).unwrap_or_default()),
+        raw_cell(
+            &size_bytes
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+        ),
         raw_cell(
             output_schema_present
                 .map(|value| if value { "true" } else { "false" })
@@ -1100,9 +1098,7 @@ fn raw_cell(value: &str) -> String {
 }
 
 fn normalize_text(value: &str) -> String {
-    value
-        .replace("\r\n", " ")
-        .replace(['\r', '\n'], " ")
+    value.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
 fn truncate_text(value: &str, max_chars: usize) -> String {
@@ -1129,11 +1125,7 @@ fn neutralize_formula(value: &str) -> String {
 }
 
 fn csv_field(value: &str) -> String {
-    if value.contains(',')
-        || value.contains('"')
-        || value.contains('\n')
-        || value.contains('\r')
-    {
+    if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
         value.to_string()
@@ -1161,7 +1153,8 @@ fn sanitize_slug(name: &str) -> String {
     let mut slug: String = name
         .chars()
         .map(|ch| {
-            if ch.is_whitespace() || matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            if ch.is_whitespace()
+                || matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
             {
                 '-'
             } else {
@@ -1198,7 +1191,12 @@ fn build_json(snapshot: &CapabilitySnapshot, meta: &ExportMeta) -> Result<String
         },
         "snapshot": snapshot,
     });
-    serde_json::to_string_pretty(&value).map_err(|e| i18n::ta("capability_export.serialize_failed", &[("error", e.to_string())]))
+    serde_json::to_string_pretty(&value).map_err(|e| {
+        i18n::ta(
+            "capability_export.serialize_failed",
+            &[("error", e.to_string())],
+        )
+    })
 }
 
 #[cfg(test)]
@@ -1383,7 +1381,10 @@ mod tests {
         )
         .expect("json");
         let value: Value = serde_json::from_str(&text).expect("parse");
-        assert_eq!(value["exported_by"], format!("MCP Tester v{}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            value["exported_by"],
+            format!("MCP Tester v{}", env!("CARGO_PKG_VERSION"))
+        );
         assert_eq!(value["server"]["id"], "srv-1");
         let parsed: CapabilitySnapshot =
             serde_json::from_value(value["snapshot"].clone()).expect("snapshot");

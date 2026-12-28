@@ -84,6 +84,20 @@ export function failureKindLabel(kind: FailureKind | string): string {
   );
 }
 
+const STOP_REASON_KEY: Record<string, MessageKey> = {
+  canceled: "labels.stopReason.canceled",
+  stop_on_failure: "labels.stopReason.stopOnFailure",
+  server_unhealthy: "labels.stopReason.serverUnhealthy",
+  server_unavailable: "labels.stopReason.serverUnavailable",
+};
+
+/** 运行停止原因（未知代码回退原码） */
+export function stopReasonLabel(reason?: string | null): string {
+  if (!reason) return "";
+  const key = STOP_REASON_KEY[reason];
+  return key ? translate(key) : reason;
+}
+
 const SKIP_REASON_KEY: Record<string, MessageKey> = {
   disabled: "labels.skip.disabled",
   write_not_allowed: "labels.skip.writeNotAllowed",
@@ -92,6 +106,7 @@ const SKIP_REASON_KEY: Record<string, MessageKey> = {
   target_missing: "labels.skip.targetMissing",
   after_cancel: "labels.skip.afterCancel",
   after_failure: "labels.skip.afterFailure",
+  server_unhealthy: "labels.skip.serverUnhealthy",
   skipped: "labels.skip.skipped",
 };
 
@@ -110,6 +125,14 @@ export function callErrorLabel(error: CallError): string {
         : translate("labels.callError.rpc");
     case "transport_closed":
       return translate("labels.callError.transportClosed");
+    case "http_status":
+      return error.status !== undefined && error.status !== null
+        ? translate("labels.callError.httpStatusWithCode", {
+            status: error.status,
+          })
+        : translate("labels.callError.httpStatusWithCode", { status: "?" });
+    case "protocol_error":
+      return translate("labels.callError.protocolError");
     case "validation":
       return translate("labels.callError.validation");
     case "capability_missing":

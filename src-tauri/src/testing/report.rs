@@ -58,15 +58,22 @@ pub fn to_html(report: &ReportData, include_sensitive: bool, locale: Locale) -> 
         locale.as_str()
     ));
     html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
-    html.push_str(&format!("<title>{}</title>", tr(locale, "report.html_title")));
+    html.push_str(&format!(
+        "<title>{}</title>",
+        tr(locale, "report.html_title")
+    ));
     html.push_str("<style>");
     html.push_str("body{font-family:system-ui,'Segoe UI',sans-serif;margin:0;background:#f8fafc;color:#0f172a}");
     html.push_str(".wrap{max-width:1200px;margin:0 auto;padding:24px}h1{font-size:22px}h2{font-size:16px;margin-top:28px}");
-    html.push_str(".cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}");
+    html.push_str(
+        ".cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}",
+    );
     html.push_str(".card{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:12px}");
     html.push_str(".num{font-size:24px;font-weight:600}.muted{color:#64748b;font-size:12px}");
     html.push_str("table{width:100%;border-collapse:collapse;background:#fff;font-size:12px}");
-    html.push_str("th,td{border-bottom:1px solid #e2e8f0;padding:8px;text-align:left;vertical-align:top}");
+    html.push_str(
+        "th,td{border-bottom:1px solid #e2e8f0;padding:8px;text-align:left;vertical-align:top}",
+    );
     html.push_str("th{background:#f1f5f9;color:#475569;font-weight:600}");
     html.push_str(".passed{color:#059669}.failed{color:#dc2626}.warning{color:#d97706}.skipped{color:#64748b}.error{color:#b91c1c}");
     html.push_str("pre{white-space:pre-wrap;word-break:break-all;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:6px;font-size:11px;max-height:360px;overflow:auto}");
@@ -75,13 +82,17 @@ pub fn to_html(report: &ReportData, include_sensitive: bool, locale: Locale) -> 
     html.push_str("</style></head><body><div class=\"wrap\">");
     html.push_str(&format!(
         "<h1>{}</h1>",
-        i18n::translate_at(locale, "report.html_title",
+        i18n::translate_at(
+            locale,
+            "report.html_title",
             &[("suite", escape(&run.suite_name))]
         )
     ));
     html.push_str(&format!(
         "<div class=\"muted\">{}</div>",
-        i18n::translate_at(locale, "report.meta",
+        i18n::translate_at(
+            locale,
+            "report.meta",
             &[
                 ("run", escape(&run.id)),
                 ("server", escape(&run.server_name)),
@@ -120,9 +131,21 @@ pub fn to_html(report: &ReportData, include_sensitive: bool, locale: Locale) -> 
         tr(locale, "report.coverage")
     ));
     for (label, covered, total) in [
-        ("Tools".to_string(), report.coverage.tools_covered, report.coverage.tools_total),
-        ("Resources".to_string(), report.coverage.resources_covered, report.coverage.resources_total),
-        ("Prompts".to_string(), report.coverage.prompts_covered, report.coverage.prompts_total),
+        (
+            "Tools".to_string(),
+            report.coverage.tools_covered,
+            report.coverage.tools_total,
+        ),
+        (
+            "Resources".to_string(),
+            report.coverage.resources_covered,
+            report.coverage.resources_total,
+        ),
+        (
+            "Prompts".to_string(),
+            report.coverage.prompts_covered,
+            report.coverage.prompts_total,
+        ),
         (
             tr(locale, "report.required_params"),
             report.coverage.required_params_covered,
@@ -145,16 +168,34 @@ pub fn to_html(report: &ReportData, include_sensitive: bool, locale: Locale) -> 
         tr(locale, "report.manifest")
     ));
     for (key, value) in [
-        (tr(locale, "report.app_version"), run.manifest.app_version.clone()),
-        (tr(locale, "report.server"), run.manifest.server_name.clone()),
-        (tr(locale, "report.protocol"), run.manifest.protocol_version.clone()),
-        (tr(locale, "report.lifecycle"), run.manifest.lifecycle.clone()),
-        (tr(locale, "report.transport"), run.manifest.transport.clone()),
+        (
+            tr(locale, "report.app_version"),
+            run.manifest.app_version.clone(),
+        ),
+        (
+            tr(locale, "report.server"),
+            run.manifest.server_name.clone(),
+        ),
+        (
+            tr(locale, "report.protocol"),
+            run.manifest.protocol_version.clone(),
+        ),
+        (
+            tr(locale, "report.lifecycle"),
+            run.manifest.lifecycle.clone(),
+        ),
+        (
+            tr(locale, "report.transport"),
+            run.manifest.transport.clone(),
+        ),
         (
             tr(locale, "report.capability_hash"),
             run.manifest.capability_hash.clone(),
         ),
-        (tr(locale, "report.suite_hash"), run.manifest.suite_hash.clone()),
+        (
+            tr(locale, "report.suite_hash"),
+            run.manifest.suite_hash.clone(),
+        ),
         (tr(locale, "report.seed"), run.manifest.seed.to_string()),
     ] {
         html.push_str(&format!(
@@ -192,10 +233,7 @@ pub fn to_html(report: &ReportData, include_sensitive: bool, locale: Locale) -> 
     }
     html.push_str("</tbody></table>");
 
-    html.push_str(&format!(
-        "<h2>{}</h2>",
-        tr(locale, "report.case_details")
-    ));
+    html.push_str(&format!("<h2>{}</h2>", tr(locale, "report.case_details")));
     for case in &report.cases {
         let s = &case.summary;
         html.push_str("<div class=\"case\">");
@@ -292,7 +330,10 @@ pub fn to_junit(report: &ReportData, locale: Locale) -> String {
         ("run_id", report.run.id.clone()),
         ("server", report.run.server_name.clone()),
         ("protocol", report.run.manifest.protocol_version.clone()),
-        ("capability_hash", report.run.manifest.capability_hash.clone()),
+        (
+            "capability_hash",
+            report.run.manifest.capability_hash.clone(),
+        ),
         ("seed", report.run.manifest.seed.to_string()),
     ] {
         xml.push_str(&format!(
@@ -367,24 +408,22 @@ pub fn to_markdown(report: &ReportData, locale: Locale) -> String {
     let mut md = String::new();
     md.push_str(&format!(
         "{}\n\n",
-        i18n::translate_at(locale, "report.md_title",
+        i18n::translate_at(
+            locale,
+            "report.md_title",
             &[("suite", report.run.suite_name.clone())]
         )
     ));
     md.push_str(&format!(
         "{}\n\n",
-        i18n::translate_at(locale, "report.md_meta",
+        i18n::translate_at(
+            locale,
+            "report.md_meta",
             &[
                 ("server", report.run.server_name.clone()),
-                (
-                    "protocol",
-                    report.run.manifest.protocol_version.clone()
-                ),
+                ("protocol", report.run.manifest.protocol_version.clone()),
                 ("transport", report.run.manifest.transport.clone()),
-                (
-                    "started",
-                    report.run.started_at.to_rfc3339()
-                ),
+                ("started", report.run.started_at.to_rfc3339()),
                 ("ms", summary.duration_ms.to_string()),
                 ("rate", format!("{:.1}", summary.pass_rate * 100.0)),
                 (
@@ -428,10 +467,7 @@ pub fn to_markdown(report: &ReportData, locale: Locale) -> String {
     if failures.is_empty() {
         md.push_str(&format!("{}\n", tr(locale, "report.md_no_failures")));
     } else {
-        md.push_str(&format!(
-            "{}\n\n",
-            tr(locale, "report.md_failure_cases")
-        ));
+        md.push_str(&format!("{}\n\n", tr(locale, "report.md_failure_cases")));
         md.push_str(&format!(
             "| {} | {} | {} | {} |\n|---|---|---|---|\n",
             tr(locale, "report.md_col_case"),
@@ -530,10 +566,8 @@ fn redact_value(value: &mut Value) {
                 redact_value(item);
             }
         }
-        Value::String(text) => {
-            if looks_sensitive(text) {
-                *text = "******".to_string();
-            }
+        Value::String(text) if looks_sensitive(text) => {
+            *text = "******".to_string();
         }
         _ => {}
     }
@@ -541,9 +575,18 @@ fn redact_value(value: &mut Value) {
 
 fn is_sensitive_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["authorization", "cookie", "token", "api-key", "apikey", "secret", "password", "credential"]
-        .iter()
-        .any(|needle| key.contains(needle))
+    [
+        "authorization",
+        "cookie",
+        "token",
+        "api-key",
+        "apikey",
+        "secret",
+        "password",
+        "credential",
+    ]
+    .iter()
+    .any(|needle| key.contains(needle))
 }
 
 fn looks_sensitive(text: &str) -> bool {
@@ -552,7 +595,9 @@ fn looks_sensitive(text: &str) -> bool {
         || (text.starts_with("sk-") && text.len() > 12)
         || (text.matches('.').count() == 2
             && text.len() > 60
-            && text.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_'))
+            && text
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_'))
 }
 
 fn push_evidence_sections(
@@ -658,7 +703,9 @@ fn push_evidence_sections(
     let wire = wire_payloads(evidence);
     html.push_str(&format!(
         "<details><summary class=\"muted\">{}</summary>",
-        i18n::translate_at(locale, "report.frames",
+        i18n::translate_at(
+            locale,
+            "report.frames",
             &[("count", wire.len().to_string())]
         )
     ));
@@ -737,12 +784,8 @@ fn case_arguments(case: &TestRunCaseDetail) -> Option<&Value> {
 
 fn response_placeholder(status: &TestRunCaseStatus, locale: Locale) -> String {
     match status {
-        TestRunCaseStatus::Skipped => {
-            i18n::translate_at(locale, "report.response_skipped", &[])
-        }
-        TestRunCaseStatus::Canceled => {
-            i18n::translate_at(locale, "report.response_canceled", &[])
-        }
+        TestRunCaseStatus::Skipped => i18n::translate_at(locale, "report.response_skipped", &[]),
+        TestRunCaseStatus::Canceled => i18n::translate_at(locale, "report.response_canceled", &[]),
         _ => i18n::translate_at(locale, "report.response_missing", &[]),
     }
 }
@@ -780,6 +823,7 @@ fn skip_reason_label(reason: &str, locale: Locale) -> String {
         "target_missing" => "report.skip.target_missing",
         "after_cancel" => "report.skip.after_cancel",
         "after_failure" => "report.skip.after_failure",
+        "server_unhealthy" => "report.skip.server_unhealthy",
         "skipped" => "report.skip.skipped",
         _ => "report.skip.unknown",
     };
@@ -802,9 +846,7 @@ fn failure_detail(case: &TestRunCaseDetail, locale: Locale) -> String {
                         assertion
                             .message
                             .clone()
-                            .unwrap_or_else(|| {
-                                tr(locale, "report.failure_fallback")
-                            }),
+                            .unwrap_or_else(|| tr(locale, "report.failure_fallback")),
                     ),
                     ("expected", compact(assertion.expected.as_ref())),
                     ("actual", compact(assertion.actual.as_ref())),
@@ -886,9 +928,7 @@ fn escape(value: &str) -> String {
 fn xml_escape(value: &str) -> String {
     let cleaned: String = value
         .chars()
-        .filter(|ch| {
-            matches!(*ch, '\t' | '\n' | '\r') || ('\u{20}'..='\u{D7FF}').contains(ch)
-        })
+        .filter(|ch| matches!(*ch, '\t' | '\n' | '\r') || ('\u{20}'..='\u{D7FF}').contains(ch))
         .collect();
     escape(&cleaned)
 }
@@ -1095,6 +1135,15 @@ mod tests {
         let start = html.find("报文（1）").unwrap();
         let end = html[start..].find("</details>").unwrap() + start;
         assert!(!html[start..end].contains("notifications/message"));
+    }
+
+    #[test]
+    fn skip_reason_label_maps_server_unhealthy() {
+        let zh = skip_reason_label("server_unhealthy", Locale::ZhCn);
+        let en = skip_reason_label("server_unhealthy", Locale::EnUs);
+        assert_ne!(zh, en);
+        assert!(!en.contains('统') && !en.contains('跳'));
+        assert_ne!(zh, "server_unhealthy");
     }
 
     #[test]

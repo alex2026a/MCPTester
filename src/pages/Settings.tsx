@@ -18,6 +18,7 @@ import { applyLocale } from "../stores/locale";
 import { confirmAction } from "../lib/confirm";
 import { clearInterfaceUsage } from "../api/interfaceUsage";
 import { clampRecentLimit } from "../lib/interfaceUsage";
+import { normalizeFormLayout } from "../lib/schema";
 import { toast } from "../stores/toast";
 
 /** 设置页：界面语言 / 超时 / 保留策略 / 缓冲 / 自动重连 + 运行目录与启动配置 */
@@ -52,8 +53,7 @@ export function SettingsPage() {
       void queryClient.invalidateQueries({ queryKey: ["interface-usage"] });
       toast.success(t("settings.clearRecentDone", { count }));
     },
-    onError: (error) =>
-      toast.fromError(error, t("settings.clearRecentFailed")),
+    onError: (error) => toast.fromError(error, t("settings.clearRecentFailed")),
   });
 
   function changeLocale(next: Locale) {
@@ -122,6 +122,7 @@ export function SettingsPage() {
             <label className="flex items-center gap-2 text-xs text-slate-600">
               {t("settings.language")}
               <select
+                aria-label={t("settings.language")}
                 className="rounded border border-slate-200 px-2 py-1 text-sm"
                 value={locale}
                 disabled={persistLocaleMutation.isPending}
@@ -159,9 +160,7 @@ export function SettingsPage() {
                 disabled={clearRecent.isPending}
                 onClick={() => {
                   void (async () => {
-                    if (
-                      await confirmAction(t("settings.clearRecentConfirm"))
-                    ) {
+                    if (await confirmAction(t("settings.clearRecentConfirm"))) {
                       clearRecent.mutate();
                     }
                   })();
@@ -171,6 +170,56 @@ export function SettingsPage() {
                   ? t("settings.clearRecentRunning")
                   : t("settings.clearRecent")}
               </button>
+            </div>
+          ) : null}
+          {effective ? (
+            <div className="space-y-1">
+              <label className="flex items-center gap-2 text-xs text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={effective.param_history_enabled}
+                  onChange={(event) =>
+                    setDraft({
+                      ...effective,
+                      param_history_enabled: event.target.checked,
+                    })
+                  }
+                />
+                {t("settings.paramHistory")}
+              </label>
+              <div className="text-xs text-slate-400">
+                {t("settings.paramHistoryHint")}
+              </div>
+            </div>
+          ) : null}
+          {effective ? (
+            <div className="space-y-1">
+              <label className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                {t("settings.paramFormLayout")}
+                <select
+                  aria-label={t("settings.paramFormLayout")}
+                  className="rounded border border-slate-200 px-2 py-1 text-sm"
+                  value={normalizeFormLayout(effective.param_form_layout)}
+                  onChange={(event) =>
+                    setDraft({
+                      ...effective,
+                      param_form_layout: normalizeFormLayout(
+                        event.target.value,
+                      ),
+                    })
+                  }
+                >
+                  <option value="single">
+                    {t("settings.paramFormLayoutSingle")}
+                  </option>
+                  <option value="double">
+                    {t("settings.paramFormLayoutDouble")}
+                  </option>
+                </select>
+              </label>
+              <div className="text-xs text-slate-400">
+                {t("settings.paramFormLayoutHint")}
+              </div>
             </div>
           ) : null}
         </div>

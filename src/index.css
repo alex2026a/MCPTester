@@ -57,3 +57,27 @@ body,
   box-shadow: 0 0 0 1px #fbbf24 inset;
 }
 
+/* ---------------------------------------------------------------------------
+ * 参数表单布局：默认单列；双列时短字段并排，容器过窄自动退化为单列
+ * ------------------------------------------------------------------------- */
+.param-form-fields {
+  container-type: inline-size;
+}
+
+.param-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.param-form-field--wide {
+  grid-column: 1 / -1;
+}
+
+@container (min-width: 560px) {
+  .param-form-grid--double {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1rem;
+    row-gap: 0.75rem;
+  }
+}

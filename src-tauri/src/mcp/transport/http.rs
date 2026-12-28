@@ -38,7 +38,10 @@ fn prepare(cfg: &HttpConfig, default_timeout_secs: u64) -> Result<PreparedHttp, 
             continue;
         };
         let name = HeaderName::from_bytes(kv.key.as_bytes()).map_err(|e| McpError::Config {
-            message: i18n::ta("transport.http_header_invalid", &[("key", kv.key.clone()), ("error", e.to_string())]),
+            message: i18n::ta(
+                "transport.http_header_invalid",
+                &[("key", kv.key.clone()), ("error", e.to_string())],
+            ),
         })?;
 
         if name == AUTHORIZATION {
@@ -50,7 +53,10 @@ fn prepare(cfg: &HttpConfig, default_timeout_secs: u64) -> Result<PreparedHttp, 
                 Some(AuthorizationValue::Raw(raw)) => {
                     // 其他 scheme 原样透传（自定义头通道不做前缀处理）
                     let raw_value = HeaderValue::from_str(&raw).map_err(|e| McpError::Config {
-                        message: i18n::ta("transport.authorization_invalid", &[("error", e.to_string())]),
+                        message: i18n::ta(
+                            "transport.authorization_invalid",
+                            &[("error", e.to_string())],
+                        ),
                     })?;
                     custom_headers.insert(name, raw_value);
                 }
@@ -60,7 +66,10 @@ fn prepare(cfg: &HttpConfig, default_timeout_secs: u64) -> Result<PreparedHttp, 
         }
 
         let value = HeaderValue::from_str(value).map_err(|e| McpError::Config {
-            message: i18n::ta("transport.header_value_invalid", &[("key", kv.key.clone()), ("error", e.to_string())]),
+            message: i18n::ta(
+                "transport.header_value_invalid",
+                &[("key", kv.key.clone()), ("error", e.to_string())],
+            ),
         })?;
         custom_headers.insert(name, value);
     }

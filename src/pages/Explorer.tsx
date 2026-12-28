@@ -10,12 +10,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EmptyState } from "../components/EmptyState";
 import { EventPanel } from "../components/EventPanel";
 import { ExportPreviewDialog } from "../components/ExportPreviewDialog";
+import { GenerationDialog } from "../components/testing/GenerationDialog";
 import { JsonViewer } from "../components/JsonViewer";
 import {
   RecentParamsButton,
   type RecentParamsContext,
 } from "../components/RecentParamsButton";
 import { InterfaceListItem } from "../components/InterfaceListItem";
+import { ParamHistoryInput } from "../components/ParamHistoryInput";
+import { PaneDivider } from "../components/PaneDivider";
+import {
+  DEFAULT_SPLIT_RATIO,
+  MAX_SPLIT_RATIO,
+  MIN_SPLIT_RATIO,
+} from "../lib/paneSplit";
 import { PinButton } from "../components/PinButton";
 import { ResultViewer } from "../components/ResultViewer";
 import {
@@ -25,6 +33,8 @@ import {
 } from "../components/SchemaForm";
 import { ServerSelect } from "../components/ServerSelect";
 import { ServerStatusActions } from "../components/ServerStatusActions";
+import { ConnectionBanner } from "../components/ConnectionBanner";
+import { useServerReconnect } from "../hooks/useServerReconnect";
 import {
   getCapabilities,
   listServers,
@@ -40,7 +50,14 @@ import {
   recordInterfaceUsage,
   setInterfacePinned,
 } from "../api/interfaceUsage";
-import { getSettings } from "../api/settings";
+import { getSettings, updateSettings } from "../api/settings";
+import type { Settings } from "../api/settings";
+import { listParamHistory } from "../api/history";
+import {
+  historySuggestions,
+  promptHistoryFields,
+  schemaHistoryFields,
+} from "../lib/paramHistory";
 import {
   CALL_METHOD_LABEL,
   extractTemplateVariables,
@@ -61,7 +78,8 @@ import {
   setUsagePinned,
   upsertUsageUsed,
 } from "../lib/interfaceUsage";
-import { filterKnownTopLevel } from "../lib/schema";
+import { filterKnownTopLevel, normalizeFormLayout } from "../lib/schema";
+import type { FormLayout } from "../lib/schema";
 import { pickDefaultServerId } from "../lib/serverOrder";
 import { draftKey, useDraftStore, type DraftPatch } from "../stores/drafts";
 import { useInterfaceSelectionStore } from "../stores/interfaceSelection";
@@ -218,11 +236,14 @@ export function Explorer() {
     null,
   );
   const [resultCollapsed, setResultCollapsed] = useState(false);
+  const [resultMaximized, setResultMaximized] = useState(false);
+  const [resultRatio, setResultRatio] = useState(DEFAULT_SPLIT_RATIO);
   const [eventPanelServerId, setEventPanelServerId] = useState<string | null>(
     null,
   );
   const [inFlightId, setInFlightId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [generateTarget, setGenerateTarget] = useState<string | null>(null);
   const [exportFormat, setExportFormat] =
     useState<CapabilityExportFormat>("csv");
   const [includeSchema, setIncludeSchema] = useState(false);
@@ -285,6 +306,10 @@ export function Explorer() {
     queryFn: () => getCapabilities(currentServer?.id ?? ""),
     enabled: Boolean(currentServer?.id) && ready,
   });
+  const cachedCapabilities = Boolean(
+    capabilities.data && capabilities.data.server_id === currentServer?.id,
+  );
+  const reconnectState = useServerReconnect(currentServer?.id);
   const settings = useQuery({ queryKey: ["settings"], queryFn: getSettings });
   const usage = useQuery({
     queryKey: ["interface-usage", currentServerId],
@@ -377,6 +402,7 @@ export function Explorer() {
     setResultContext(context);
     setResultCollapsed(eventPanelOpen);
     void queryClient.invalidateQueries({ queryKey: ["recent-params"] });
+    void queryClient.invalidateQueries({ queryKey: ["param-history"] });
   }
 
   /** 手工调用发起时立即更新最近使用缓存；失败/取消也要计入 */
@@ -518,6 +544,20 @@ export function Explorer() {
     },
   });
 
+  const updateFormLayout = useMutation({
+    mutationFn: async (layout: FormLayout) => {
+      const current =
+        queryClient.getQueryData<Settings>(["settings"]) ??
+        (await getSettings());
+      return updateSettings({ ...current, param_form_layout: layout });
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["settings"], saved);
+    },
+    onError: (error) =>
+      toast.fromError(error, translate("explorer.layoutSaveFailed")),
+  });
+
   function togglePin(
     category: InterfaceCategory,
     key: string,
@@ -612,6 +652,50 @@ export function Explorer() {
   const currentPrompt = (capabilities.data?.prompts ?? []).find(
     (p) => p.name === viewSelected,
   );
+  // 字段级历史值建议：开关未加载/失败按关闭处理，关闭时不发起查询。
+  const paramHistoryScope = (() => {
+    if (settings.data?.param_history_enabled !== true) return null;
+    if (viewTab === "tools" && currentTool) {
+      return {
+        method: "tools_call" as const,
+        target: currentTool.name,
+        fields: schemaHistoryFields(currentTool.input_schema),
+      };
+    }
+    if (viewTab === "prompts" && currentPrompt) {
+      return {
+        method: "prompts_get" as const,
+        target: currentPrompt.name,
+        fields: promptHistoryFields(currentPrompt.arguments),
+      };
+    }
+    return null;
+  })();
+  const paramHistoryFieldsKey = paramHistoryScope?.fields.join("\u0000") ?? "";
+  const paramHistoryQuery = useQuery({
+    queryKey: [
+      "param-history",
+      currentServerId,
+      paramHistoryScope?.method,
+      paramHistoryScope?.target,
+      paramHistoryFieldsKey,
+    ],
+    queryFn: () =>
+      listParamHistory({
+        serverId: currentServerId ?? "",
+        method: paramHistoryScope?.method ?? "tools_call",
+        target: paramHistoryScope?.target ?? "",
+        fields: paramHistoryScope?.fields ?? [],
+      }),
+    enabled: Boolean(
+      currentServerId &&
+      paramHistoryScope &&
+      paramHistoryScope.fields.length > 0,
+    ),
+  });
+  const paramHistory = paramHistoryScope
+    ? (paramHistoryQuery.data ?? {})
+    : undefined;
   const currentTemplate = (capabilities.data?.resource_templates ?? []).find(
     (t) => t.uri_template === viewSelected,
   );
@@ -658,6 +742,34 @@ export function Explorer() {
         currentTemplate &&
         resultContext.target === currentTemplate.uri_template)),
   );
+  // 结果面板状态：收起 / 事件面板优先于分栏与最大化
+  const resultCollapsedView = resultCollapsed || eventPanelOpen;
+  const resultVisible = resultMatches && !resultCollapsedView;
+  const maximizedActive = resultMaximized && resultVisible;
+  const splitActive = resultVisible && !resultMaximized;
+
+  // 最大化状态下按 Esc 还原分栏；避开模态浮层与输入控件
+  useEffect(() => {
+    if (!maximizedActive) return;
+    function handleEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      event.preventDefault();
+      setResultMaximized(false);
+    }
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [maximizedActive]);
 
   function clearSelectionState() {
     setSelected("");
@@ -678,6 +790,7 @@ export function Explorer() {
     setResult(null);
     setResultContext(null);
     setResultCollapsed(false);
+    setResultMaximized(false);
   }
 
   function resetCallState() {
@@ -737,6 +850,7 @@ export function Explorer() {
   function selectItem(key: string, targetTab: Tab = viewTab) {
     setTab(targetTab);
     clearSelectionState();
+    setResultMaximized(false);
     setSelected(key);
     if (!currentServer) return;
 
@@ -802,6 +916,7 @@ export function Explorer() {
     if (next === viewTab) return;
     setTab(next);
     clearSelectionState();
+    setResultMaximized(false);
     if (!currentServer || !capabilities.data) return;
     if (capabilities.data.server_id !== currentServer.id) return;
 
@@ -816,7 +931,7 @@ export function Explorer() {
   }
 
   function submitTool(force: boolean) {
-    if (!currentTool || !currentServer || sendTool.isPending) return;
+    if (!ready || !currentTool || !currentServer || sendTool.isPending) return;
     const form = toolFormRef.current;
     if (!form) return;
 
@@ -854,7 +969,8 @@ export function Explorer() {
   }
 
   function submitPrompt(force: boolean) {
-    if (!currentPrompt || !currentServer || fetchPrompt.isPending) return;
+    if (!ready || !currentPrompt || !currentServer || fetchPrompt.isPending)
+      return;
     if (!force && missingPromptArgs.length > 0) {
       setPromptSubmitted(true);
       setPromptForceSend(true);
@@ -885,7 +1001,8 @@ export function Explorer() {
   }
 
   function readTemplate() {
-    if (!currentTemplate || !currentServer || readRes.isPending) return;
+    if (!ready || !currentTemplate || !currentServer || readRes.isPending)
+      return;
     if (missingTemplateVars.length > 0) return;
     readRes.mutate({
       uri: resolvedTemplateUri,
@@ -1038,6 +1155,10 @@ export function Explorer() {
         ) : null}
       </div>
 
+      {currentServer && !ready ? (
+        <ConnectionBanner server={currentServer} className="mb-3" />
+      ) : null}
+
       {capabilities.data?.warnings.length ? (
         <div className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
           <div className="font-medium">{t("explorer.warningsTitle")}</div>
@@ -1111,7 +1232,7 @@ export function Explorer() {
           title={t("explorer.noServerTitle")}
           description={t("explorer.noServerDescription")}
         />
-      ) : !ready ? (
+      ) : !ready && !cachedCapabilities ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <EmptyState
             title={
@@ -1137,11 +1258,11 @@ export function Explorer() {
             }
           />
         </div>
-      ) : capabilities.isLoading ? (
+      ) : capabilities.isLoading && !cachedCapabilities ? (
         <div className="text-sm text-slate-400">
           {t("explorer.enumerating")}
         </div>
-      ) : capabilities.isError ? (
+      ) : capabilities.isError && !cachedCapabilities ? (
         <div className="text-sm text-red-500">
           {t("explorer.enumerateFailed", {
             error: String(capabilities.error),
@@ -1438,11 +1559,39 @@ export function Explorer() {
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col gap-2">
+            {maximizedActive ? (
+              <div className="flex shrink-0 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+                <span className="min-w-0 flex-1 truncate">
+                  {t("explorer.requestSummary", {
+                    method:
+                      CALL_METHOD_LABEL[resultContext?.method ?? "tools_call"],
+                    target:
+                      resultContext?.resolvedTarget ??
+                      resultContext?.target ??
+                      "",
+                  })}
+                </span>
+                <button
+                  type="button"
+                  className="shrink-0 rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
+                  onClick={() => setResultMaximized(false)}
+                >
+                  {t("explorer.editParams")}
+                </button>
+              </div>
+            ) : null}
             <div
-              className={
-                resultMatches
-                  ? "min-h-0 flex-[3] space-y-3 overflow-y-auto pr-1"
-                  : "min-h-0 flex-1 space-y-3 overflow-y-auto pr-1"
+              className={`space-y-3 overflow-y-auto pr-1 ${
+                maximizedActive
+                  ? "hidden"
+                  : splitActive
+                    ? "min-h-[96px]"
+                    : "min-h-0 flex-1"
+              }`}
+              style={
+                splitActive
+                  ? { flexGrow: 1 - resultRatio, flexBasis: 0 }
+                  : undefined
               }
             >
               {!viewSelected ? (
@@ -1473,11 +1622,7 @@ export function Explorer() {
                       <button
                         type="button"
                         className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
-                        onClick={() =>
-                          navigate(
-                            `/tests?target=${encodeURIComponent(currentTool.name)}`,
-                          )
-                        }
+                        onClick={() => setGenerateTarget(currentTool.name)}
                       >
                         {t("explorer.generateCases")}
                       </button>
@@ -1521,6 +1666,11 @@ export function Explorer() {
                     onDraftChange={handleToolDraftChange}
                     onDirty={() => setHistoryNotice(null)}
                     showHeaderParams={headerParamsEnabled}
+                    fieldHistory={paramHistory}
+                    layout={normalizeFormLayout(
+                      settings.data?.param_form_layout,
+                    )}
+                    onLayoutChange={(next) => updateFormLayout.mutate(next)}
                   />
                   {historyNoticeMatches() && historyNotice ? (
                     <div className="flex flex-wrap items-center gap-2 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-700">
@@ -1552,9 +1702,13 @@ export function Explorer() {
                     <button
                       type="button"
                       className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
-                      disabled={sendTool.isPending}
+                      disabled={!ready || sendTool.isPending}
                       aria-keyshortcuts="Control+Enter Meta+Enter"
-                      title={t("explorer.sendCallTitle")}
+                      title={
+                        !ready
+                          ? t("explorer.serverNotConnected")
+                          : t("explorer.sendCallTitle")
+                      }
                       onClick={() => submitTool(false)}
                     >
                       {sendTool.isPending
@@ -1574,8 +1728,12 @@ export function Explorer() {
                       <button
                         type="button"
                         className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                        disabled={sendTool.isPending}
-                        title={t("explorer.forceSendTitle")}
+                        disabled={!ready || sendTool.isPending}
+                        title={
+                          !ready
+                            ? t("explorer.serverNotConnected")
+                            : t("explorer.forceSendTitle")
+                        }
                         onClick={() => submitTool(true)}
                       >
                         {t("explorer.forceSend")}
@@ -1623,8 +1781,12 @@ export function Explorer() {
                   <button
                     type="button"
                     className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
-                    disabled={readRes.isPending}
-                    onClick={() =>
+                    disabled={!ready || readRes.isPending}
+                    title={
+                      !ready ? t("explorer.serverNotConnected") : undefined
+                    }
+                    onClick={() => {
+                      if (!ready) return;
                       readRes.mutate({
                         uri: viewSelected,
                         context: {
@@ -1633,8 +1795,8 @@ export function Explorer() {
                           view: "resources",
                           target: viewSelected,
                         },
-                      })
-                    }
+                      });
+                    }}
                   >
                     {readRes.isPending
                       ? t("explorer.reading")
@@ -1705,7 +1867,12 @@ export function Explorer() {
                     type="button"
                     className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
                     disabled={
-                      readRes.isPending || missingTemplateVars.length > 0
+                      !ready ||
+                      readRes.isPending ||
+                      missingTemplateVars.length > 0
+                    }
+                    title={
+                      !ready ? t("explorer.serverNotConnected") : undefined
                     }
                     onClick={readTemplate}
                   >
@@ -1764,22 +1931,27 @@ export function Explorer() {
                             </span>
                           ) : null}
                         </span>
-                        <input
-                          aria-label={arg.name}
-                          aria-required={arg.required || undefined}
-                          aria-invalid={showMissing || undefined}
+                        <ParamHistoryInput
+                          ariaLabel={arg.name}
+                          ariaRequired={arg.required || undefined}
+                          ariaInvalid={showMissing || undefined}
                           className={`w-full rounded border px-2 py-1 text-sm ${
                             showMissing
                               ? "border-red-300 bg-red-50/40"
                               : "border-slate-200"
                           }`}
                           value={String(promptArgs[arg.name] ?? "")}
-                          onChange={(e) =>
+                          onChange={(next) =>
                             updatePromptArgs({
                               ...promptArgs,
-                              [arg.name]: e.target.value,
+                              [arg.name]: next,
                             })
                           }
+                          suggestions={historySuggestions(
+                            paramHistory,
+                            arg.name,
+                            "string",
+                          )}
                         />
                       </label>
                     );
@@ -1819,9 +1991,13 @@ export function Explorer() {
                     <button
                       type="button"
                       className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
-                      disabled={fetchPrompt.isPending}
+                      disabled={!ready || fetchPrompt.isPending}
                       aria-keyshortcuts="Control+Enter Meta+Enter"
-                      title={t("explorer.fetchPromptTitle")}
+                      title={
+                        !ready
+                          ? t("explorer.serverNotConnected")
+                          : t("explorer.fetchPromptTitle")
+                      }
                       onClick={() => submitPrompt(false)}
                     >
                       {fetchPrompt.isPending
@@ -1841,8 +2017,12 @@ export function Explorer() {
                       <button
                         type="button"
                         className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                        disabled={fetchPrompt.isPending}
-                        title={t("explorer.forceSendTitle")}
+                        disabled={!ready || fetchPrompt.isPending}
+                        title={
+                          !ready
+                            ? t("explorer.serverNotConnected")
+                            : t("explorer.forceSendTitle")
+                        }
                         onClick={() => submitPrompt(true)}
                       >
                         {t("explorer.forceSend")}
@@ -1883,6 +2063,34 @@ export function Explorer() {
               )}
             </div>
 
+            {(() => {
+              const inlineReason =
+                resultMatches && result?.error?.kind === "transport_closed"
+                  ? (result.error.reason ?? "")
+                  : null;
+              if (!ready || inlineReason === null) return null;
+              return (
+                <div
+                  role="status"
+                  className="mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                >
+                  <span className="min-w-0 flex-1 break-all">
+                    {t("explorer.transportLostHint", { reason: inlineReason })}
+                  </span>
+                  <button
+                    type="button"
+                    className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[11px] hover:bg-amber-100 disabled:opacity-40"
+                    disabled={reconnectState.pending}
+                    onClick={() => void reconnectState.reconnect()}
+                  >
+                    {reconnectState.pending
+                      ? t("connectionBanner.processing")
+                      : t("connectionBanner.reconnect")}
+                  </button>
+                </div>
+              );
+            })()}
+
             {result && !resultMatches ? (
               <div className="shrink-0 flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
                 <span>
@@ -1904,46 +2112,88 @@ export function Explorer() {
               </div>
             ) : null}
 
+            {splitActive ? (
+              <PaneDivider
+                ratio={resultRatio}
+                min={MIN_SPLIT_RATIO}
+                max={MAX_SPLIT_RATIO}
+                defaultValue={DEFAULT_SPLIT_RATIO}
+                onChange={setResultRatio}
+                onReset={() => setResultRatio(DEFAULT_SPLIT_RATIO)}
+                ariaLabel={t("explorer.paneDivider")}
+              />
+            ) : null}
+
             {result && resultMatches ? (
               <div
                 className={
-                  resultCollapsed || eventPanelOpen
+                  resultCollapsedView
                     ? "shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white"
-                    : "flex min-h-[140px] flex-[2] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
+                    : maximizedActive
+                      ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
+                      : "flex min-h-[140px] min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white"
+                }
+                style={
+                  splitActive
+                    ? { flexGrow: resultRatio, flexBasis: 0 }
+                    : undefined
                 }
               >
-                <button
-                  type="button"
-                  className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-left text-xs text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-70"
-                  aria-expanded={!resultCollapsed && !eventPanelOpen}
-                  disabled={eventPanelOpen}
-                  title={
-                    eventPanelOpen
-                      ? t("explorer.resultEventPanel")
-                      : resultCollapsed
-                        ? t("explorer.resultExpand")
-                        : t("explorer.resultCollapse")
-                  }
-                  onClick={() => setResultCollapsed((current) => !current)}
-                >
-                  <span>
-                    {t("explorer.resultTitle")} ·{" "}
-                    {result.status === "ok"
-                      ? t("explorer.statusOk")
-                      : result.status === "error"
-                        ? t("explorer.statusError")
-                        : t("explorer.statusCanceled")}{" "}
-                    · {result.duration_ms}ms
-                  </span>
-                  <span className="ml-auto text-slate-400">
-                    {eventPanelOpen
-                      ? t("explorer.resultEventPanelShort")
-                      : resultCollapsed
-                        ? t("explorer.resultExpandShort")
-                        : t("explorer.resultCollapseShort")}
-                  </span>
-                </button>
-                {resultCollapsed || eventPanelOpen ? null : (
+                <div className="flex shrink-0 items-center gap-2 border-b border-slate-100 py-1.5 pl-3 pr-2 text-xs text-slate-600">
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-70"
+                    aria-expanded={!resultCollapsed && !eventPanelOpen}
+                    disabled={eventPanelOpen}
+                    title={
+                      eventPanelOpen
+                        ? t("explorer.resultEventPanel")
+                        : resultCollapsed
+                          ? t("explorer.resultExpand")
+                          : t("explorer.resultCollapse")
+                    }
+                    onClick={() =>
+                      setResultCollapsed((current) => !current)
+                    }
+                  >
+                    <span className="truncate">
+                      {t("explorer.resultTitle")} ·{" "}
+                      {result.status === "ok"
+                        ? t("explorer.statusOk")
+                        : result.status === "error"
+                          ? t("explorer.statusError")
+                          : t("explorer.statusCanceled")}{" "}
+                      · {result.duration_ms}ms
+                    </span>
+                    <span className="ml-auto shrink-0 text-slate-400">
+                      {eventPanelOpen
+                        ? t("explorer.resultEventPanelShort")
+                        : resultCollapsed
+                          ? t("explorer.resultExpandShort")
+                          : t("explorer.resultCollapseShort")}
+                    </span>
+                  </button>
+                  {!resultCollapsedView ? (
+                    <button
+                      type="button"
+                      className="shrink-0 rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50"
+                      aria-pressed={maximizedActive}
+                      title={
+                        maximizedActive
+                          ? t("explorer.resultRestoreTitle")
+                          : t("explorer.resultMaximizeTitle")
+                      }
+                      onClick={() =>
+                        setResultMaximized((current) => !current)
+                      }
+                    >
+                      {maximizedActive
+                        ? t("explorer.resultRestoreShort")
+                        : t("explorer.resultMaximizeShort")}
+                    </button>
+                  ) : null}
+                </div>
+                {resultCollapsedView ? null : (
                   <div className="min-h-0 flex-1" aria-live="polite">
                     <ResultViewer fill record={result} />
                   </div>
@@ -1976,15 +2226,20 @@ export function Explorer() {
           }-${exportSlug(currentServer?.name ?? "server")}-${exportTimestamp()}.${
             exportFormat === "json" ? "json" : "csv"
           }`}
-          load={() =>
-            previewCapabilityExport(
+          load={() => {
+            if (!ready || !currentServerId) {
+              return Promise.reject(
+                new Error(translate("explorer.serverNotConnected")),
+              );
+            }
+            return previewCapabilityExport(
               currentServerId,
               exportFormat,
               includeSchema,
-            )
-          }
+            );
+          }}
           onSave={(path) => {
-            if (!currentServerId) {
+            if (!ready || !currentServerId) {
               return Promise.reject(
                 new Error(translate("explorer.serverNotConnected")),
               );
@@ -2029,6 +2284,28 @@ export function Explorer() {
                 </label>
               ) : null}
             </div>
+          }
+        />
+      ) : null}
+      {generateTarget && currentServerId ? (
+        <GenerationDialog
+          key={`${currentServerId}:${generateTarget}`}
+          serverId={currentServerId}
+          lockedTarget={{ method: "tools_call", target: generateTarget }}
+          onClose={() => setGenerateTarget(null)}
+          onSaved={() => {
+            void queryClient.invalidateQueries({ queryKey: ["test-cases"] });
+            void queryClient.invalidateQueries({ queryKey: ["test-suites"] });
+          }}
+          onViewCases={(suiteId) =>
+            navigate(
+              `/tests?server_id=${encodeURIComponent(currentServerId)}&suite_id=${encodeURIComponent(suiteId)}`,
+            )
+          }
+          onManageSuites={() =>
+            navigate(
+              `/tests?server_id=${encodeURIComponent(currentServerId)}`,
+            )
           }
         />
       ) : null}

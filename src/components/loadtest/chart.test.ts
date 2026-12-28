@@ -6,6 +6,7 @@ import {
   niceTicks,
   resolveXMax,
   sampleIndices,
+  sanitizeTargetVus,
   totalDurationMs,
 } from "./chart";
 import type { LoadStage } from "../../types/loadtest";
@@ -51,6 +52,13 @@ describe("chart 工具", () => {
     expect(niceTicks(55)).toEqual({ max: 60, ticks: [0, 20, 40, 60] });
     expect(niceTicks(2, 4, true)).toEqual({ max: 2, ticks: [0, 1, 2] });
     expect(niceTicks(0)).toEqual({ max: 1, ticks: [0, 0.5, 1] });
+  });
+
+  it("sanitizeTargetVus 去掉完成收尾的假跌零", () => {
+    expect(sanitizeTargetVus([5, 10, 0])).toEqual([5, 10, 10]);
+    expect(sanitizeTargetVus([5, 10])).toEqual([5, 10]);
+    expect(sanitizeTargetVus([0, 0])).toEqual([0, 0]);
+    expect(sanitizeTargetVus([10])).toEqual([10]);
   });
 
   it("formatShortDuration 覆盖秒/分/小时", () => {

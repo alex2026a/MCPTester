@@ -564,7 +564,8 @@ mod tests {
     }
 
     #[test]
-    fn upgrade_v6_to_v7_adds_frame_columns_and_keeps_old_record() {        let mut conn = Connection::open_in_memory().expect("内存库打开失败");
+    fn upgrade_v6_to_v7_adds_frame_columns_and_keeps_old_record() {
+        let mut conn = Connection::open_in_memory().expect("内存库打开失败");
         for sql in [
             MIGRATION_0001,
             MIGRATION_0002,
@@ -670,11 +671,12 @@ mod tests {
             .unwrap();
         assert_eq!(table, 1);
         let old: i64 = conn
-            .query_row("SELECT COUNT(*) FROM call_records WHERE id = 'v8-1'", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT COUNT(*) FROM call_records WHERE id = 'v8-1'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(old, 1);
     }
 }
-

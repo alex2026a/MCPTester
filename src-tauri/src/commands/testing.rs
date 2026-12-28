@@ -8,21 +8,21 @@ use crate::commands::{AppState, RunKind, RunSlotGuard};
 use crate::i18n;
 use crate::mcp::models::{CallMethod, CallOrigin, CallRecord, CallStatus};
 use crate::storage::{call_repo, settings_repo, test_repo};
-use crate::testing::report;
 use crate::testing::contract::{
-    build_snapshot, capability_hash as compute_capability_hash,
-    diff_contract as contract_diff, parse_snapshot,
+    build_snapshot, capability_hash as compute_capability_hash, diff_contract as contract_diff,
+    parse_snapshot,
 };
 use crate::testing::generator;
 use crate::testing::history;
 use crate::testing::models::{
-    ActiveTestRun, AssertionKind, AssertionSeverity, ComparisonItem, ContractDiff, ContractSnapshot,
-    CoverageDelta, GenerationOptions, GenerationPreview, ImportTestCasesReport, ImportTestIssue,
-    Paged, RunComparison, RunControl, RunOptions, TestAssertion, TestCase, TestCaseDraft,
-    TestExpect, TestMethod, TestOutcome, TestRunCaseDetail, TestRunCaseFilter,
+    ActiveTestRun, AssertionKind, AssertionSeverity, ComparisonItem, ContractDiff,
+    ContractSnapshot, CoverageDelta, GenerationOptions, GenerationPreview, ImportTestCasesReport,
+    ImportTestIssue, Paged, RunComparison, RunControl, RunOptions, TestAssertion, TestCase,
+    TestCaseDraft, TestExpect, TestMethod, TestOutcome, TestRunCaseDetail, TestRunCaseFilter,
     TestRunCaseStatus, TestRunCaseSummary, TestRunDetail, TestRunFilter, TestRunSummary,
     TestSource, TestSuite, TestSuiteDraft, TestSuiteSummary, TestSuiteUpdateDraft,
 };
+use crate::testing::report;
 use crate::testing::runner;
 
 /// 列表（可按服务器过滤）
@@ -38,10 +38,7 @@ pub async fn list_test_suites(
 }
 
 #[tauri::command]
-pub async fn get_test_suite(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<TestSuite, String> {
+pub async fn get_test_suite(state: State<'_, AppState>, id: String) -> Result<TestSuite, String> {
     state
         .db
         .with_read_blocking(|conn| test_repo::get_suite(conn, &id))
@@ -194,10 +191,7 @@ pub async fn generate_test_cases(
         .handle(&server_id)
         .await
         .ok_or_else(|| i18n::t("runner.not_connected"))?;
-    let capabilities = handle
-        .capabilities(true)
-        .await
-        .map_err(|e| e.message())?;
+    let capabilities = handle.capabilities(true).await.map_err(|e| e.message())?;
     let samples = if options.use_history {
         state
             .db
@@ -251,9 +245,7 @@ pub async fn save_generated_cases(
             computed_hash = %actual_hash,
             "保存生成用例时能力指纹不一致"
         );
-        return Err(
-            i18n::t("testing_cmd.fingerprint_modified"),
-        );
+        return Err(i18n::t("testing_cmd.fingerprint_modified"));
     }
     state
         .db
@@ -307,14 +299,8 @@ pub async fn run_test_suite(
         i18n::current(),
     )
     .await?;
-    let run_id = start_background(
-        app,
-        &state,
-        prepared,
-        cases,
-        settings.request_timeout_secs,
-    )
-    .await?;
+    let run_id =
+        start_background(app, &state, prepared, cases, settings.request_timeout_secs).await?;
     slot.commit(run_id.clone());
     Ok(run_id)
 }
@@ -383,14 +369,8 @@ pub async fn run_test_cases(
         i18n::current(),
     )
     .await?;
-    let run_id = start_background(
-        app,
-        &state,
-        prepared,
-        cases,
-        settings.request_timeout_secs,
-    )
-    .await?;
+    let run_id =
+        start_background(app, &state, prepared, cases, settings.request_timeout_secs).await?;
     slot.commit(run_id.clone());
     Ok(run_id)
 }
@@ -419,7 +399,10 @@ async fn start_background(
     {
         let mut guard = control_guard.lock().await;
         *guard = None;
-        return Err(i18n::ta("testing_cmd.run_create_failed", &[("error", error.to_string())]));
+        return Err(i18n::ta(
+            "testing_cmd.run_create_failed",
+            &[("error", error.to_string())],
+        ));
     }
     runner::spawn(
         app,
@@ -436,10 +419,7 @@ async fn start_background(
 }
 
 #[tauri::command]
-pub async fn cancel_test_run(
-    state: State<'_, AppState>,
-    run_id: String,
-) -> Result<bool, String> {
+pub async fn cancel_test_run(state: State<'_, AppState>, run_id: String) -> Result<bool, String> {
     let control = {
         let guard = state.test_run.lock().await;
         guard
@@ -535,9 +515,7 @@ pub async fn list_test_run_cases(
     let limit = limit.clamp(1, 500);
     state
         .db
-        .with_read_blocking(|conn| {
-            test_repo::list_run_cases(conn, &run_id, &filter, offset, limit)
-        })
+        .with_read_blocking(|conn| test_repo::list_run_cases(conn, &run_id, &filter, offset, limit))
         .map(|(items, total)| Paged {
             items,
             total,
@@ -560,10 +538,7 @@ pub async fn get_test_run_case(
 }
 
 #[tauri::command]
-pub async fn set_test_baseline(
-    state: State<'_, AppState>,
-    run_id: String,
-) -> Result<(), String> {
+pub async fn set_test_baseline(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
     state
         .db
         .with_write_blocking(|conn| test_repo::set_baseline(conn, &run_id))
@@ -622,8 +597,12 @@ pub async fn rerun_failed_test_cases(
         ) {
             continue;
         }
-        let parsed: TestCase = serde_json::from_value(case.case_snapshot)
-            .map_err(|e| i18n::ta("testing_cmd.snapshot_restore_failed", &[("error", e.to_string())]))?;
+        let parsed: TestCase = serde_json::from_value(case.case_snapshot).map_err(|e| {
+            i18n::ta(
+                "testing_cmd.snapshot_restore_failed",
+                &[("error", e.to_string())],
+            )
+        })?;
         rerun.push(parsed);
     }
     if rerun.is_empty() {
@@ -644,14 +623,8 @@ pub async fn rerun_failed_test_cases(
         i18n::current(),
     )
     .await?;
-    let run_id = start_background(
-        app,
-        &state,
-        prepared,
-        rerun,
-        settings.request_timeout_secs,
-    )
-    .await?;
+    let run_id =
+        start_background(app, &state, prepared, rerun, settings.request_timeout_secs).await?;
     slot.commit(run_id.clone());
     Ok(run_id)
 }
@@ -680,11 +653,20 @@ pub async fn export_test_report(
         "json" => report::to_json(&report, include_sensitive),
         "junit" => report::to_junit(&report, crate::i18n::current()),
         "md" | "markdown" => report::to_markdown(&report, crate::i18n::current()),
-        other => return Err(i18n::ta("testing_cmd.unsupported_report_format", &[("format", other.to_string())])),
+        other => {
+            return Err(i18n::ta(
+                "testing_cmd.unsupported_report_format",
+                &[("format", other.to_string())],
+            ));
+        }
     };
     if let Some(path) = path {
-        report::write(std::path::Path::new(&path), &content)
-            .map_err(|e| i18n::ta("testing_cmd.write_report_failed", &[("error", e.to_string())]))?;
+        report::write(std::path::Path::new(&path), &content).map_err(|e| {
+            i18n::ta(
+                "testing_cmd.write_report_failed",
+                &[("error", e.to_string())],
+            )
+        })?;
         return Ok(path);
     }
     let _ = include_full;
@@ -717,7 +699,10 @@ fn build_comparison(
         let base_case = base_map.get(key);
         let base_case = base_case.copied();
         let item = comparison_item(key, base_case, Some(*target_case));
-        match (base_case.map(|case| &case.summary.status), &target_case.summary.status) {
+        match (
+            base_case.map(|case| &case.summary.status),
+            &target_case.summary.status,
+        ) {
             (None, _) => new_cases.push(item),
             (Some(TestRunCaseStatus::Failed), TestRunCaseStatus::Failed) => {
                 still_failing.push(item)
@@ -725,8 +710,9 @@ fn build_comparison(
             (Some(TestRunCaseStatus::Failed), TestRunCaseStatus::Passed) => fixed.push(item),
             (Some(TestRunCaseStatus::Failed), _) => new_failures.push(item),
             (Some(_), TestRunCaseStatus::Failed) => new_failures.push(item),
-            (Some(TestRunCaseStatus::Warning), _)
-            | (Some(_), TestRunCaseStatus::Warning) => warning_changes.push(item),
+            (Some(TestRunCaseStatus::Warning), _) | (Some(_), TestRunCaseStatus::Warning) => {
+                warning_changes.push(item)
+            }
             _ => {}
         }
         if target_case.summary.status == TestRunCaseStatus::Error {
@@ -755,12 +741,33 @@ fn build_comparison(
         pass_rate_delta: target.summary.pass_rate - base.summary.pass_rate,
         effective_pass_rate_delta: target_pass - base_pass,
         coverage_delta: CoverageDelta {
-            tools: ratio_delta(base.summary.coverage.tools_covered, base.summary.coverage.tools_total, target.summary.coverage.tools_covered, target.summary.coverage.tools_total),
-            required_params: ratio_delta(base.summary.coverage.required_params_covered, base.summary.coverage.required_params_total, target.summary.coverage.required_params_covered, target.summary.coverage.required_params_total),
+            tools: ratio_delta(
+                base.summary.coverage.tools_covered,
+                base.summary.coverage.tools_total,
+                target.summary.coverage.tools_covered,
+                target.summary.coverage.tools_total,
+            ),
+            required_params: ratio_delta(
+                base.summary.coverage.required_params_covered,
+                base.summary.coverage.required_params_total,
+                target.summary.coverage.required_params_covered,
+                target.summary.coverage.required_params_total,
+            ),
             negative_categories: ratio_delta(
-                base.summary.coverage.negative_categories.iter().filter(|item| item.covered).count() as u64,
+                base.summary
+                    .coverage
+                    .negative_categories
+                    .iter()
+                    .filter(|item| item.covered)
+                    .count() as u64,
                 base.summary.coverage.negative_categories.len() as u64,
-                target.summary.coverage.negative_categories.iter().filter(|item| item.covered).count() as u64,
+                target
+                    .summary
+                    .coverage
+                    .negative_categories
+                    .iter()
+                    .filter(|item| item.covered)
+                    .count() as u64,
                 target.summary.coverage.negative_categories.len() as u64,
             ),
         },
@@ -769,9 +776,14 @@ fn build_comparison(
 }
 
 fn comparison_key(case: &TestRunCaseSummary) -> String {
-    case.case_id
-        .clone()
-        .unwrap_or_else(|| format!("{}|{}|{}", case.method.as_str(), case.target, case.case_name))
+    case.case_id.clone().unwrap_or_else(|| {
+        format!(
+            "{}|{}|{}",
+            case.method.as_str(),
+            case.target,
+            case.case_name
+        )
+    })
 }
 
 fn comparison_item(
@@ -779,10 +791,14 @@ fn comparison_item(
     base: Option<&TestRunCaseDetail>,
     target: Option<&TestRunCaseDetail>,
 ) -> ComparisonItem {
-    let summary = target.map(|case| &case.summary).or_else(|| base.map(|case| &case.summary));
+    let summary = target
+        .map(|case| &case.summary)
+        .or_else(|| base.map(|case| &case.summary));
     ComparisonItem {
         key: key.to_string(),
-        name: summary.map(|case| case.case_name.clone()).unwrap_or_default(),
+        name: summary
+            .map(|case| case.case_name.clone())
+            .unwrap_or_default(),
         base_status: base.map(|case| case.summary.status.clone()),
         target_status: target.map(|case| case.summary.status.clone()),
         failure_kind: target.and_then(|case| case.summary.failure_kind.clone()),
@@ -814,10 +830,7 @@ pub async fn get_contract_snapshot(
         .handle(&server_id)
         .await
         .ok_or_else(|| i18n::t("runner.not_connected"))?;
-    let snapshot = handle
-        .capabilities(true)
-        .await
-        .map_err(|e| e.message())?;
+    let snapshot = handle.capabilities(true).await.map_err(|e| e.message())?;
     Ok(build_snapshot(&snapshot))
 }
 
@@ -840,10 +853,7 @@ pub async fn diff_contract(
         .handle(&suite.server_id)
         .await
         .ok_or_else(|| i18n::t("runner.not_connected"))?;
-    let current = handle
-        .capabilities(true)
-        .await
-        .map_err(|e| e.message())?;
+    let current = handle.capabilities(true).await.map_err(|e| e.message())?;
     Ok(contract_diff(&old, &current))
 }
 
@@ -918,7 +928,8 @@ pub async fn export_test_suite(
     }))
     .map_err(|e| e.to_string())?;
     if let Some(path) = path {
-        std::fs::write(&path, &json).map_err(|e| i18n::ta("testing_cmd.write_failed", &[("error", e.to_string())]))?;
+        std::fs::write(&path, &json)
+            .map_err(|e| i18n::ta("testing_cmd.write_failed", &[("error", e.to_string())]))?;
     }
     Ok(json)
 }
@@ -961,10 +972,7 @@ pub async fn export_llm_prompt(
         .handle(&server_id)
         .await
         .ok_or_else(|| i18n::t("runner.not_connected"))?;
-    let snapshot = handle
-        .capabilities(true)
-        .await
-        .map_err(|e| e.message())?;
+    let snapshot = handle.capabilities(true).await.map_err(|e| e.message())?;
     Ok(crate::testing::llm::build_prompt(
         &snapshot,
         &options,
@@ -978,12 +986,13 @@ fn import_cases(
     json: &str,
     source: Option<&str>,
 ) -> Result<ImportTestCasesReport, String> {
-    let value: Value = serde_json::from_str(json).map_err(|e| i18n::ta("testing_cmd.json_parse_failed", &[("error", e.to_string())]))?;
+    let value: Value = serde_json::from_str(json)
+        .map_err(|e| i18n::ta("testing_cmd.json_parse_failed", &[("error", e.to_string())]))?;
     let cases_value = match value {
         Value::Array(items) => items,
         Value::Object(_) => {
-            let payload: ImportSuitePayload =
-                serde_json::from_value(value).map_err(|e| i18n::ta("testing_cmd.schema_invalid", &[("error", e.to_string())]))?;
+            let payload: ImportSuitePayload = serde_json::from_value(value)
+                .map_err(|e| i18n::ta("testing_cmd.schema_invalid", &[("error", e.to_string())]))?;
             payload.cases
         }
         _ => return Err(i18n::t("testing_cmd.cases_shape")),
@@ -1012,7 +1021,9 @@ fn import_cases(
             .get("name")
             .and_then(Value::as_str)
             .map(ToString::to_string)
-            .unwrap_or_else(|| i18n::ta("testing_cmd.import_case", &[("index", index.to_string())]));
+            .unwrap_or_else(|| {
+                i18n::ta("testing_cmd.import_case", &[("index", index.to_string())])
+            });
         match serde_json::from_value::<TestCaseDraft>(item) {
             Ok(mut draft) => {
                 if target.trim().is_empty() {
@@ -1030,7 +1041,10 @@ fn import_cases(
                     failed.push(ImportTestIssue {
                         index: index as u32,
                         name: Some(name),
-                        reason: i18n::ta("testing_cmd.method_unsupported", &[("method", method.to_string())]),
+                        reason: i18n::ta(
+                            "testing_cmd.method_unsupported",
+                            &[("method", method.to_string())],
+                        ),
                     });
                     continue;
                 }
@@ -1168,7 +1182,8 @@ fn case_from_record(record: &CallRecord, name: Option<String>) -> Result<TestCas
         Vec::new()
     };
     Ok(TestCaseDraft {
-        name: name.unwrap_or_else(|| i18n::ta("testing_cmd.from_history", &[("target", target.clone())])),
+        name: name
+            .unwrap_or_else(|| i18n::ta("testing_cmd.from_history", &[("target", target.clone())])),
         description: i18n::ta("testing_cmd.from_record", &[("id", record.id.clone())]),
         method,
         target,

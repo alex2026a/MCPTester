@@ -1,0 +1,13 @@
+{
+  "id": "call-1",
+  "server_id": "srv-1",
+  "server_name": "Demo Server",
+  "method": "tools_call",
+  "target": "echo",
+  "status": "ok",
+  "duration_ms": 42,
+  "size_bytes": 128,
+  "truncated": false,
+  "origin": "manual",
+  "created_at": "2026-01-02T03:04:05Z"
+}

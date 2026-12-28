@@ -371,8 +371,16 @@ export interface ContractDiff {
 export type GenerationScope = "all" | "tools" | "resources" | "prompts" | "current";
 export type GenerationProfile = "smoke" | "standard" | "thorough";
 
+/** 显式生成目标：按 method + target 精确匹配（资源模板使用 uri_template）。 */
+export interface GenerationTarget {
+  method: TestMethod;
+  target: string;
+}
+
 export interface GenerationOptions {
   target?: string | null;
+  /** 多目标显式选择；存在时优先于旧 target，[] 表示未选择任何接口。 */
+  targets?: GenerationTarget[] | null;
   scope: GenerationScope;
   profile: GenerationProfile;
   include_boundary: boolean;

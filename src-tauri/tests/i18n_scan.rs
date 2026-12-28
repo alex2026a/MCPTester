@@ -8,11 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CJK_RANGES: &[(u32, u32)] = &[
-    (0x3000, 0x303f),
-    (0x4e00, 0x9fff),
-    (0xff00, 0xffef),
-];
+const CJK_RANGES: &[(u32, u32)] = &[(0x3000, 0x303f), (0x4e00, 0x9fff), (0xff00, 0xffef)];
 
 fn has_cjk(text: &str) -> bool {
     text.chars().any(|ch| {
@@ -111,9 +107,6 @@ fn is_allowed_technical(line: &str) -> bool {
         "\"生产\"",
         // Display/日志中的技术分隔符与原因（用户可见文案由 message()/i18n 提供）
         "format!(\"：{text}\")",
-        "\"连接已关闭\"",
-        "format!(\"发送失败：{e}\")",
-        "\"请求已取消\"",
         "format!(\"SSE endpoint：{endpoint}\")",
         // 中文 LLM 模板中的示例名称（仅 Locale::ZhCn 分支）
         "Locale::ZhCn =>",
@@ -198,12 +191,7 @@ fn scan_file(path: &Path) -> Vec<String> {
             continue;
         }
         if has_cjk(line) {
-            violations.push(format!(
-                "{}:{} {}",
-                path.display(),
-                index + 1,
-                line
-            ));
+            violations.push(format!("{}:{} {}", path.display(), index + 1, line));
         }
     }
     violations

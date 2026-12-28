@@ -13,6 +13,8 @@ export interface ChartSeries {
   label: string;
   color: string;
   values: number[];
+  /** 计划/参考序列用虚线区分（例如目标 VU）。 */
+  dashed?: boolean;
 }
 
 interface Props {
@@ -40,6 +42,23 @@ function targetAtBand(band: StageBand, timeMs: number): number {
   return Math.floor(
     (band.fromVus * (band.rampMs - offset) + band.targetVus * offset) /
       band.rampMs,
+  );
+}
+
+function LegendSwatch({ item }: { item: ChartSeries }) {
+  if (item.dashed) {
+    return (
+      <span
+        className="inline-block h-0 w-3 border-t-2 border-dashed"
+        style={{ borderColor: item.color }}
+      />
+    );
+  }
+  return (
+    <span
+      className="inline-block h-1.5 w-3 rounded"
+      style={{ backgroundColor: item.color }}
+    />
   );
 }
 
@@ -82,8 +101,9 @@ export function SeriesChart({
     .flat()
     .filter((value): value is number => value !== null);
   const hasData = sampledTimes.length > 0 && finiteValues.length > 0;
-  const dataMax = unit === "%" ? Math.max(1, ...finiteValues) : Math.max(0, ...finiteValues);
-  const y = niceTicks(dataMax, 4, unit === "ms");
+  const dataMax =
+    unit === "%" ? Math.max(1, ...finiteValues) : Math.max(0, ...finiteValues);
+  const y = niceTicks(dataMax, 4, unit === "ms" || unit === "VU");
   const lastTime = sampledTimes[sampledTimes.length - 1] ?? 0;
   const xMax = Math.max(1000, xMaxMs && xMaxMs > 0 ? xMaxMs : lastTime);
   const bands = (stages ?? [])
@@ -127,8 +147,7 @@ export function SeriesChart({
         ) ?? bands[bands.length - 1]);
   const hoverStageText =
     hoverBand && hoverTime !== null
-      ? hoverBand.rampMs > 0 &&
-        hoverTime < hoverBand.startMs + hoverBand.rampMs
+      ? hoverBand.rampMs > 0 && hoverTime < hoverBand.startMs + hoverBand.rampMs
         ? t("seriesChart.stageRampActive", {
             index: hoverBand.index + 1,
             vus: targetAtBand(hoverBand, hoverTime),
@@ -151,14 +170,8 @@ export function SeriesChart({
         <div className="mb-1 flex items-center justify-between text-[10px] text-slate-400">
           <div className="flex flex-wrap gap-2">
             {series.map((item) => (
-              <span
-                key={item.label}
-                className="inline-flex items-center gap-1"
-              >
-                <span
-                  className="inline-block h-1.5 w-3 rounded"
-                  style={{ backgroundColor: item.color }}
-                />
+              <span key={item.label} className="inline-flex items-center gap-1">
+                <LegendSwatch item={item} />
                 {item.label}
               </span>
             ))}
@@ -181,17 +194,16 @@ export function SeriesChart({
         <div className="flex flex-wrap gap-2">
           {series.map((item) => (
             <span key={item.label} className="inline-flex items-center gap-1">
-              <span
-                className="inline-block h-1.5 w-3 rounded"
-                style={{ backgroundColor: item.color }}
-              />
+              <LegendSwatch item={item} />
               {item.label}
             </span>
           ))}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {pointCount > MAX_POINTS ? (
-            <span>{t("seriesChart.sampled", { count: sampledTimes.length })}</span>
+            <span>
+              {t("seriesChart.sampled", { count: sampledTimes.length })}
+            </span>
           ) : null}
           {unit ? <span>{unit}</span> : null}
         </div>
@@ -301,6 +313,7 @@ export function SeriesChart({
                   fill="none"
                   stroke={item.color}
                   strokeWidth={1.5}
+                  strokeDasharray={item.dashed ? "4 2" : undefined}
                   vectorEffect="non-scaling-stroke"
                 />
               );

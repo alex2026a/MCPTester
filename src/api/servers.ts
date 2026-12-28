@@ -15,6 +15,12 @@ export function listServers(): Promise<ServerSummary[]> {
   return invoke<ServerSummary[]>("list_servers");
 }
 
+/** 批量连接状态（`get_connection_states` 是 `list_servers` 的兼容别名） */
+export function getConnectionStates(): Promise<ServerSummary[]> {
+  return invoke<ServerSummary[]>("get_connection_states");
+}
+
+
 /** 服务器详情（编辑用） */
 export function getServer(id: string): Promise<ServerConfig> {
   return invoke<ServerConfig>("get_server", { id });

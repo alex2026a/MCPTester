@@ -1,7 +1,7 @@
 //! 单服务器连接：生命周期、能力枚举、调用管线（见设计文档 03 第 3/5 节）
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -17,6 +17,7 @@ use rmcp::service::{
 };
 use rmcp::transport::IntoTransport;
 use rmcp::transport::auth::{AuthError, AuthorizationManager, WWWAuthenticateParams};
+use rmcp::transport::streamable_http_client::StreamableHttpError;
 use serde_json::Value;
 use tokio::sync::{Mutex, RwLock};
 use url::Url;
@@ -26,8 +27,8 @@ use crate::i18n;
 use super::error::{CallError, McpError};
 use super::handler::{AppClientHandler, EventHub};
 use super::input::{
-    ActiveCall, ActiveCalls, CallInputGuard, InputContext, InputError, InputHandler,
-    RejectInputHandler, INPUT_WAIT_TIMEOUT_SECS,
+    ActiveCall, ActiveCalls, CallInputGuard, INPUT_WAIT_TIMEOUT_SECS, InputContext, InputError,
+    InputHandler, RejectInputHandler,
 };
 use super::models::{
     CallFrames, CallMethod, CallOrigin, CallRecord, CallRound, CallRounds, CallStatus,
@@ -185,6 +186,10 @@ pub struct ConnectionHandle {
     /// 进行中的调用（旧世代 elicitation 归属）
     active_calls: Arc<ActiveCalls>,
     settings: RuntimeSettings,
+    /// 连接代际：每次 start/disconnect 递增，旧代际错误不得影响新连接
+    generation: AtomicU64,
+    /// 状态与 service 所有权迁移锁（锁顺序：transition → service → inflight）
+    transition_lock: Mutex<()>,
     state: RwLock<ConnectionState>,
     service: Mutex<Option<RunningService<RoleClient, AppClientHandler>>>,
     capabilities: RwLock<Option<CapabilitySnapshot>>,
@@ -247,6 +252,8 @@ impl ConnectionHandle {
             input,
             active_calls: Arc::new(ActiveCalls::new()),
             settings,
+            generation: AtomicU64::new(0),
+            transition_lock: Mutex::new(()),
             state: RwLock::new(ConnectionState::Disconnected),
             service: Mutex::new(None),
             capabilities: RwLock::new(None),
@@ -295,8 +302,13 @@ impl ConnectionHandle {
         self.transport_kind.read().await.clone()
     }
 
+    /// 写入连接状态：调用方必须已持有 transition_lock（见 mark_lost_if_current/disconnect/start）
     async fn set_state(&self, state: ConnectionState) {
         *self.state.write().await = state;
+    }
+
+    fn current_generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
     }
 
     /// 协商模式：默认 Auto（双世代探测）；`protocol_version_pin` 支持固定现代版本或强制旧世代握手
@@ -377,7 +389,23 @@ impl ConnectionHandle {
         T: IntoTransport<RoleClient, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
-        self.set_state(ConnectionState::Connecting).await;
+        // 1) 开始：transition_lock 内递增代际、清理旧 service/任务、置 Connecting
+        let (generation, old_service) = {
+            let _guard = self.transition_lock.lock().await;
+            if let Some(task) = self.subscription_task.lock().await.take() {
+                task.abort();
+            }
+            if let Some(task) = self.monitor_task.lock().await.take() {
+                task.abort();
+            }
+            // 注意：connect_sse 在 start 前写入本次 SSE 工作线程，这里不能清 sse_workers；
+            // 旧连接的 SSE 工作线程由 disconnect/mark_lost 清理。
+            let old_service = self.service.lock().await.take();
+            let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            self.set_state(ConnectionState::Connecting).await;
+            (generation, old_service)
+        };
+        drop(old_service);
 
         let handler = AppClientHandler::new(
             Arc::clone(&self.hub),
@@ -397,29 +425,39 @@ impl ConnectionHandle {
                 let err = McpError::ConnectTimeout {
                     timeout_secs: self.settings.connect_timeout_secs,
                 };
-                self.wire.push_system(i18n::ta(
-                    "connection.connect_failed",
-                    &[("error", err.message())],
-                ));
-                self.set_state(ConnectionState::Error { error: err.clone() })
-                    .await;
+                let _guard = self.transition_lock.lock().await;
+                if self.current_generation() == generation
+                    && matches!(*self.state.read().await, ConnectionState::Connecting)
+                {
+                    self.wire.push_system(i18n::ta(
+                        "connection.connect_failed",
+                        &[("error", err.message())],
+                    ));
+                    self.set_state(ConnectionState::Error { error: err.clone() })
+                        .await;
+                }
                 return Err(err);
             }
             Ok(Err(e)) => {
-                if let Some(challenge) = e.auth_challenge() {
-                    let base = self.http_url.lock().await.clone();
-                    *self.last_oauth_challenge.lock().await = Some(
-                        OAuthChallenge::from_header(challenge, base.as_ref()),
-                    );
-                }
                 let base = self.http_url.lock().await.clone();
+                let challenge = e
+                    .auth_challenge()
+                    .map(|raw| OAuthChallenge::from_header(raw, base.as_ref()));
                 let err = map_initialize_error(&e, self.oauth_enabled(), base.as_ref());
-                self.wire.push_system(i18n::ta(
-                    "connection.connect_failed",
-                    &[("error", err.message())],
-                ));
-                self.set_state(ConnectionState::Error { error: err.clone() })
-                    .await;
+                let _guard = self.transition_lock.lock().await;
+                if self.current_generation() == generation
+                    && matches!(*self.state.read().await, ConnectionState::Connecting)
+                {
+                    if let Some(challenge) = challenge {
+                        *self.last_oauth_challenge.lock().await = Some(challenge);
+                    }
+                    self.wire.push_system(i18n::ta(
+                        "connection.connect_failed",
+                        &[("error", err.message())],
+                    ));
+                    self.set_state(ConnectionState::Error { error: err.clone() })
+                        .await;
+                }
                 return Err(err);
             }
             Ok(Ok(service)) => service,
@@ -428,28 +466,78 @@ impl ConnectionHandle {
         let handshake = build_handshake(service.peer().peer_info().as_deref());
         let era = handshake.lifecycle.clone();
 
-        *self.service.lock().await = Some(service);
-        self.set_state(ConnectionState::Ready {
-            handshake: handshake.clone(),
-        })
-        .await;
-        *self.last_oauth_challenge.lock().await = None;
+        // 现代世代：订阅列表变更在 Ready 可见前完成（失败仅告警，不阻断连接）
+        let subscription_task = if era == LifecycleEra::Modern {
+            match self.subscribe_list_changed_peer(&service).await {
+                Ok(task) => Some(task),
+                Err(e) => {
+                    tracing::warn!(server_id = %self.server_id, error = %e, "列表变更订阅失败");
+                    self.hub.push_notification(
+                        "mcp/notice",
+                        serde_json::json!({
+                            "message": i18n::ta(
+                                "connection.subscribe_failed",
+                                &[("error", e.to_string())],
+                            )
+                        }),
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
-        self.wire.push_system(i18n::ta(
-            "connection.connected_detail",
-            &[
-                ("name", handshake.server_name.clone()),
-                ("version", handshake.server_version.clone()),
-                ("protocol", handshake.protocol_version.clone()),
-                (
-                    "generation",
-                    match era {
-                        LifecycleEra::Modern => i18n::t("server.modern"),
-                        LifecycleEra::Legacy => i18n::t("server.legacy"),
-                    },
-                ),
-            ],
-        ));
+        let mut service_opt = Some(service);
+        let mut subscription_opt = subscription_task;
+        let committed = {
+            let _guard = self.transition_lock.lock().await;
+            if self.current_generation() == generation
+                && matches!(*self.state.read().await, ConnectionState::Connecting)
+            {
+                *self.service.lock().await = service_opt.take();
+                if let Some(task) = subscription_opt.take()
+                    && let Some(old) = self.subscription_task.lock().await.replace(task)
+                {
+                    old.abort();
+                }
+                self.start_monitor_locked(generation).await;
+                self.set_state(ConnectionState::Ready {
+                    handshake: handshake.clone(),
+                })
+                .await;
+                *self.last_oauth_challenge.lock().await = None;
+                self.wire.push_system(i18n::ta(
+                    "connection.connected_detail",
+                    &[
+                        ("name", handshake.server_name.clone()),
+                        ("version", handshake.server_version.clone()),
+                        ("protocol", handshake.protocol_version.clone()),
+                        (
+                            "generation",
+                            match era {
+                                LifecycleEra::Modern => i18n::t("server.modern"),
+                                LifecycleEra::Legacy => i18n::t("server.legacy"),
+                            },
+                        ),
+                    ],
+                ));
+                true
+            } else {
+                false
+            }
+        };
+        if !committed {
+            if let Some(task) = subscription_opt.take() {
+                task.abort();
+            }
+            if let Some(service) = service_opt.take() {
+                let _ = tokio::time::timeout(Duration::from_secs(5), service.cancel()).await;
+            }
+            return Err(McpError::Internal {
+                message: i18n::t("connection.connect_superseded"),
+            });
+        }
 
         tracing::info!(
             server_id = %self.server_id,
@@ -457,73 +545,103 @@ impl ConnectionHandle {
             lifecycle = ?era,
             "MCP 连接建立"
         );
-
-        // 现代世代：订阅列表变更（旧世代走上层 ClientHandler 回调）
-        if era == LifecycleEra::Modern
-            && let Err(e) = self.subscribe_list_changed().await
-        {
-            // 订阅失败不影响连接可用性（降级为手动刷新）
-            tracing::warn!(server_id = %self.server_id, error = %e, "列表变更订阅失败");
-            self.hub.push_notification(
-                "mcp/notice",
-                serde_json::json!({
-                    "message": i18n::ta(
-                        "connection.subscribe_failed",
-                        &[("error", e.to_string())],
-                    )
-                }),
-            );
-        }
-
-        self.start_monitor().await;
         Ok(())
     }
 
-    /// 断开连接：取消在途调用 → 中止订阅 → 优雅关停（超时由 rmcp 处理）
+    /// 断开连接：取消在途调用 → 中止订阅/监控 → 优雅关停（超时由 rmcp 处理）
     pub async fn disconnect(&self) {
-        // 1. 取消在途调用（中止本地等待；协议层取消通知尽力而为）
+        let service = {
+            let _guard = self.transition_lock.lock().await;
+            self.generation.fetch_add(1, Ordering::SeqCst);
+            let service = self.cleanup_connection_locked(true).await;
+            if let Some(task) = self.monitor_task.lock().await.take() {
+                task.abort();
+            }
+            *self.last_oauth_challenge.lock().await = None;
+            self.set_state(ConnectionState::Disconnected).await;
+            self.wire.push_system(i18n::t("connection.disconnected"));
+            service
+        };
+        if let Some(service) = service {
+            let _ = tokio::time::timeout(Duration::from_secs(5), service.cancel()).await;
+        }
+    }
+
+    /// 清理连接资源（调用方必须持有 transition_lock）
+    ///
+    /// - `mark_canceled=true`：用户主动断开，在途调用记为 canceled；
+    /// - `mark_canceled=false`：连接失联，abort 但不置 canceled，使其以 transport_closed 结束。
+    async fn cleanup_connection_locked(
+        &self,
+        mark_canceled: bool,
+    ) -> Option<RunningService<RoleClient, AppClientHandler>> {
+        let service = self.service.lock().await.take();
         let entries: Vec<InFlight> = self.inflight.lock().await.drain().map(|(_, e)| e).collect();
         for entry in entries {
-            entry.canceled.store(true, Ordering::SeqCst);
+            if mark_canceled {
+                entry.canceled.store(true, Ordering::SeqCst);
+            }
             if let Some(abort) = entry.abort {
                 abort.abort();
             }
         }
         self.input.connection_closed(&self.server_id);
         self.active_calls.clear();
-
-        // 2. 中止订阅任务
+        *self.capabilities.write().await = None;
         if let Some(task) = self.subscription_task.lock().await.take() {
             task.abort();
         }
-        // 2b. 中止 SSE 传输工作线程
         for task in self.sse_workers.lock().await.drain(..) {
             task.abort();
         }
-        // 3. 中止监控任务
-        if let Some(task) = self.monitor_task.lock().await.take() {
-            task.abort();
-        }
-
-        // 4. 优雅关停服务（cancel 会触发 transport close / 子进程 graceful shutdown）
-        let service = self.service.lock().await.take();
-        if let Some(service) = service {
-            let _ = tokio::time::timeout(Duration::from_secs(5), service.cancel()).await;
-        }
-
-        *self.capabilities.write().await = None;
-        *self.last_oauth_challenge.lock().await = None;
-        self.set_state(ConnectionState::Disconnected).await;
-        self.wire
-            .push_system(i18n::t("connection.disconnected"));
+        service
     }
 
-    /// 服务器进程退出 / 传输关闭监控
-    async fn start_monitor(self: &Arc<Self>) {
+    /// 失败路径/监控共用：原子判定 generation + 状态后置 `Lost` 并清理（幂等，仅一方生效）
+    async fn mark_lost_if_current(&self, generation: u64, reason: String) -> bool {
+        let service = {
+            let _guard = self.transition_lock.lock().await;
+            if self.current_generation() != generation {
+                return false;
+            }
+            let state = self.state.read().await.clone();
+            match state {
+                ConnectionState::Ready { .. } | ConnectionState::Degraded { .. } => {}
+                ConnectionState::Error {
+                    error: McpError::OAuthRequired { .. },
+                } => {
+                    // 保留 OAuthRequired 状态，只回收资源
+                    let service = self.cleanup_connection_locked(false).await;
+                    return service.is_some();
+                }
+                _ => return false,
+            }
+            let service = self.cleanup_connection_locked(false).await;
+            if service.is_none() {
+                return false;
+            }
+            self.set_state(ConnectionState::Lost {
+                reason,
+                can_reconnect: true,
+            })
+            .await;
+            self.wire.push_system(i18n::t("connection.lost"));
+            tracing::warn!(server_id = %self.server_id, "MCP 连接断开（lost）");
+            service
+        };
+        drop(service);
+        true
+    }
+
+    /// 服务器进程退出 / 传输关闭监控（绑定 generation）
+    async fn start_monitor_locked(self: &Arc<Self>, generation: u64) {
         let this = Arc::clone(self);
         let task = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
+                if this.current_generation() != generation {
+                    break;
+                }
                 let closed = {
                     let guard = this.service.lock().await;
                     match guard.as_ref() {
@@ -535,40 +653,8 @@ impl ConnectionHandle {
                     }
                 };
                 if closed {
-                    let already_oauth_required = matches!(
-                        this.state().await,
-                        ConnectionState::Error {
-                            error: McpError::OAuthRequired { .. }
-                        }
-                    );
-                    let mut guard = this.service.lock().await;
-                    if guard.take().is_some() {
-                        let entries: Vec<InFlight> = this
-                            .inflight
-                            .lock()
-                            .await
-                            .drain()
-                            .map(|(_, entry)| entry)
-                            .collect();
-                        for entry in entries {
-                            entry.canceled.store(true, Ordering::SeqCst);
-                            if let Some(abort) = entry.abort {
-                                abort.abort();
-                            }
-                        }
-                        this.input.connection_closed(&this.server_id);
-                        this.active_calls.clear();
-                        *this.capabilities.write().await = None;
-                        if !already_oauth_required {
-                            this.set_state(ConnectionState::Lost {
-                                reason: i18n::t("connection.closed_by_server"),
-                                can_reconnect: true,
-                            })
-                            .await;
-                            this.wire.push_system(i18n::t("connection.lost"));
-                            tracing::warn!(server_id = %this.server_id, "MCP 连接断开（lost）");
-                        }
-                    }
+                    this.mark_lost_if_current(generation, i18n::t("connection.closed_by_server"))
+                        .await;
                     break;
                 }
             }
@@ -578,9 +664,12 @@ impl ConnectionHandle {
         }
     }
 
-    /// 现代世代：订阅列表变更（tools / prompts / resources）
-    pub async fn subscribe_list_changed(&self) -> Result<(), McpError> {
-        let peer = self.peer().await?;
+    /// 现代世代：订阅列表变更（使用传入的 service，不依赖 self.service，可在 Ready 可见前执行）
+    async fn subscribe_list_changed_peer(
+        &self,
+        service: &RunningService<RoleClient, AppClientHandler>,
+    ) -> Result<tokio::task::JoinHandle<()>, McpError> {
+        let peer = service.peer().clone();
         let server_caps = peer.peer_info().map(|info| info.capabilities.clone());
         let unknown_caps = server_caps.as_ref().is_none_or(|caps| {
             caps.tools.is_none() && caps.resources.is_none() && caps.prompts.is_none()
@@ -613,10 +702,7 @@ impl ConnectionHandle {
             peer.listen(filter)
                 .await
                 .map_err(|e| McpError::HandshakeFailed {
-                    message: i18n::ta(
-                        "connection.subscribe_failed",
-                        &[("error", e.to_string())],
-                    ),
+                    message: i18n::ta("connection.subscribe_failed", &[("error", e.to_string())]),
                 })?;
         let hub = Arc::clone(&self.hub);
         let task = tokio::spawn(async move {
@@ -630,10 +716,7 @@ impl ConnectionHandle {
                 hub.push_notification(&method, value);
             }
         });
-        if let Some(old) = self.subscription_task.lock().await.replace(task) {
-            old.abort();
-        }
-        Ok(())
+        Ok(task)
     }
 
     async fn peer(&self) -> Result<rmcp::service::Peer<RoleClient>, McpError> {
@@ -657,11 +740,10 @@ impl ConnectionHandle {
                 Ok(snapshot)
             }
             Err(e) => {
-                self.wire
-                    .push_system(i18n::ta(
-                "connection.capability_failed",
-                &[("error", e.message())],
-            ));
+                self.wire.push_system(i18n::ta(
+                    "connection.capability_failed",
+                    &[("error", e.message())],
+                ));
                 // 失败回退上次快照并标注过期
                 let mut guard = self.capabilities.write().await;
                 if let Some(previous) = guard.as_mut() {
@@ -679,6 +761,7 @@ impl ConnectionHandle {
     /// `resources/templates/list`。这些方法返回 `-32601` 时应降级为空列表并给出
     /// 警告，而不是让整个能力枚举失败。
     async fn fetch_capabilities(&self) -> Result<CapabilitySnapshot, McpError> {
+        let generation = self.current_generation();
         let peer = self.peer().await?;
         let base_url = self.http_url.lock().await.clone();
         let server_caps = peer.peer_info().map(|info| info.capabilities.clone());
@@ -711,7 +794,9 @@ impl ConnectionHandle {
             let result =
                 tokio::time::timeout(remaining_timeout(deadline), peer.list_all_tools()).await;
             if let Ok(Err(error)) = &result {
-                self.maybe_mark_oauth_required(error).await;
+                self.maybe_mark_oauth_required(generation, error).await;
+                self.maybe_mark_lost_after_service_error(generation, error)
+                    .await;
             }
             let (items, warning) = handle_list_result(
                 "tools/list",
@@ -735,7 +820,9 @@ impl ConnectionHandle {
             let result =
                 tokio::time::timeout(remaining_timeout(deadline), peer.list_all_resources()).await;
             if let Ok(Err(error)) = &result {
-                self.maybe_mark_oauth_required(error).await;
+                self.maybe_mark_oauth_required(generation, error).await;
+                self.maybe_mark_lost_after_service_error(generation, error)
+                    .await;
             }
             let (resources, warning) = handle_list_result(
                 "resources/list",
@@ -753,7 +840,9 @@ impl ConnectionHandle {
             )
             .await;
             if let Ok(Err(error)) = &result {
-                self.maybe_mark_oauth_required(error).await;
+                self.maybe_mark_oauth_required(generation, error).await;
+                self.maybe_mark_lost_after_service_error(generation, error)
+                    .await;
             }
             let (templates, warning) = handle_list_result(
                 "resources/templates/list",
@@ -775,7 +864,9 @@ impl ConnectionHandle {
             let result =
                 tokio::time::timeout(remaining_timeout(deadline), peer.list_all_prompts()).await;
             if let Ok(Err(error)) = &result {
-                self.maybe_mark_oauth_required(error).await;
+                self.maybe_mark_oauth_required(generation, error).await;
+                self.maybe_mark_lost_after_service_error(generation, error)
+                    .await;
             }
             let (items, warning) = handle_list_result(
                 "prompts/list",
@@ -821,6 +912,7 @@ impl ConnectionHandle {
 
     /// 健康探测：现代世代用幂等枚举探测，旧世代发送 ping 请求
     pub async fn probe(&self) -> Result<ProbeResult, McpError> {
+        let generation = self.current_generation();
         let peer = self.peer().await?;
         let era = match self.state().await {
             ConnectionState::Ready { handshake } => handshake.lifecycle,
@@ -839,43 +931,36 @@ impl ConnectionHandle {
                             if caps.tools.is_some()
                                 || (caps.resources.is_none() && caps.prompts.is_none()) =>
                         {
-                            peer.list_all_tools()
-                                .await
-                                .map(|tools| {
-                                    i18n::ta(
-                                        "connection.available_tools",
-                                        &[("count", tools.len().to_string())],
-                                    )
-                                })
-                        }
-                        Some(caps) if caps.resources.is_some() => peer
-                            .list_all_resources()
-                            .await
-                            .map(|items| {
-                                i18n::ta(
-                                    "connection.available_resources",
-                                    &[("count", items.len().to_string())],
-                                )
-                            }),
-                        Some(caps) if caps.prompts.is_some() => peer
-                            .list_all_prompts()
-                            .await
-                            .map(|items| {
-                                i18n::ta(
-                                    "connection.available_prompts",
-                                    &[("count", items.len().to_string())],
-                                )
-                            }),
-                        Some(_) => Ok(i18n::t("connection.available_none")),
-                        None => peer
-                            .list_all_tools()
-                            .await
-                            .map(|tools| {
+                            peer.list_all_tools().await.map(|tools| {
                                 i18n::ta(
                                     "connection.available_tools",
                                     &[("count", tools.len().to_string())],
                                 )
-                            }),
+                            })
+                        }
+                        Some(caps) if caps.resources.is_some() => {
+                            peer.list_all_resources().await.map(|items| {
+                                i18n::ta(
+                                    "connection.available_resources",
+                                    &[("count", items.len().to_string())],
+                                )
+                            })
+                        }
+                        Some(caps) if caps.prompts.is_some() => {
+                            peer.list_all_prompts().await.map(|items| {
+                                i18n::ta(
+                                    "connection.available_prompts",
+                                    &[("count", items.len().to_string())],
+                                )
+                            })
+                        }
+                        Some(_) => Ok(i18n::t("connection.available_none")),
+                        None => peer.list_all_tools().await.map(|tools| {
+                            i18n::ta(
+                                "connection.available_tools",
+                                &[("count", tools.len().to_string())],
+                            )
+                        }),
                     }
                 })
                 .await
@@ -898,21 +983,24 @@ impl ConnectionHandle {
                 detail,
             }),
             Ok(Err(e)) => {
-                self.maybe_mark_oauth_required(&e).await;
+                self.maybe_mark_oauth_required(generation, &e).await;
+                self.maybe_mark_lost_after_service_error(generation, &e)
+                    .await;
                 Ok(ProbeResult {
                     ok: false,
                     rtt_ms: started.elapsed().as_millis() as u64,
-                    detail: i18n::ta(
-                        "connection.probe_failed",
-                        &[("error", e.to_string())],
-                    ),
+                    detail: i18n::ta("connection.probe_failed", &[("error", e.to_string())]),
                 })
             }
-            Err(_) => Ok(ProbeResult {
-                ok: false,
-                rtt_ms: started.elapsed().as_millis() as u64,
-                detail: i18n::t("connection.probe_timeout"),
-            }),
+            Err(_) => {
+                self.mark_lost_if_current(generation, i18n::t("connection.probe_timeout"))
+                    .await;
+                Ok(ProbeResult {
+                    ok: false,
+                    rtt_ms: started.elapsed().as_millis() as u64,
+                    detail: i18n::t("connection.probe_timeout"),
+                })
+            }
         }
     }
 
@@ -1054,7 +1142,9 @@ impl ConnectionHandle {
             method.clone(),
             target.clone(),
         ));
-        let _active_guard = self.active_calls.insert(call_id.clone(), Arc::clone(&active));
+        let _active_guard = self
+            .active_calls
+            .insert(call_id.clone(), Arc::clone(&active));
         let _input_guard = CallInputGuard::new(Arc::clone(&input), call_id.clone());
         let mut options = options;
         options.call_id = Some(call_id.clone());
@@ -1118,6 +1208,7 @@ impl ConnectionHandle {
         request: ClientRequest,
         call_id: &str,
         timeout_secs: u64,
+        generation: u64,
     ) -> RoundOutcome {
         let options = PeerRequestOptions::with_timeout(Duration::from_secs(timeout_secs))
             .with_meta(RequestMetaObject::with_progress_token(ProgressToken(
@@ -1126,7 +1217,9 @@ impl ConnectionHandle {
         let handle = match peer.send_cancellable_request(request, options).await {
             Ok(handle) => handle,
             Err(error) => {
-                self.maybe_mark_oauth_required(&error).await;
+                self.maybe_mark_oauth_required(generation, &error).await;
+                self.maybe_mark_lost_after_service_error(generation, &error)
+                    .await;
                 let base_url = self.http_url.lock().await.clone();
                 return RoundOutcome::Error {
                     error: CallError::from_service_error(
@@ -1163,7 +1256,9 @@ impl ConnectionHandle {
                 rpc_id: Some(rpc_id),
             },
             Ok(Err(error)) => {
-                self.maybe_mark_oauth_required(&error).await;
+                self.maybe_mark_oauth_required(generation, &error).await;
+                self.maybe_mark_lost_after_service_error(generation, &error)
+                    .await;
                 let base_url = self.http_url.lock().await.clone();
                 RoundOutcome::Error {
                     error: CallError::from_service_error(
@@ -1183,7 +1278,7 @@ impl ConnectionHandle {
                 } else {
                     RoundOutcome::Error {
                         error: CallError::TransportClosed {
-                            reason: i18n::t("connection.request_canceled"),
+                            reason: i18n::t("connection.closed_by_server"),
                         },
                         rpc_id: Some(rpc_id),
                     }
@@ -1202,6 +1297,7 @@ impl ConnectionHandle {
         input: Arc<dyn InputHandler>,
     ) -> (CallRecord, Vec<RoundTrace>) {
         let started = Instant::now();
+        let generation = self.current_generation();
         let call_id = options
             .call_id
             .clone()
@@ -1256,7 +1352,7 @@ impl ConnectionHandle {
             }
             let request = spec.build(input_responses.clone(), request_state.clone());
             let outcome = self
-                .send_once(&peer, request, &call_id, timeout_secs)
+                .send_once(&peer, request, &call_id, timeout_secs, generation)
                 .await;
             match outcome {
                 RoundOutcome::Response { result, rpc_id } => match *result {
@@ -1265,13 +1361,9 @@ impl ConnectionHandle {
                         if !input.interactive() {
                             traces.push(RoundTrace {
                                 rpc_id,
-                                input_requests: result
-                                    .input_requests
-                                    .as_ref()
-                                    .map(|requests| {
-                                        serde_json::to_value(requests)
-                                            .unwrap_or(Value::Null)
-                                    }),
+                                input_requests: result.input_requests.as_ref().map(|requests| {
+                                    serde_json::to_value(requests).unwrap_or(Value::Null)
+                                }),
                                 input_responses: None,
                             });
                             let record = self
@@ -1290,9 +1382,10 @@ impl ConnectionHandle {
                             .input_requests
                             .as_ref()
                             .is_some_and(|requests| !requests.is_empty());
-                        let input_requests_value = result.input_requests.as_ref().map(|requests| {
-                            serde_json::to_value(requests).unwrap_or(Value::Null)
-                        });
+                        let input_requests_value = result
+                            .input_requests
+                            .as_ref()
+                            .map(|requests| serde_json::to_value(requests).unwrap_or(Value::Null));
                         traces.push(RoundTrace {
                             rpc_id,
                             input_requests: input_requests_value,
@@ -1308,9 +1401,7 @@ impl ConnectionHandle {
                                         started,
                                         Some(protocol_version),
                                         CallError::InputInvalid {
-                                            message: i18n::t(
-                                                "connection.input_required_missing",
-                                            ),
+                                            message: i18n::t("connection.input_required_missing"),
                                         },
                                     )
                                     .await;
@@ -1578,7 +1669,9 @@ impl ConnectionHandle {
                 )
                 .await
             }
-            InputError::NoPending | InputError::InvalidAnswer { .. } | InputError::Invalid { .. } => {
+            InputError::NoPending
+            | InputError::InvalidAnswer { .. }
+            | InputError::Invalid { .. } => {
                 let message = error.to_string();
                 self.record_with_error(
                     method,
@@ -1593,25 +1686,38 @@ impl ConnectionHandle {
         }
     }
 
-    /// 401/refresh 失效：置连接状态、清能力快照，并通知 OAuth 服务清 cache
-    async fn mark_oauth_required(&self, challenge: OAuthChallenge) {
-        *self.last_oauth_challenge.lock().await = Some(challenge.clone());
-        *self.capabilities.write().await = None;
-        self.set_state(ConnectionState::Error {
-            error: McpError::OAuthRequired {
-                detail: Some(challenge.raw),
-                resource_metadata_url: challenge.resource_metadata_url,
-                required_scope: challenge.required_scope,
-            },
-        })
-        .await;
-        if let Some(sink) = self.auth_state.read().await.clone() {
+    /// 401/refresh 失效：置连接状态、清能力快照，并通知 OAuth 服务清 cache（绑定代际）
+    async fn mark_oauth_required(&self, generation: u64, challenge: OAuthChallenge) {
+        let sink = {
+            let _guard = self.transition_lock.lock().await;
+            if self.current_generation() != generation {
+                return;
+            }
+            if !matches!(
+                *self.state.read().await,
+                ConnectionState::Ready { .. } | ConnectionState::Degraded { .. }
+            ) {
+                return;
+            }
+            *self.last_oauth_challenge.lock().await = Some(challenge.clone());
+            *self.capabilities.write().await = None;
+            self.set_state(ConnectionState::Error {
+                error: McpError::OAuthRequired {
+                    detail: Some(challenge.raw),
+                    resource_metadata_url: challenge.resource_metadata_url,
+                    required_scope: challenge.required_scope,
+                },
+            })
+            .await;
+            self.auth_state.read().await.clone()
+        };
+        if let Some(sink) = sink {
             sink.on_auth_required(&self.server_id).await;
         }
     }
 
     /// 调用/probe/能力枚举失败时检查认证失败类型
-    async fn maybe_mark_oauth_required(&self, error: &ServiceError) {
+    async fn maybe_mark_oauth_required(&self, generation: u64, error: &ServiceError) {
         if !self.oauth_enabled() {
             return;
         }
@@ -1624,21 +1730,59 @@ impl ConnectionHandle {
         };
         match failure {
             Some(AuthFailure::Unauthorized(challenge)) => {
-                self.mark_oauth_required(challenge).await;
+                self.mark_oauth_required(generation, challenge).await;
             }
             Some(AuthFailure::InsufficientScope(challenge)) => {
                 // 403 是调用级权限不足：保留连接，只记录挑战供“补充授权”
-                *self.last_oauth_challenge.lock().await = Some(challenge);
+                let _guard = self.transition_lock.lock().await;
+                if self.current_generation() == generation
+                    && matches!(
+                        *self.state.read().await,
+                        ConnectionState::Ready { .. } | ConnectionState::Degraded { .. }
+                    )
+                {
+                    *self.last_oauth_challenge.lock().await = Some(challenge);
+                }
             }
             Some(AuthFailure::Forbidden { .. } | AuthFailure::Transient(_)) | None => {}
         }
+    }
+
+    /// 传输层发送失败/传输关闭时判断是否置 Lost（OAuth 认证失败/4xx/协议错误不置）
+    async fn maybe_mark_lost_after_service_error(
+        &self,
+        generation: u64,
+        error: &ServiceError,
+    ) -> bool {
+        let reason = match error {
+            ServiceError::TransportClosed => i18n::t("connection.closed_by_server"),
+            ServiceError::TransportSend(transport_error) => {
+                let base = self.http_url.lock().await.clone();
+                match classify_transport_send(transport_error, self.oauth_enabled(), base.as_ref())
+                {
+                    TransportFailure::Network => describe_transport_send_error(transport_error),
+                    TransportFailure::HttpServer { status } => i18n::ta(
+                        "connection.http_status_error",
+                        &[("status", status.to_string())],
+                    ),
+                    TransportFailure::AuthHandled
+                    | TransportFailure::HttpClient { .. }
+                    | TransportFailure::AuthHttp { .. }
+                    | TransportFailure::Protocol { .. } => return false,
+                }
+            }
+            _ => return false,
+        };
+        self.mark_lost_if_current(generation, reason).await
     }
 
     /// 取消在途调用：中止本地等待 + 取消待输入 + 发送 `notifications/cancelled`（尽力而为）
     pub async fn cancel_call(&self, call_id: &str) -> bool {
         let entry = self.inflight.lock().await.remove(call_id);
         let Some(entry) = entry else { return false };
-        entry.canceled.store(true, std::sync::atomic::Ordering::SeqCst);
+        entry
+            .canceled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(abort) = entry.abort {
             abort.abort();
         }
@@ -1653,9 +1797,9 @@ impl ConnectionHandle {
                 .notify_cancelled(rmcp::model::CancelledNotificationParam::new(
                     entry.rpc_id,
                     Some(i18n::ta(
-                    "connection.user_canceled",
-                    &[("call_id", call_id.to_string())],
-                )),
+                        "connection.user_canceled",
+                        &[("call_id", call_id.to_string())],
+                    )),
                 ))
                 .await;
         }
@@ -1769,7 +1913,6 @@ impl ConnectionHandle {
         }
     }
 }
-
 
 fn serialized_rounds_len(rounds: &CallRounds) -> usize {
     serde_json::to_vec(rounds)
@@ -1919,7 +2062,10 @@ fn handle_list_result<T>(
             }),
             AuthFailure::Forbidden { .. } => Ok((
                 Vec::new(),
-                Some(i18n::ta("connection.skipped_403", &[("label", label.to_string())])),
+                Some(i18n::ta(
+                    "connection.skipped_403",
+                    &[("label", label.to_string())],
+                )),
             )),
             AuthFailure::Transient(message) if !fatal => Ok((
                 Vec::new(),
@@ -1929,10 +2075,7 @@ fn handle_list_result<T>(
                 )),
             )),
             AuthFailure::Transient(message) => Err(McpError::TransportFailed {
-                message: i18n::ta(
-                    "connection.auth_transient",
-                    &[("message", message)],
-                ),
+                message: i18n::ta("connection.auth_transient", &[("message", message)]),
             }),
         };
     }
@@ -2054,9 +2197,7 @@ fn map_initialize_error(
                     &[("message", message.to_string())],
                 ),
             },
-            AuthError::InsufficientScope {
-                required_scope, ..
-            } => McpError::OAuthRequired {
+            AuthError::InsufficientScope { required_scope, .. } => McpError::OAuthRequired {
                 detail: Some(format!(
                     "Bearer error=\"insufficient_scope\", scope=\"{required_scope}\""
                 )),
@@ -2190,22 +2331,22 @@ fn classify_auth_failure(
     while let Some(current) = source {
         if let Some(auth) = current.downcast_ref::<AuthError>() {
             return match auth {
-                AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_) => Some(
-                    AuthFailure::Unauthorized(OAuthChallenge::from_header(
+                AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_) => {
+                    Some(AuthFailure::Unauthorized(OAuthChallenge::from_header(
                         &strip_type_parameters(&auth.to_string()),
                         base_url,
-                    )),
-                ),
-                AuthError::InsufficientScope {
-                    required_scope, ..
-                } => Some(AuthFailure::InsufficientScope(OAuthChallenge {
-                    raw: format!(
-                        "Bearer error=\"insufficient_scope\", scope=\"{required_scope}\""
-                    ),
-                    error: Some("insufficient_scope".to_string()),
-                    required_scope: Some(required_scope.clone()),
-                    resource_metadata_url: None,
-                })),
+                    )))
+                }
+                AuthError::InsufficientScope { required_scope, .. } => {
+                    Some(AuthFailure::InsufficientScope(OAuthChallenge {
+                        raw: format!(
+                            "Bearer error=\"insufficient_scope\", scope=\"{required_scope}\""
+                        ),
+                        error: Some("insufficient_scope".to_string()),
+                        required_scope: Some(required_scope.clone()),
+                        resource_metadata_url: None,
+                    }))
+                }
                 AuthError::TokenRefreshFailed(message) => {
                     Some(AuthFailure::Transient(message.clone()))
                 }
@@ -2226,8 +2367,7 @@ fn classify_auth_failure(
         if let Some(scope) = current
             .downcast_ref::<rmcp::transport::streamable_http_client::InsufficientScopeError>()
         {
-            let challenge =
-                OAuthChallenge::from_header(&scope.www_authenticate_header, base_url);
+            let challenge = OAuthChallenge::from_header(&scope.www_authenticate_header, base_url);
             return if challenge.is_insufficient_scope() {
                 Some(AuthFailure::InsufficientScope(challenge))
             } else {
@@ -2249,6 +2389,124 @@ fn classify_auth_failure(
         source = current.source();
     }
     None
+}
+
+/// 传输层发送错误分类（供失联判定与 CallError 映射共用）
+pub(crate) enum TransportFailure {
+    /// OAuth 模式下已由认证分类器接管，不置 Lost
+    AuthHandled,
+    /// 网络级失败（连接被拒/重置/超时/传输关闭等）：置 Lost
+    Network,
+    /// 服务器返回 4xx（非认证）：不置 Lost，映射 HttpStatus
+    HttpClient { status: u16, detail: String },
+    /// 服务器返回 5xx（非 JSON-RPC 错误体）：置 Lost，映射 TransportClosed
+    HttpServer { status: u16 },
+    /// 非 OAuth 的 401/403 认证挑战：不置 Lost，映射 HttpStatus
+    AuthHttp { status: u16, detail: String },
+    /// 协议/内容类型等非网络错误：不置 Lost，映射 ProtocolError
+    Protocol { detail: String },
+}
+
+/// 显式分类 rmcp 传输错误包装（见 v0.8.9 03-技术方案 1.2）
+pub(crate) fn classify_transport_send(
+    error: &rmcp::transport::DynamicTransportError,
+    oauth_enabled: bool,
+    base_url: Option<&Url>,
+) -> TransportFailure {
+    if oauth_enabled && classify_auth_failure(error.error.as_ref(), true, base_url).is_some() {
+        return TransportFailure::AuthHandled;
+    }
+    if let Some(inner) = error
+        .error
+        .downcast_ref::<StreamableHttpError<reqwest::Error>>()
+    {
+        return match inner {
+            StreamableHttpError::Client(reqwest_error) => {
+                if let Some(status) = reqwest_error.status()
+                    && status.is_client_error()
+                {
+                    TransportFailure::HttpClient {
+                        status: status.as_u16(),
+                        detail: strip_type_parameters(&reqwest_error.to_string()),
+                    }
+                } else {
+                    TransportFailure::Network
+                }
+            }
+            StreamableHttpError::AuthRequired(err) => {
+                if oauth_enabled {
+                    TransportFailure::AuthHandled
+                } else {
+                    TransportFailure::AuthHttp {
+                        status: 401,
+                        detail: err.www_authenticate_header.clone(),
+                    }
+                }
+            }
+            StreamableHttpError::InsufficientScope(err) => {
+                if oauth_enabled {
+                    TransportFailure::AuthHandled
+                } else {
+                    TransportFailure::AuthHttp {
+                        status: 403,
+                        detail: err.www_authenticate_header.clone(),
+                    }
+                }
+            }
+            StreamableHttpError::Auth(auth_error) => {
+                if oauth_enabled {
+                    TransportFailure::AuthHandled
+                } else {
+                    TransportFailure::Protocol {
+                        detail: strip_type_parameters(&auth_error.to_string()),
+                    }
+                }
+            }
+            StreamableHttpError::UnexpectedServerResponse(preview) => {
+                match parse_http_status_preview(preview) {
+                    Some((status, _)) if status >= 500 => TransportFailure::HttpServer { status },
+                    Some((status, detail)) if status >= 400 => {
+                        TransportFailure::HttpClient { status, detail }
+                    }
+                    _ => TransportFailure::Protocol {
+                        detail: strip_type_parameters(preview),
+                    },
+                }
+            }
+            StreamableHttpError::SessionRecoveryTimeout
+            | StreamableHttpError::ControlRequestTimeout => TransportFailure::Network,
+            other => TransportFailure::Protocol {
+                detail: strip_type_parameters(&other.to_string()),
+            },
+        };
+    }
+    let text = strip_type_parameters(&error.to_string());
+    if extract_send_error_url(&text).is_some() {
+        TransportFailure::Network
+    } else {
+        TransportFailure::Protocol { detail: text }
+    }
+}
+
+/// 解析 rmcp `UnexpectedServerResponse("HTTP <status>: ...")` 预览文本
+pub(crate) fn parse_http_status_preview(text: &str) -> Option<(u16, String)> {
+    let rest = text.strip_prefix("HTTP ")?;
+    let status_text: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if status_text.len() != 3 {
+        return None;
+    }
+    let status: u16 = status_text.parse().ok()?;
+    Some((status, text.to_string()))
+}
+
+/// 传输失败原因的本地化可读文本（不含 SDK 泛型噪音）
+pub(crate) fn describe_transport_send_error(
+    error: &rmcp::transport::DynamicTransportError,
+) -> String {
+    match map_transport_error(error, "send request") {
+        McpError::TransportFailed { message } => message,
+        other => other.message(),
+    }
 }
 
 /// 传输层发送错误 → 中文定向提示（v0.1.2）
@@ -2344,6 +2602,7 @@ fn translate_transport_stage(context: &str) -> String {
         "send discover request" => i18n::t("connection.stage_discover"),
         "send initialize request" => i18n::t("connection.stage_initialize"),
         "send initialized notification" => i18n::t("connection.stage_initialized"),
+        "send request" => i18n::t("connection.stage_send"),
         _ => i18n::t("connection.stage_connect"),
     }
 }
@@ -2499,11 +2758,10 @@ mod tests {
                 if challenge.required_scope.as_deref() == Some("write")
         ));
 
-        let plain =
-            rmcp::transport::streamable_http_client::InsufficientScopeError::new(
-                "Bearer realm=\"mcp\"".to_string(),
-                None,
-            );
+        let plain = rmcp::transport::streamable_http_client::InsufficientScopeError::new(
+            "Bearer realm=\"mcp\"".to_string(),
+            None,
+        );
         assert!(matches!(
             classify_auth_failure(&plain, true, None),
             Some(AuthFailure::Forbidden { status: 403, .. })
@@ -2610,5 +2868,113 @@ mod tests {
             .map(|properties| properties.keys().cloned().collect())
             .unwrap_or_default();
         assert_eq!(keys, vec!["zeta", "alpha", "middle"]);
+    }
+}
+
+#[cfg(test)]
+mod v089_tests {
+    use super::*;
+    use std::any::TypeId;
+
+    fn ready_state() -> ConnectionState {
+        ConnectionState::Ready {
+            handshake: Handshake {
+                server_name: "mock".to_string(),
+                server_version: "1".to_string(),
+                protocol_version: "2026-07-28".to_string(),
+                lifecycle: LifecycleEra::Modern,
+                capabilities: Value::Null,
+                instructions: None,
+            },
+        }
+    }
+
+    #[test]
+    fn parse_http_status_preview_extracts_status_and_detail() {
+        let parsed = parse_http_status_preview("HTTP 503 Service Unavailable: down");
+        assert!(matches!(parsed, Some((503, _))));
+        assert!(parse_http_status_preview("HTTP 400: bad").is_some());
+        assert!(parse_http_status_preview("expect json, got").is_none());
+        assert!(parse_http_status_preview("HTTP nope").is_none());
+    }
+
+    #[test]
+    fn classify_transport_send_text_fallback() {
+        let network = rmcp::transport::DynamicTransportError::from_parts(
+            "test",
+            TypeId::of::<()>(),
+            Box::new(std::io::Error::other(
+                "error sending request for url (http://127.0.0.1:1/mcp)",
+            )),
+        );
+        assert!(matches!(
+            classify_transport_send(&network, false, None),
+            TransportFailure::Network
+        ));
+
+        let protocol = rmcp::transport::DynamicTransportError::from_parts(
+            "test",
+            TypeId::of::<()>(),
+            Box::new(std::io::Error::other("unexpected content type")),
+        );
+        assert!(matches!(
+            classify_transport_send(&protocol, false, None),
+            TransportFailure::Protocol { .. }
+        ));
+    }
+
+    #[test]
+    fn describe_transport_send_error_has_no_sdk_generics() {
+        let network = rmcp::transport::DynamicTransportError::from_parts(
+            "test",
+            TypeId::of::<()>(),
+            Box::new(std::io::Error::other(
+                "error sending request for url (http://127.0.0.1:1/mcp)",
+            )),
+        );
+        let message = describe_transport_send_error(&network);
+        assert!(!message.is_empty());
+        assert!(!message.contains("reqwest::"));
+        assert!(!message.contains('<'));
+    }
+
+    #[tokio::test]
+    async fn mark_lost_requires_current_generation_and_callable_state() {
+        let h = ConnectionHandle::new(
+            "s",
+            "s",
+            None,
+            TransportKind::Stdio,
+            RuntimeSettings::default(),
+        );
+        h.generation.store(5, Ordering::SeqCst);
+        *h.state.write().await = ready_state();
+        assert!(!h.mark_lost_if_current(4, "stale".to_string()).await);
+        assert!(matches!(
+            *h.state.read().await,
+            ConnectionState::Ready { .. }
+        ));
+
+        *h.state.write().await = ConnectionState::Disconnected;
+        assert!(!h.mark_lost_if_current(5, "disconnect".to_string()).await);
+        assert!(matches!(
+            *h.state.read().await,
+            ConnectionState::Disconnected
+        ));
+
+        *h.state.write().await = ConnectionState::Error {
+            error: McpError::OAuthRequired {
+                detail: None,
+                resource_metadata_url: None,
+                required_scope: None,
+            },
+        };
+        assert!(!h.mark_lost_if_current(5, "oauth".to_string()).await);
+        assert!(matches!(
+            *h.state.read().await,
+            ConnectionState::Error {
+                error: McpError::OAuthRequired { .. }
+            }
+        ));
     }
 }

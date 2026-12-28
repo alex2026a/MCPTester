@@ -1,6 +1,6 @@
 //! 全局 locale 切换放在独立集成测试进程，避免与单元测试并发污染。
 
-use mcptester_lib::i18n::{current, set_locale, t, Locale};
+use mcptester_lib::i18n::{Locale, current, set_locale, t};
 
 #[test]
 fn set_locale_affects_current_locale_and_translate() {

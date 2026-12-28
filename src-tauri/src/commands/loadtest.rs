@@ -1,5 +1,6 @@
 //! v0.7.0 压测命令：预览、启动、取消、历史、导出。
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -99,10 +100,12 @@ pub async fn start_load_test(
     }
     if prepared.production
         && !confirm_production
-        && prepared
-            .preview
-            .iter()
-            .any(|item| matches!(item.effective_risk, crate::testing::models::TestRisk::Write | crate::testing::models::TestRisk::Unknown))
+        && prepared.preview.iter().any(|item| {
+            matches!(
+                item.effective_risk,
+                crate::testing::models::TestRisk::Write | crate::testing::models::TestRisk::Unknown
+            )
+        })
     {
         return Err(i18n::t("loadtest.production_confirm_required"));
     }
@@ -156,20 +159,18 @@ pub async fn start_load_test(
     {
         let mut guard = state.load_run.lock().await;
         if guard.is_some() {
-            let _ = state
-                .db
-                .with_write_blocking(|conn| {
-                    load_repo::finish_run(
-                        conn,
-                        &run_id,
-                        LoadRunStatus::Failed,
-                        Some("already_running"),
-                        &LoadSummary::default(),
-                        &[],
-                        &[],
-                        Utc::now(),
-                    )
-                });
+            let _ = state.db.with_write_blocking(|conn| {
+                load_repo::finish_run(
+                    conn,
+                    &run_id,
+                    LoadRunStatus::Failed,
+                    Some("already_running"),
+                    &LoadSummary::default(),
+                    &[],
+                    &[],
+                    Utc::now(),
+                )
+            });
             slot.release();
             return Err(i18n::t("loadtest.already_running"));
         }
@@ -270,7 +271,9 @@ pub async fn cancel_load_test(state: State<'_, AppState>, run_id: String) -> Res
 }
 
 #[tauri::command]
-pub async fn get_active_load_test(state: State<'_, AppState>) -> Result<Option<ActiveLoadRun>, String> {
+pub async fn get_active_load_test(
+    state: State<'_, AppState>,
+) -> Result<Option<ActiveLoadRun>, String> {
     let control = {
         let guard = state.load_run.lock().await;
         guard.as_ref().cloned()
@@ -339,7 +342,10 @@ pub async fn export_load_run(
     let json = load_repo::export_json(&run).map_err(|e| e.to_string())?;
     let target = match path {
         Some(path) => std::path::PathBuf::from(path),
-        None => state.data_dir.join("load-reports").join(format!("load-{run_id}.json")),
+        None => state
+            .data_dir
+            .join("load-reports")
+            .join(format!("load-{run_id}.json")),
     };
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -388,38 +394,57 @@ async fn prepare_load(
     validate_profile(
         profile,
         &config.transport,
-        config.http.as_ref().is_some_and(|http| http.oauth.is_some()),
+        config
+            .http
+            .as_ref()
+            .is_some_and(|http| http.oauth.is_some()),
         i18n::current(),
     )?;
 
     let mut operations = Vec::new();
     let mut preview = Vec::new();
-    for operation in &profile.operations {
+    let scenario_mode = !profile.scenarios.is_empty();
+    let mut case_ids = Vec::new();
+    let mut weight_by_case = HashMap::new();
+    if scenario_mode {
+        let mut seen = HashSet::new();
+        for scenario in &profile.scenarios {
+            for case_id in &scenario.steps {
+                if seen.insert(case_id.clone()) {
+                    case_ids.push(case_id.clone());
+                }
+            }
+        }
+    } else {
+        for operation in &profile.operations {
+            case_ids.push(operation.case_id.clone());
+            weight_by_case.insert(operation.case_id.clone(), operation.weight);
+        }
+    }
+    for case_id in case_ids {
         let case = state
             .db
-            .with_read_blocking(|conn| test_repo::get_case(conn, &operation.case_id))
+            .with_read_blocking(|conn| test_repo::get_case(conn, &case_id))
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| {
-                i18n::ta("loadtest.case_missing", &[("id", operation.case_id.clone())])
-            })?;
+            .ok_or_else(|| i18n::ta("loadtest.case_missing", &[("id", case_id.clone())]))?;
         if case.suite_id != suite.id {
             return Err(i18n::ta(
                 "loadtest.case_suite_mismatch",
-                &[("id", operation.case_id.clone())],
+                &[("id", case_id.clone())],
             ));
         }
         if !case.enabled {
-            return Err(i18n::ta("loadtest.case_disabled", &[("name", case.name.clone())]));
+            return Err(i18n::ta(
+                "loadtest.case_disabled",
+                &[("name", case.name.clone())],
+            ));
         }
         let risk = effective_risk(&case, &capabilities, i18n::current());
-        let mut snapshot = snapshot_operation(&case, operation.weight);
+        let weight = weight_by_case.get(&case_id).copied().unwrap_or(1);
+        let mut snapshot = snapshot_operation(&case, weight);
         snapshot.risk = risk.clone();
-        let mut preview_item = preview_operation(
-            &snapshot,
-            risk,
-            profile.allow_write,
-            profile.allow_unknown,
-        );
+        let mut preview_item =
+            preview_operation(&snapshot, risk, profile.allow_write, profile.allow_unknown);
         if !target_exists(&case, &capabilities) {
             preview_item.allowed = false;
             preview_item.reason = Some("target_missing".to_string());
@@ -459,9 +484,7 @@ fn reason_text(reason: Option<&str>) -> String {
     match reason {
         Some("write_not_allowed") => i18n::t("loadtest.reason.write_not_allowed"),
         Some("unknown_not_allowed") => i18n::t("loadtest.reason.unknown_not_allowed"),
-        Some("destructive_not_allowed") => {
-            i18n::t("loadtest.reason.destructive_not_allowed")
-        }
+        Some("destructive_not_allowed") => i18n::t("loadtest.reason.destructive_not_allowed"),
         Some("target_missing") => i18n::t("loadtest.reason.target_missing"),
         Some(other) => other.to_string(),
         None => i18n::t("loadtest.reason.unknown"),

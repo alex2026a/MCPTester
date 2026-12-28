@@ -7,8 +7,8 @@ pub mod capability_export;
 pub mod events;
 pub mod history;
 pub mod import_export;
-pub mod interface_usage;
 pub mod input;
+pub mod interface_usage;
 pub mod loadtest;
 pub mod oauth;
 pub mod server;
@@ -79,9 +79,7 @@ pub struct RunSlotGuard {
 
 impl RunSlotGuard {
     pub fn reserve(slot: Arc<Mutex<Option<RunSlot>>>, kind: RunKind) -> Result<Self, String> {
-        let mut guard = slot
-            .lock()
-            .map_err(|_| i18n::t("run_slot.lock_failed"))?;
+        let mut guard = slot.lock().map_err(|_| i18n::t("run_slot.lock_failed"))?;
         if let Some(existing) = guard.as_ref() {
             return Err(i18n::ta(
                 "run_slot.busy",
@@ -98,10 +96,7 @@ impl RunSlotGuard {
                 ],
             ));
         }
-        *guard = Some(RunSlot {
-            kind,
-            run_id: None,
-        });
+        *guard = Some(RunSlot { kind, run_id: None });
         Ok(Self {
             slot: Arc::clone(&slot),
             kind,
@@ -125,9 +120,7 @@ impl RunSlotGuard {
 
     fn clear(&self) {
         if let Ok(mut guard) = self.slot.lock()
-            && guard
-                .as_ref()
-                .is_some_and(|slot| slot.kind == self.kind)
+            && guard.as_ref().is_some_and(|slot| slot.kind == self.kind)
         {
             *guard = None;
         }
@@ -145,9 +138,9 @@ impl Drop for RunSlotGuard {
 /// 运行结束时清预约锁（幂等）。
 pub fn clear_run_slot(slot: &Arc<Mutex<Option<RunSlot>>>, kind: RunKind, run_id: &str) {
     if let Ok(mut guard) = slot.lock()
-        && guard.as_ref().is_some_and(|item| {
-            item.kind == kind && item.run_id.as_deref() == Some(run_id)
-        })
+        && guard
+            .as_ref()
+            .is_some_and(|item| item.kind == kind && item.run_id.as_deref() == Some(run_id))
     {
         *guard = None;
     }

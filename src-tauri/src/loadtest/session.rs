@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use crate::i18n::{self, Locale};
 use crate::mcp::connection::ConnectionHandle;
-use crate::mcp::models::{
-    HttpConfig, RuntimeSettings, ServerConfig, StdioConfig, TransportKind,
-};
+use crate::mcp::models::{HttpConfig, RuntimeSettings, ServerConfig, StdioConfig, TransportKind};
 use crate::mcp::oauth::{OAuthService, OAuthStoreMode};
 
 use super::models::LoadProfile;
@@ -72,28 +70,17 @@ impl LoadSessionFactory {
         );
         let result = match self.config.transport {
             TransportKind::Stdio => {
-                let cfg: &StdioConfig = self
-                    .config
-                    .stdio
-                    .as_ref()
-                    .ok_or_else(|| {
+                let cfg: &StdioConfig = self.config.stdio.as_ref().ok_or_else(|| {
                     i18n::translate_at(self.locale, "loadtest.session_missing_stdio", &[])
                 })?;
                 handle.connect_stdio(cfg).await.map_err(|e| e.message())
             }
             TransportKind::StreamableHttp => {
-                let cfg: &HttpConfig = self
-                    .config
-                    .http
-                    .as_ref()
-                    .ok_or_else(|| {
+                let cfg: &HttpConfig = self.config.http.as_ref().ok_or_else(|| {
                     i18n::translate_at(self.locale, "loadtest.session_missing_http", &[])
                 })?;
                 let auth_manager = if cfg.oauth.is_some() {
-                    let oauth = self
-                        .oauth
-                        .as_ref()
-                        .ok_or_else(|| {
+                    let oauth = self.oauth.as_ref().ok_or_else(|| {
                         i18n::translate_at(self.locale, "loadtest.session_oauth_missing", &[])
                     })?;
                     Some(
@@ -111,11 +98,7 @@ impl LoadSessionFactory {
                     .map_err(|e| e.message())
             }
             TransportKind::Sse => {
-                let cfg: &HttpConfig = self
-                    .config
-                    .http
-                    .as_ref()
-                    .ok_or_else(|| {
+                let cfg: &HttpConfig = self.config.http.as_ref().ok_or_else(|| {
                     i18n::translate_at(self.locale, "loadtest.session_missing_http", &[])
                 })?;
                 handle.connect_sse(cfg).await.map_err(|e| e.message())
@@ -170,7 +153,8 @@ mod tests {
             timeout_secs: 12,
             ..Default::default()
         };
-        let factory = LoadSessionFactory::new(config(TransportKind::Stdio), &profile, None, Locale::ZhCn);
+        let factory =
+            LoadSessionFactory::new(config(TransportKind::Stdio), &profile, None, Locale::ZhCn);
         let settings = factory.settings();
         assert!(!settings.wire_enabled);
         assert!(!settings.capture_enabled);

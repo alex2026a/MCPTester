@@ -8,6 +8,7 @@ import { Servers } from "./Servers";
 import { useInterfaceSelectionStore } from "../stores/interfaceSelection";
 import { applyLocale } from "../stores/locale";
 import { useToastStore } from "../stores/toast";
+import { reconnectController } from "../stores/reconnect";
 import type {
   ConnectionState,
   ServerConfig,
@@ -109,6 +110,19 @@ describe("Servers", () => {
         useInterfaceSelectionStore.getState().get("alpha", "tools"),
       ).toBeNull(),
     );
+  });
+
+  it("断开服务器前取消自动重连", async () => {
+    renderServers();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "断开" }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("disconnect_server", {
+        id: "alpha",
+      }),
+    );
+    expect(reconnectController.getEntry("alpha").suppressed).toBe(true);
   });
 
   it("英文界面渲染服务器页", async () => {

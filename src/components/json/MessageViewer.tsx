@@ -178,11 +178,13 @@ export function MessageViewer({
 
   const rawShown = rawText.length > MAX_RAW_PREVIEW ? rawText.slice(0, MAX_RAW_PREVIEW) : rawText;
   const rawTruncated = rawText.length > MAX_RAW_PREVIEW;
+  // 全屏与 fill 都按“铺满容器”处理，由 flex 分配剩余高度，避免写死 max-height 留下空白
+  const stretched = fill || fullscreen;
 
   const toolbar = showToolbar ? (
     <div
       className={`flex flex-wrap items-center gap-1.5 border-b border-slate-100 px-2 py-1.5 text-xs ${
-        fill ? "shrink-0" : ""
+        stretched ? "shrink-0" : ""
       }`}
     >
       <div className="flex items-center gap-1">
@@ -392,11 +394,7 @@ export function MessageViewer({
     body = (
       <div
         className={`${
-          fullscreen
-            ? "max-h-[calc(100vh-150px)]"
-            : fill
-              ? "h-full overflow-auto"
-              : contentClassName
+          stretched ? "h-full min-h-0 overflow-auto" : contentClassName
         } p-2`}
       >
         <McpContentView view={mcpView} markdown={markdown} errorTone={errorTone} />
@@ -411,19 +409,13 @@ export function MessageViewer({
         onMatchCountChange={handleMatchCount}
         onMatchesChange={handleTreeMatches}
         expandDepth={expandDepth}
-        fill={fill}
-        className={
-          fullscreen
-            ? "max-h-[calc(100vh-150px)]"
-            : fill
-              ? "h-full"
-              : contentClassName
-        }
+        fill={stretched}
+        className={stretched ? "h-full" : contentClassName}
       />
     );
   } else {
     body = (
-      <div className={`flex min-h-0 flex-col ${fill ? "h-full" : ""}`}>
+      <div className={`flex min-h-0 flex-col ${stretched ? "h-full" : ""}`}>
         {rawTruncated ? (
           <div className="shrink-0 border-b border-amber-100 bg-amber-50 px-2 py-1 text-[10px] text-amber-700">
             {t("jsonView.rawTruncated")}
@@ -436,11 +428,7 @@ export function MessageViewer({
           onMatchCountChange={handleMatchCount}
           wrap={wrap}
           className={
-            fullscreen
-              ? "max-h-[calc(100vh-170px)]"
-              : fill
-                ? "min-h-0 flex-1 overflow-auto"
-                : contentClassName
+            stretched ? "min-h-0 flex-1 overflow-auto" : contentClassName
           }
         />
       </div>
@@ -458,7 +446,7 @@ export function MessageViewer({
       }
     >
       {toolbar}
-      {fill ? <div className="min-h-0 flex-1">{body}</div> : body}
+      {stretched ? <div className="min-h-0 flex-1">{body}</div> : body}
     </div>
   );
 

@@ -62,9 +62,7 @@ pub fn build_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::models::{
-        CapabilitySnapshot, PromptInfo, ResourceInfo, ToolInfo,
-    };
+    use crate::mcp::models::{CapabilitySnapshot, PromptInfo, ResourceInfo, ToolInfo};
     use chrono::Utc;
     use serde_json::json;
 

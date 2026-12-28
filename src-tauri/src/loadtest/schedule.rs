@@ -48,9 +48,7 @@ pub fn target_at(plans: &[StagePlan], elapsed_ms: u64) -> (u32, u32) {
             if plan.ramp_ms == 0 {
                 return (plan.index, plan.target_vus);
             }
-            let offset = elapsed_ms
-                .saturating_sub(plan.start_ms)
-                .min(plan.ramp_ms) as u128;
+            let offset = elapsed_ms.saturating_sub(plan.start_ms).min(plan.ramp_ms) as u128;
             let ramp = plan.ramp_ms as u128;
             let from = plan.from_vus as u128;
             let target = plan.target_vus as u128;

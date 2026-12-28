@@ -73,10 +73,7 @@ fn unpack(method: &str, params: &Value) -> Option<(TestMethod, Value)> {
                 .cloned()
                 .unwrap_or_else(|| Value::Object(Default::default())),
         )),
-        "resources_read" => Some((
-            TestMethod::ResourcesRead,
-            Value::Object(Default::default()),
-        )),
+        "resources_read" => Some((TestMethod::ResourcesRead, Value::Object(Default::default()))),
         "prompts_get" => Some((
             TestMethod::PromptsGet,
             params
@@ -103,8 +100,8 @@ mod tests {
         assert_eq!(method, TestMethod::ToolsCall);
         assert_eq!(args, json!({"text": "hi"}));
 
-        let (method, args) = unpack("resources_read", &json!({"uri": "mock://hello"}))
-            .expect("解包失败");
+        let (method, args) =
+            unpack("resources_read", &json!({"uri": "mock://hello"})).expect("解包失败");
         assert_eq!(method, TestMethod::ResourcesRead);
         assert_eq!(args, json!({}));
 

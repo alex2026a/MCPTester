@@ -5,6 +5,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ExportPreviewDialog } from "../components/ExportPreviewDialog";
 import { ServerSelect } from "../components/ServerSelect";
 import { ServerStatusActions } from "../components/ServerStatusActions";
+import { ConnectionBanner } from "../components/ConnectionBanner";
 import { CaseEditor } from "../components/testing/CaseEditor";
 import { GenerationDialog } from "../components/testing/GenerationDialog";
 import { LlmDialog } from "../components/testing/LlmDialog";
@@ -23,20 +24,15 @@ import {
   listTestSuites,
   reorderTestCases,
 } from "../api/tests";
+import { getAppInfo } from "../api/app";
 import { listServers } from "../api/servers";
 import { translate, useT } from "../i18n";
-import type { MessageKey } from "../i18n/types";
 import { confirmAction } from "../lib/confirm";
+import { methodLabelKey, riskLabelKey } from "../lib/testingLabels";
 import { pickDefaultServerId } from "../lib/serverOrder";
 import { toast } from "../stores/toast";
 import type { TestCase, TestSuiteSummary } from "../types/testing";
-
-const RISK_KEY: Record<string, MessageKey> = {
-  read_only: "caseEditor.riskValue.readOnly",
-  write: "caseEditor.riskValue.write",
-  unknown: "caseEditor.riskValue.unknown",
-  destructive: "caseEditor.riskValue.destructive",
-};
+import { TagChips } from "../components/testing/TagChips";
 
 /** 测试用例库（M1）：套件/用例 CRUD、排序、批量删除、导入导出、契约漂移。 */
 export function Tests() {
@@ -45,20 +41,20 @@ export function Tests() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const servers = useQuery({ queryKey: ["servers"], queryFn: listServers });
-  const [serverId, setServerId] = useState("");
-  const [suiteId, setSuiteId] = useState("");
+  const appInfo = useQuery({ queryKey: ["appInfo"], queryFn: getAppInfo });
+  const [serverId, setServerId] = useState(
+    () => searchParams.get("server_id") ?? "",
+  );
+  const [suiteId, setSuiteId] = useState(
+    () => searchParams.get("suite_id") ?? "",
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [suiteDialog, setSuiteDialog] = useState<{
     suite?: TestSuiteSummary;
   } | null>(null);
   const [editor, setEditor] = useState<TestCase | "new" | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
-  const [generateOpen, setGenerateOpen] = useState(() =>
-    Boolean(searchParams.get("target")),
-  );
-  const [generateTarget, setGenerateTarget] = useState<string | null>(() =>
-    searchParams.get("target"),
-  );
+  const [generateOpen, setGenerateOpen] = useState(false);
   const [runDialog, setRunDialog] = useState<"suite" | "selected" | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [llmOpen, setLlmOpen] = useState(false);
@@ -66,7 +62,9 @@ export function Tests() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const serverList = servers.data ?? [];
-  const activeServerId = serverId || pickDefaultServerId(serverList);
+  const activeServerId = serverList.some((server) => server.id === serverId)
+    ? serverId
+    : pickDefaultServerId(serverList, appInfo.data?.default_server_id);
   const activeServer = serverList.find(
     (server) => server.id === activeServerId,
   );
@@ -271,10 +269,7 @@ export function Tests() {
             className="rounded border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-50"
             disabled={!activeSuite || !ready}
             title={!ready ? t("tests.serverNotConnected") : undefined}
-            onClick={() => {
-              setGenerateTarget(null);
-              setGenerateOpen(true);
-            }}
+            onClick={() => setGenerateOpen(true)}
           >
             {t("tests.generateCases")}
           </button>
@@ -329,11 +324,14 @@ export function Tests() {
       </div>
 
       {activeServer && !ready ? (
-        <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-          {activeServer.state.state === "connecting"
-            ? t("tests.serverConnecting", { name: activeServer.name })
-            : t("tests.serverUnavailable", { name: activeServer.name })}
-        </div>
+        <ConnectionBanner
+          server={activeServer}
+          description={
+            activeServer.state.state === "connecting"
+              ? t("tests.serverConnecting", { name: activeServer.name })
+              : t("tests.serverUnavailable", { name: activeServer.name })
+          }
+        />
       ) : null}
 
       {runId || activeRun.data ? (
@@ -560,11 +558,16 @@ export function Tests() {
                           ) : null}
                         </td>
                         <td className="px-2 py-2 text-slate-500">
-                          <div>{item.method}</div>
+                          <div>
+                            {(() => {
+                              const methodKey = methodLabelKey(item.method);
+                              return methodKey ? t(methodKey) : item.method;
+                            })()}
+                          </div>
                           <div className="max-w-48 truncate">{item.target}</div>
                         </td>
                         <td className="px-2 py-2 text-slate-500">
-                          {item.tags.join(", ")}
+                          <TagChips tags={item.tags} />
                         </td>
                         <td className="px-2 py-2">
                           <span
@@ -576,10 +579,10 @@ export function Tests() {
                                   : "text-slate-500"
                             }
                           >
-                            {t(
-                              RISK_KEY[item.risk] ??
-                                "caseEditor.riskValue.unknown",
-                            )}
+                            {(() => {
+                              const riskKey = riskLabelKey(item.risk);
+                              return riskKey ? t(riskKey) : item.risk;
+                            })()}
                           </span>
                         </td>
                         <td className="px-2 py-2 text-slate-500">
@@ -690,11 +693,7 @@ export function Tests() {
         <GenerationDialog
           suiteId={activeSuite.id}
           serverId={activeServerId}
-          target={generateTarget}
-          onClose={() => {
-            setGenerateOpen(false);
-            setGenerateTarget(null);
-          }}
+          onClose={() => setGenerateOpen(false)}
           onSaved={invalidateCases}
         />
       ) : null}

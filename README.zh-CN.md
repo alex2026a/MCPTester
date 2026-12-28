@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="src-tauri/icons/128x128@2x.png" width="120" alt="MCP Tester" />
+  <img src="assets/images/logo.png" width="120" alt="MCP Tester" />
 </div>
 
 <h1 align="center">MCP Tester</h1>
@@ -20,7 +20,7 @@
   <a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 2024" /></a>
   <a href="https://modelcontextprotocol.io/"><img src="assets/badges/mcp.svg" alt="MCP 2026-07-28" /></a>
   <a href="#系统要求"><img src="assets/badges/windows.svg" alt="Windows 10/11" /></a>
-  <a href="../../releases"><img src="assets/badges/version.svg" alt="version 0.8.0" /></a>
+  <a href="../../releases"><img src="assets/badges/version.svg" alt="version 0.8.12" /></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
 </p>
 
@@ -40,7 +40,7 @@
 MCP Tester 是一个面向 **Model Context Protocol（MCP）** 的桌面调试工具。它把服务器管理、接口枚举、Schema 表单调用、JSON-RPC 报文观察、调用历史重放、回归测试与负载测试放在同一个界面里，适合调试本地 `stdio` 服务、远程 `Streamable HTTP` 服务以及遗留 `HTTP + SSE` 服务。
 
 > [!NOTE]
-> 当前版本为 **v0.8.0**，以 Windows 为主要发布平台；界面提供简体中文与 English，全新安装默认英文。项目仍在快速迭代中。
+> 当前版本为 **v0.8.12**，以 Windows 为主要发布平台；界面提供简体中文与 English，全新安装默认英文。项目仍在快速迭代中。
 
 ## 核心功能
 
@@ -420,11 +420,14 @@ flowchart LR
 ```bash
 pnpm lint
 pnpm test
+pnpm badges:check
 
 cd src-tauri
 cargo test --features mock-server
 cargo clippy --all-targets
 ```
+
+修改 `package.json` 中的版本号后，运行 `pnpm badges` 同步版本徽章以及中英文 README 中的当前版本说明。
 
 ### 内置 Mock Server
 
@@ -482,6 +485,9 @@ cargo run --features dev-tools --bin probe -- \
 │  ├─ src/bootstrap/            # 目录解析、启动配置
 │  ├─ src/bin/                  # mock-mcp-server / probe
 │  └─ tests/                    # MCP 客户端、OAuth 与压测集成测试
+├─ assets/
+│  ├─ badges/                   # 本地 SVG 徽章（不请求外部图片）
+│  └─ images/                   # README Logo 与截图（screenshots/en-US、screenshots/zh-CN）
 ├─ LICENSE
 ├─ mcptester.config.example.json
 ├─ package.json

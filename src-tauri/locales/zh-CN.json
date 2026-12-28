@@ -61,7 +61,12 @@
     "resource_read": "{{target}} · 读取",
     "resource_read_note": "读取已列资源 {{uri}}",
     "risk_downgraded": "工具 {{tool}} 标注只读但名称含破坏性动词，风险降为 unknown",
-    "risk_conflict": "工具 {{tool}} 同时标注 readOnlyHint=true 与 destructiveHint=true"
+    "risk_conflict": "工具 {{tool}} 同时标注 readOnlyHint=true 与 destructiveHint=true",
+    "target_missing": "所选接口不存在或已下线：{{method}} {{target}}",
+    "no_targets": "未选择任何接口，未生成用例",
+    "resources_trimmed": "资源数量超过上限 {{max}}，已裁剪",
+    "templates_trimmed": "资源模板数量超过上限 {{max}}，已裁剪",
+    "prompts_trimmed": "提示词数量超过上限 {{max}}，已裁剪"
   },
   "assertions": {
     "call_timeout": "调用超时",
@@ -331,6 +336,7 @@
       "target_missing": "目标不存在",
       "after_cancel": "运行取消后跳过",
       "after_failure": "失败后跳过",
+      "server_unhealthy": "服务器不可用，已跳过",
       "skipped": "已跳过",
       "unknown": "已跳过（未知原因）"
     }
@@ -420,6 +426,15 @@
       "case_id_missing": "操作缺少 case_id",
       "duplicate_operation": "操作重复：{{id}}",
       "weight_range": "操作权重必须在 1..={{max}}：{{id}}",
+      "too_many_scenarios": "场景数不能超过 {{max}}",
+      "scenario_id_missing": "场景缺少 id",
+      "duplicate_scenario": "场景重复：{{id}}",
+      "scenario_name_required": "场景名称不能为空",
+      "scenario_weight_range": "场景权重必须在 1..={{max}}：{{name}}",
+      "scenario_steps_required": "场景至少需要一个步骤：{{name}}",
+      "too_many_scenario_steps": "场景步骤数不能超过 {{max}}：{{name}}",
+      "scenario_step_missing": "场景步骤缺少 case_id：{{name}}",
+      "too_many_scenario_cases": "场景引用的用例数不能超过 {{max}}",
       "abort_error_rate": "错误率中止阈值必须在 0..=1",
       "abort_p99": "p99 中止阈值必须大于 0"
     }
@@ -496,10 +511,16 @@
     "stage_discover": "阶段：协议协商（server/discover）",
     "stage_initialize": "阶段：握手（initialize）",
     "stage_initialized": "阶段：握手完成通知",
-    "stage_connect": "阶段：建立连接"
+    "stage_connect": "阶段：建立连接",
+    "stage_send": "阶段：发送请求",
+    "http_status_error": "请求发送失败：服务器返回 HTTP {{status}}",
+    "http_status_client_error": "服务器返回 HTTP {{status}}：{{detail}}",
+    "protocol_error": "传输协议错误：{{detail}}",
+    "connect_superseded": "连接已被新的操作取消"
   },
   "server": {
     "not_found": "服务器不存在",
+    "disabled_cannot_connect": "服务器已停用，无法连接",
     "no_http_config": "当前服务器没有 HTTP 配置",
     "oauth_not_enabled": "当前服务器未启用 OAuth",
     "read_config_failed": "读取服务器配置失败：{{error}}",
@@ -563,7 +584,7 @@
     "legacy": "旧世代",
     "mcp_endpoint": "MCP 端点",
     "oauth_endpoint": "OAuth 端点",
-    "credential_mask": "{{scope}}「{{key}}」当前为掩码（由旧版本编辑保存遗留），无法用于连接。请编辑服务器：清空该输入框并重新填写真实值后重试",
+    "credential_mask": "{{scope}}「{{key}}」当前为掩码（由旧版本编辑保存遗留），无法用于连接。请编辑服务器：在对应输入框中填写真实值并保存后重试",
     "credential_pending": "{{scope}}「{{key}}」尚未配置。请编辑服务器填写真实值后重试（导出配置中的 ${MCPTESTER_SECRET} 占位符不会自动还原）"
   },
   "core": {

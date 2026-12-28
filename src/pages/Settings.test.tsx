@@ -34,10 +34,9 @@ vi.mock("../api/app", async () => {
 });
 
 vi.mock("../api/interfaceUsage", async () => {
-  const actual =
-    await vi.importActual<typeof import("../api/interfaceUsage")>(
-      "../api/interfaceUsage",
-    );
+  const actual = await vi.importActual<typeof import("../api/interfaceUsage")>(
+    "../api/interfaceUsage",
+  );
   return {
     ...actual,
     clearInterfaceUsage: vi.fn(),
@@ -65,6 +64,8 @@ const settings: settingsApi.Settings = {
   load_run_retention_days: 30,
   load_run_max_rows: 50,
   explorer_recent_limit: 10,
+  param_history_enabled: true,
+  param_form_layout: "single",
 };
 
 const appInfo = {
@@ -112,13 +113,11 @@ describe("Settings language switch", () => {
     });
     renderSettings();
 
-    const select = await screen.findByRole("combobox");
+    const select = await screen.findByLabelText("界面语言");
     await userEvent.selectOptions(select, "en-US");
 
     expect(settingsApi.persistLocale).toHaveBeenCalledWith("en-US");
-    await waitFor(() =>
-      expect(useLocaleStore.getState().locale).toBe("en-US"),
-    );
+    await waitFor(() => expect(useLocaleStore.getState().locale).toBe("en-US"));
     expect(document.documentElement.lang).toBe("en-US");
   });
 
@@ -133,6 +132,38 @@ describe("Settings language switch", () => {
     await userEvent.clear(input);
     await userEvent.type(input, "51");
     expect(input).toHaveValue(50);
+  });
+
+  it("参数历史值开关默认开启，可关闭并随设置保存", async () => {
+    renderSettings();
+
+    const checkbox = await screen.findByLabelText("输入参数时提示历史值");
+    expect(checkbox).toBeChecked();
+    await userEvent.click(checkbox);
+    expect(checkbox).not.toBeChecked();
+
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() =>
+      expect(settingsApi.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ param_history_enabled: false }),
+      ),
+    );
+  });
+
+  it("参数布局可选择双列并随设置保存", async () => {
+    renderSettings();
+
+    const select = await screen.findByLabelText("参数布局");
+    expect(select).toHaveValue("single");
+    await userEvent.selectOptions(select, "double");
+    expect(select).toHaveValue("double");
+
+    await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() =>
+      expect(settingsApi.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ param_form_layout: "double" }),
+      ),
+    );
   });
 
   it("清空最近使用需要确认，成功后提示条数", async () => {
@@ -150,9 +181,9 @@ describe("Settings language switch", () => {
     expect(confirmAction).toHaveBeenCalled();
     await waitFor(() =>
       expect(
-        useToastStore.getState().toasts.some((item) =>
-          item.title.includes("已清空 3 条"),
-        ),
+        useToastStore
+          .getState()
+          .toasts.some((item) => item.title.includes("已清空 3 条")),
       ).toBe(true),
     );
   });
@@ -195,12 +226,10 @@ describe("Settings language switch", () => {
     );
     renderSettings();
 
-    const select = await screen.findByRole("combobox");
+    const select = await screen.findByLabelText("界面语言");
     await userEvent.selectOptions(select, "en-US");
 
-    await waitFor(() =>
-      expect(useLocaleStore.getState().locale).toBe("zh-CN"),
-    );
+    await waitFor(() => expect(useLocaleStore.getState().locale).toBe("zh-CN"));
     expect(document.documentElement.lang).toBe("zh-CN");
   });
 });

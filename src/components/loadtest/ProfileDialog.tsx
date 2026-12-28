@@ -8,6 +8,7 @@ import { toast } from "../../stores/toast";
 import type { TestCase, TestRisk } from "../../types/testing";
 import type {
   LoadProfile,
+  LoadScenario,
   LoadSessionMode,
   LoadStage,
 } from "../../types/loadtest";
@@ -53,6 +54,31 @@ const RISK_CLASS: Record<TestRisk, string> = {
 };
 
 const MAX_TOTAL_SECS = 7200;
+const MAX_SCENARIOS = 50;
+const MAX_SCENARIO_STEPS = 50;
+
+type LoadModel = "single" | "scenario";
+
+let scenarioSeq = 0;
+
+function newScenarioId(): string {
+  scenarioSeq += 1;
+  return `scenario-${Date.now().toString(36)}-${scenarioSeq}`;
+}
+
+function uniqueStepCaseIds(scenarios: LoadScenario[]): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const scenario of scenarios) {
+    for (const caseId of scenario.steps) {
+      if (!seen.has(caseId)) {
+        seen.add(caseId);
+        ids.push(caseId);
+      }
+    }
+  }
+  return ids;
+}
 
 interface AllocationEntry {
   enabled: boolean;
@@ -141,7 +167,7 @@ function validateLocal(profile: LoadProfile, t: TFunction): string | null {
   ) {
     return t("profileDialog.abortP99Positive");
   }
-  if (profile.operations.length === 0) {
+  if ((profile.scenarios?.length ?? 0) === 0 && profile.operations.length === 0) {
     return t("profileDialog.operationRequired");
   }
   return null;
@@ -177,6 +203,8 @@ export function ProfileDialog({
   const [entries, setEntries] = useState<Record<string, AllocationEntry>>(() =>
     initialEntries(cases),
   );
+  const [loadModel, setLoadModel] = useState<LoadModel>("single");
+  const [scenarios, setScenarios] = useState<LoadScenario[]>([]);
 
   const previewQuery = useQuery({
     queryKey: ["load-preview", serverId, suiteId, previewVersion],
@@ -195,9 +223,13 @@ export function ProfileDialog({
     );
   }
 
-  const selectedCases = cases.filter(
-    (item) => entries[item.id]?.enabled && caseRisk(item) !== "destructive",
-  );
+  const scenarioCaseIdSet = new Set(uniqueStepCaseIds(scenarios));
+  const selectedCases =
+    loadModel === "scenario"
+      ? cases.filter((item) => scenarioCaseIdSet.has(item.id))
+      : cases.filter(
+          (item) => entries[item.id]?.enabled && caseRisk(item) !== "destructive",
+        );
   const selectedUnits = selectedCases.map((item) =>
     parseShareDraft(entries[item.id]?.draft ?? "", mode),
   );
@@ -234,7 +266,67 @@ export function ProfileDialog({
     return null;
   }
 
+  function scenarioError(): string | null {
+    if (scenarios.length === 0) {
+      return t("profileDialog.scenarioCountRequired");
+    }
+    if (scenarios.length > MAX_SCENARIOS) {
+      return t("profileDialog.scenarioMax", { max: MAX_SCENARIOS });
+    }
+    for (const scenario of scenarios) {
+      if (!scenario.name.trim()) {
+        return t("profileDialog.scenarioNameRequired");
+      }
+      if (scenario.steps.length === 0) {
+        return t("profileDialog.scenarioEmpty");
+      }
+      if (scenario.steps.length > MAX_SCENARIO_STEPS) {
+        return t("profileDialog.scenarioStepMax", { max: MAX_SCENARIO_STEPS });
+      }
+      if (
+        !Number.isFinite(scenario.weight) ||
+        scenario.weight < 1 ||
+        scenario.weight > 1000
+      ) {
+        return t("profileDialog.scenarioWeightRange");
+      }
+      for (const caseId of scenario.steps) {
+        const item = cases.find((candidate) => candidate.id === caseId);
+        if (!item || !item.enabled) {
+          return t("profileDialog.scenarioStepMissing");
+        }
+        if (caseRisk(item) === "destructive") {
+          return t("profileDialog.destructiveForbidden");
+        }
+      }
+    }
+    return null;
+  }
+
   function buildProfile(): LoadProfile {
+    const scenarioDefs = scenarios.map((scenario) => ({
+      ...scenario,
+      name: scenario.name.trim(),
+      steps: [...scenario.steps],
+    }));
+    const operations =
+      loadModel === "scenario"
+        ? uniqueStepCaseIds(scenarioDefs).map((caseId) => ({
+            case_id: caseId,
+            weight: 1,
+          }))
+        : cases
+            .filter(
+              (item) =>
+                entries[item.id]?.enabled && caseRisk(item) !== "destructive",
+            )
+            .map((item) => ({
+              case_id: item.id,
+              weight: Math.min(
+                SHARE_UNITS,
+                Math.max(1, parseShareDraft(entries[item.id]?.draft ?? "", mode)),
+              ),
+            }));
     return {
       name: name.trim(),
       session_mode: sessionMode,
@@ -242,18 +334,8 @@ export function ProfileDialog({
       think_time_min_ms: thinkMin,
       think_time_max_ms: thinkMax,
       timeout_secs: timeoutSecs,
-      operations: cases
-        .filter(
-          (item) =>
-            entries[item.id]?.enabled && caseRisk(item) !== "destructive",
-        )
-        .map((item) => ({
-          case_id: item.id,
-          weight: Math.min(
-            SHARE_UNITS,
-            Math.max(1, parseShareDraft(entries[item.id]?.draft ?? "", mode)),
-          ),
-        })),
+      operations,
+      scenarios: loadModel === "scenario" ? scenarioDefs : [],
       allow_write: allowWrite,
       allow_unknown: allowUnknown,
       abort_error_rate: abortErrorRate.trim() ? Number(abortErrorRate) : null,
@@ -263,7 +345,9 @@ export function ProfileDialog({
   }
 
   const profile = buildProfile();
-  const localError = validateLocal(profile, t) ?? allocationError();
+  const localError =
+    validateLocal(profile, t) ??
+    (loadModel === "scenario" ? scenarioError() : allocationError());
   const previewOperations = preview?.operations ?? [];
   const riskReady =
     previewQuery.isSuccess &&
@@ -323,6 +407,14 @@ export function ProfileDialog({
     ...profile.stages.map((stage) => stage.target_vus),
     0,
   );
+  const scenarioWeightTotal = scenarios.reduce(
+    (sum, scenario) =>
+      sum + (Number.isFinite(scenario.weight) ? scenario.weight : 0),
+    0,
+  );
+  const stepCaseOptions = cases.filter(
+    (item) => item.enabled && caseRisk(item) !== "destructive",
+  );
   const footerStatus =
     localError ??
     (previewQuery.isFetching
@@ -333,11 +425,21 @@ export function ProfileDialog({
           ? t("profileDialog.riskNotReady")
           : productionNeedsConfirm
             ? t("profileDialog.productionConfirm")
-            : t("profileDialog.footerSummary", {
-                count: selectedCases.length,
-                secs: totalSecs,
-                vus: maxVus,
-              }));
+            : loadModel === "scenario"
+              ? t("profileDialog.scenarioFooter", {
+                  count: scenarios.length,
+                  steps: scenarios.reduce(
+                    (sum, scenario) => sum + scenario.steps.length,
+                    0,
+                  ),
+                  secs: totalSecs,
+                  vus: maxVus,
+                })
+              : t("profileDialog.footerSummary", {
+                  count: selectedCases.length,
+                  secs: totalSecs,
+                  vus: maxVus,
+                }));
 
   const weightModeDisabled =
     selectedCases.length > 0 &&
@@ -511,6 +613,122 @@ export function ProfileDialog({
     setEntries((current) => rebalance(current, { equalizeZero: true }));
   }
 
+  function eligibleStepCases(): TestCase[] {
+    return cases.filter(
+      (item) => item.enabled && caseRisk(item) !== "destructive",
+    );
+  }
+
+  function scenariosFromEntries(): LoadScenario[] {
+    const selected = cases.filter(
+      (item) =>
+        entries[item.id]?.enabled && caseRisk(item) !== "destructive",
+    );
+    return selected.map((item) => ({
+      id: newScenarioId(),
+      name: item.name,
+      weight: Math.min(
+        1000,
+        Math.max(1, parseShareDraft(entries[item.id]?.draft ?? "", mode)),
+      ),
+      steps: [item.id],
+    }));
+  }
+
+  function switchLoadModel(next: LoadModel) {
+    if (next === loadModel) return;
+    if (next === "scenario" && scenarios.length === 0) {
+      setScenarios(scenariosFromEntries());
+    }
+    setLoadModel(next);
+    setPreviewVersion((current) => current + 1);
+  }
+
+  async function regenerateScenarios() {
+    if (
+      scenarios.length > 0 &&
+      !(await confirmAction(t("profileDialog.scenarioRegenerateConfirm")))
+    ) {
+      return;
+    }
+    setScenarios(scenariosFromEntries());
+    setPreviewVersion((current) => current + 1);
+  }
+
+  function updateScenario(id: string, patch: Partial<LoadScenario>) {
+    setScenarios((current) =>
+      current.map((scenario) =>
+        scenario.id === id ? { ...scenario, ...patch } : scenario,
+      ),
+    );
+  }
+
+  function addScenario() {
+    if (scenarios.length >= MAX_SCENARIOS) return;
+    const first = eligibleStepCases()[0];
+    setScenarios((current) => [
+      ...current,
+      {
+        id: newScenarioId(),
+        name: t("profileDialog.scenarioDefaultName", {
+          index: current.length + 1,
+        }),
+        weight: 1,
+        steps: first ? [first.id] : [],
+      },
+    ]);
+    setPreviewVersion((current) => current + 1);
+  }
+
+  function deleteScenario(id: string) {
+    setScenarios((current) =>
+      current.filter((scenario) => scenario.id !== id),
+    );
+    setPreviewVersion((current) => current + 1);
+  }
+
+  function addStep(scenarioId: string, caseId: string) {
+    if (!caseId) return;
+    setScenarios((current) =>
+      current.map((scenario) => {
+        if (scenario.id !== scenarioId) return scenario;
+        if (scenario.steps.length >= MAX_SCENARIO_STEPS) return scenario;
+        return { ...scenario, steps: [...scenario.steps, caseId] };
+      }),
+    );
+    setPreviewVersion((current) => current + 1);
+  }
+
+  function removeStep(scenarioId: string, index: number) {
+    setScenarios((current) =>
+      current.map((scenario) =>
+        scenario.id === scenarioId
+          ? {
+              ...scenario,
+              steps: scenario.steps.filter(
+                (_, itemIndex) => itemIndex !== index,
+              ),
+            }
+          : scenario,
+      ),
+    );
+    setPreviewVersion((current) => current + 1);
+  }
+
+  function moveStep(scenarioId: string, index: number, delta: number) {
+    setScenarios((current) =>
+      current.map((scenario) => {
+        if (scenario.id !== scenarioId) return scenario;
+        const target = index + delta;
+        if (target < 0 || target >= scenario.steps.length) return scenario;
+        const steps = [...scenario.steps];
+        const [item] = steps.splice(index, 1);
+        steps.splice(target, 0, item);
+        return { ...scenario, steps };
+      }),
+    );
+  }
+
   async function changeMode(nextMode: ShareInputMode) {
     if (nextMode === mode) return;
     if (nextMode === "weight") {
@@ -646,6 +864,40 @@ export function ProfileDialog({
                   onChange={(event) => setName(event.target.value)}
                 />
               </Field>
+            </div>
+            <div className="col-span-2">
+              <div className="mb-1 text-xs text-slate-500">
+                {t("profileDialog.loadModel")}
+              </div>
+              <div className="inline-flex overflow-hidden rounded border border-slate-200">
+                <button
+                  type="button"
+                  aria-pressed={loadModel === "single"}
+                  className={`px-2 py-1 text-[11px] ${
+                    loadModel === "single"
+                      ? "bg-slate-800 text-white"
+                      : "bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                  onClick={() => switchLoadModel("single")}
+                >
+                  {t("profileDialog.loadModelSingle")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={loadModel === "scenario"}
+                  className={`px-2 py-1 text-[11px] ${
+                    loadModel === "scenario"
+                      ? "bg-slate-800 text-white"
+                      : "bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                  onClick={() => switchLoadModel("scenario")}
+                >
+                  {t("profileDialog.loadModelScenario")}
+                </button>
+              </div>
+              <div className="mt-1 text-[11px] text-slate-400">
+                {t("profileDialog.loadModelHint")}
+              </div>
             </div>
             <div className="col-span-2">
               <Field label={t("profileDialog.sessionMode")}>
@@ -865,7 +1117,10 @@ export function ProfileDialog({
           </div>
         </div>
 
-        <div className="min-w-0 space-y-2">
+        <div
+          className="min-w-0 space-y-2"
+          hidden={loadModel !== "single"}
+        >
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
             <span>
               {t("profileDialog.operations", { count: cases.length })}
@@ -1097,8 +1352,217 @@ export function ProfileDialog({
             </div>
           ) : null}
         </div>
-      </div>
 
+        <div
+          className="min-w-0 space-y-2"
+          hidden={loadModel !== "scenario"}
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
+            <span>
+              {t("profileDialog.scenarios", { count: scenarios.length })}
+            </span>
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500">
+              {t("profileDialog.scenarioWeightTotal", {
+                value: scenarioWeightTotal,
+              })}
+            </span>
+            <button
+              type="button"
+              className="rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-50"
+              disabled={previewQuery.isFetching}
+              onClick={() => void regenerateScenarios()}
+            >
+              {t("profileDialog.scenarioRegenerate")}
+            </button>
+            <button
+              type="button"
+              className="rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-50"
+              disabled={previewQuery.isFetching}
+              onClick={() => setPreviewVersion((current) => current + 1)}
+            >
+              {previewQuery.isFetching
+                ? t("profileDialog.evaluating")
+                : t("profileDialog.reevaluate")}
+            </button>
+            <button
+              type="button"
+              className="rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-40"
+              disabled={scenarios.length >= MAX_SCENARIOS}
+              title={
+                scenarios.length >= MAX_SCENARIOS
+                  ? t("profileDialog.scenarioMax", { max: MAX_SCENARIOS })
+                  : undefined
+              }
+              onClick={addScenario}
+            >
+              {t("profileDialog.addScenario")}
+            </button>
+          </div>
+          <div className="max-h-[min(36vh,440px)] space-y-2 overflow-y-auto pr-1">
+            {scenarios.length === 0 ? (
+              <div className="rounded border border-slate-200 px-3 py-6 text-center text-xs text-slate-400">
+                {t("profileDialog.noneScenario")}
+              </div>
+            ) : (
+              scenarios.map((scenario, scenarioIndex) => (
+                <div
+                  key={scenario.id}
+                  className="rounded border border-slate-200 p-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      className="min-w-0 flex-1 rounded border border-slate-200 px-2 py-1 text-xs"
+                      value={scenario.name}
+                      aria-label={t("profileDialog.scenarioNameAria", {
+                        index: scenarioIndex + 1,
+                      })}
+                      onChange={(event) =>
+                        updateScenario(scenario.id, {
+                          name: event.target.value,
+                        })
+                      }
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      className="w-16 rounded border border-slate-200 px-1 py-1 text-right text-xs tabular-nums"
+                      value={scenario.weight}
+                      aria-label={t("profileDialog.scenarioWeightAria", {
+                        name: scenario.name,
+                      })}
+                      onChange={(event) =>
+                        updateScenario(scenario.id, {
+                          weight: Number(event.target.value),
+                        })
+                      }
+                    />
+                    <span className="w-12 text-right text-[10px] text-slate-400">
+                      {scenarioWeightTotal > 0 && scenario.weight > 0
+                        ? t("profileDialog.scenarioApprox", {
+                            value: formatPercent(
+                              scenario.weight / scenarioWeightTotal,
+                            ),
+                          })
+                        : "-"}
+                    </span>
+                    <button
+                      type="button"
+                      className="rounded border border-slate-200 px-2 py-1 text-[11px] hover:bg-slate-50"
+                      onClick={() => deleteScenario(scenario.id)}
+                    >
+                      {t("profileDialog.delete")}
+                    </button>
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400">
+                    {t("profileDialog.scenarioSteps")}
+                  </div>
+                  <div className="mt-1 space-y-0.5">
+                    {scenario.steps.length === 0 ? (
+                      <div className="px-1 text-[11px] text-red-500">
+                        {t("profileDialog.scenarioEmpty")}
+                      </div>
+                    ) : (
+                      scenario.steps.map((caseId, stepIndex) => {
+                        const item = cases.find(
+                          (candidate) => candidate.id === caseId,
+                        );
+                        const risk = item ? caseRisk(item) : "unknown";
+                        return (
+                          <div
+                            key={`${caseId}-${stepIndex}`}
+                            className="flex items-center gap-1 rounded bg-slate-50 px-1.5 py-0.5 text-[11px]"
+                          >
+                            <span className="w-4 text-slate-400">
+                              {stepIndex + 1}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-slate-700">
+                              {item?.name ?? caseId}
+                            </span>
+                            <span
+                              className={`whitespace-nowrap rounded px-1 py-0.5 text-[10px] ${RISK_CLASS[risk]}`}
+                            >
+                              {t(RISK_KEY[risk])}
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              {item?.method}
+                            </span>
+                            <button
+                              type="button"
+                              className="rounded border border-slate-200 px-1 text-[10px] hover:bg-white disabled:opacity-30"
+                              disabled={stepIndex === 0}
+                              aria-label={`${t("profileDialog.moveStepUp")} ${stepIndex + 1}`}
+                              onClick={() =>
+                                moveStep(scenario.id, stepIndex, -1)
+                              }
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded border border-slate-200 px-1 text-[10px] hover:bg-white disabled:opacity-30"
+                              disabled={stepIndex === scenario.steps.length - 1}
+                              aria-label={`${t("profileDialog.moveStepDown")} ${stepIndex + 1}`}
+                              onClick={() =>
+                                moveStep(scenario.id, stepIndex, 1)
+                              }
+                            >
+                              ↓
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded border border-red-100 px-1 text-[10px] text-red-500 hover:bg-red-50"
+                              aria-label={`${t("profileDialog.removeStep")} ${stepIndex + 1}`}
+                              onClick={() =>
+                                removeStep(scenario.id, stepIndex)
+                              }
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                  <div className="mt-1">
+                    <select
+                      className="w-full rounded border border-slate-200 px-1 py-1 text-[11px] disabled:opacity-40"
+                      value=""
+                      disabled={
+                        scenario.steps.length >= MAX_SCENARIO_STEPS ||
+                        stepCaseOptions.length === 0
+                      }
+                      aria-label={t("profileDialog.addStepAria", {
+                        name: scenario.name,
+                      })}
+                      onChange={(event) =>
+                        addStep(scenario.id, event.target.value)
+                      }
+                    >
+                      <option value="">{t("profileDialog.addStep")}</option>
+                      {stepCaseOptions.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                    {scenario.steps.length >= MAX_SCENARIO_STEPS ? (
+                      <div className="mt-1 text-[10px] text-amber-600">
+                        {t("profileDialog.scenarioStepMax", {
+                          max: MAX_SCENARIO_STEPS,
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="text-[11px] text-slate-400">
+            {t("profileDialog.scenarioNote")}
+          </div>
+        </div>
+      </div>
       <div className="mt-4 space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
         <div className="font-medium">{t("profileDialog.riskTitle")}</div>
         <div>{t("profileDialog.riskDescription")}</div>

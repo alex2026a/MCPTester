@@ -17,6 +17,10 @@ export type SchemaObject = {
   default?: unknown;
   examples?: unknown[];
   example?: unknown;
+  /** 字符串长度上限（用于双列布局判定短字段） */
+  maxLength?: number;
+  /** JSON Schema format（如 date / date-time） */
+  format?: string;
 };
 
 /** 字段是否必填（根级 required 数组 + 字段级 required: true） */
@@ -161,6 +165,14 @@ export function filterKnownTopLevel(
   };
 }
 
+/** 参数表单布局：单列，或双列（仅短字段并排） */
+export type FormLayout = "single" | "double";
+
+/** 宽松解析参数表单布局；未知值回退单列 */
+export function normalizeFormLayout(value: unknown): FormLayout {
+  return value === "double" ? "double" : "single";
+}
+
 /** 字段类型是否支持自动控件（复杂类型降级为 JSON 编辑） */
 export function simpleControlType(
   field: SchemaObject,
@@ -177,6 +189,27 @@ export function simpleControlType(
     default:
       return null;
   }
+}
+
+/**
+ * 双列布局下是否算短字段：
+ * - number / integer / boolean / enum 始终可并排；
+ * - string 仅在声明了较短 maxLength（≤ 64）或日期格式时可并排；
+ * - 未限制长度的 string 与复杂类型（textarea）仍占整行。
+ */
+export function isCompactField(field: SchemaObject): boolean {
+  const control = simpleControlType(field);
+  if (control === null) return false;
+  if (control !== "string") return true;
+  if (
+    typeof field.maxLength === "number" &&
+    Number.isFinite(field.maxLength) &&
+    field.maxLength >= 0 &&
+    field.maxLength <= 64
+  ) {
+    return true;
+  }
+  return field.format === "date" || field.format === "date-time";
 }
 
 /* -------------------------------------------------------------------------- */

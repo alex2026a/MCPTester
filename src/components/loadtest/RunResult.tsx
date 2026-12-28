@@ -2,9 +2,11 @@ import { useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { exportLoadRun } from "../../api/loadtest";
 import { useT } from "../../i18n";
+import { formatTime } from "../../i18n/format";
 import type { MessageKey } from "../../i18n/types";
 import { toast } from "../../stores/toast";
 import type {
+  LoadCallStatus,
   LoadOperationSummary,
   LoadRun,
   LoadRunStatus,
@@ -18,6 +20,7 @@ import {
   buildStageBands,
   formatShortDuration,
   resolveXMax,
+  sanitizeTargetVus,
   totalDurationMs,
 } from "./chart";
 import { SeriesChart } from "./SeriesChart";
@@ -41,6 +44,26 @@ const STOP_REASON_KEY: Record<string, MessageKey> = {
   already_running: "runResult.stopReasonCode.already_running",
 };
 
+const CALL_STATUS_KEY: Record<LoadCallStatus, MessageKey> = {
+  ok: "runResult.distribution.success",
+  tool_error: "runResult.distribution.toolError",
+  rpc_error: "runResult.distribution.rpcError",
+  timeout: "runResult.distribution.timeout",
+  transport_error: "runResult.distribution.transportError",
+  auth_error: "runResult.distribution.authError",
+  canceled: "runResult.distribution.canceled",
+  input_required: "runResult.distribution.inputRequired",
+  other_error: "runResult.distribution.other",
+};
+
+type ResultTab = "overview" | "errors" | "info";
+
+const TABS: { key: ResultTab; labelKey: MessageKey }[] = [
+  { key: "overview", labelKey: "runResult.tabOverview" },
+  { key: "errors", labelKey: "runResult.tabErrors" },
+  { key: "info", labelKey: "runResult.tabInfo" },
+];
+
 interface ConfiguredOperationRow {
   caseId: string;
   name: string;
@@ -54,15 +77,32 @@ interface OperationRow extends ConfiguredOperationRow {
 
 /** 压测结果详情。 */
 export function RunResult({ run }: { run: LoadRun }) {
-  const { t, formatDate, formatPercent } = useT();
+  const { t, locale, formatDate, formatPercent } = useT();
   const [exporting, setExporting] = useState(false);
+  const [tab, setTab] = useState<ResultTab>("overview");
   const summary = run.summary;
+  const scenarioSummaries = summary.scenarios ?? [];
+  const scenarioMode =
+    (run.profile.scenarios?.length ?? 0) > 0 ||
+    scenarioSummaries.length > 0;
+  const scenarioWeightTotal = scenarioSummaries.reduce(
+    (sum, item) => sum + item.weight,
+    0,
+  );
   const hasSamples = summary.eligible > 0;
+  const totalErrors = Math.max(
+    0,
+    summary.total - summary.canceled - summary.ok,
+  );
   const plannedMs = totalDurationMs(run.profile.stages);
   const lastAt = run.series[run.series.length - 1]?.at_ms ?? 0;
   const xMaxMs = resolveXMax(run.status, plannedMs, lastAt);
   const times = run.series.map((point) => point.at_ms);
   const stageBands = buildStageBands(run.profile.stages);
+  const targetVus = sanitizeTargetVus(
+    run.series.map((point) => point.target_vus),
+  );
+  const activeVus = run.series.map((point) => point.active_vus);
   const distinctStatusKey = STATUS_KEY[run.status];
   const stopReasonKey = run.stop_reason
     ? STOP_REASON_KEY[run.stop_reason]
@@ -159,6 +199,33 @@ export function RunResult({ run }: { run: LoadRun }) {
     ...configured.map((row) => ({ ...row, configured: true })),
     ...extras,
   ];
+  const thinkTime =
+    run.profile.think_time_min_ms === run.profile.think_time_max_ms
+      ? `${run.profile.think_time_min_ms}ms`
+      : `${run.profile.think_time_min_ms}–${run.profile.think_time_max_ms}ms`;
+  const abortParts: string[] = [];
+  if (run.profile.abort_error_rate !== null) {
+    abortParts.push(
+      t("runResult.abortErrorRateValue", {
+        rate: formatPercent(run.profile.abort_error_rate),
+      }),
+    );
+  }
+  if (run.profile.abort_p99_ms !== null) {
+    abortParts.push(
+      t("runResult.abortP99Value", { ms: run.profile.abort_p99_ms }),
+    );
+  }
+  const abortText =
+    abortParts.length > 0
+      ? abortParts.join(t("common.listSeparator"))
+      : t("runResult.abortOff");
+  const operationCount =
+    run.operations.length > 0
+      ? run.operations.length
+      : run.profile.operations.length;
+  const yes = t("runResult.yes");
+  const no = t("runResult.no");
 
   async function exportJson() {
     const path = await save({
@@ -207,7 +274,7 @@ export function RunResult({ run }: { run: LoadRun }) {
             {exporting ? t("runResult.exporting") : t("runResult.exportJson")}
           </button>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-6">
+        <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
           <Metric
             label={t("runResult.metricTotal")}
             value={String(summary.total)}
@@ -217,7 +284,11 @@ export function RunResult({ run }: { run: LoadRun }) {
             value={hasSamples ? formatPercent(summary.success_rate) : "-"}
           />
           <Metric
-            label={t("runResult.metricRps")}
+            label={t("runResult.metricTps")}
+            value={(scenarioMode ? (summary.tps ?? 0) : summary.rps).toFixed(2)}
+          />
+          <Metric
+            label={t("runResult.metricCallRps")}
             value={summary.rps.toFixed(2)}
           />
           <Metric
@@ -245,194 +316,540 @@ export function RunResult({ run }: { run: LoadRun }) {
         </div>
       </div>
 
-      <div className="grid gap-2 md:grid-cols-3">
-        <SeriesChart
-          series={[
-            {
-              label: t("runResult.chartRps"),
-              color: "#0284c7",
-              values: run.series.map((point) => point.rps),
-            },
-          ]}
-          times={times}
-          xMaxMs={xMaxMs}
-          stages={stageBands}
-          showStageLabels
-          unit={t("runResult.unitRps")}
-        />
-        <SeriesChart
-          series={[
-            {
-              label: t("runResult.chartP95"),
-              color: "#7c3aed",
-              values: run.series.map((point) => point.p95_ms),
-            },
-            {
-              label: t("runResult.chartP99"),
-              color: "#db2777",
-              values: run.series.map((point) => point.p99_ms),
-            },
-          ]}
-          times={times}
-          xMaxMs={xMaxMs}
-          stages={stageBands}
-          unit={t("runResult.unitMs")}
-        />
-        <SeriesChart
-          series={[
-            {
-              label: t("runResult.chartErrorRate"),
-              color: "#dc2626",
-              values: run.series.map((point) => point.error_rate * 100),
-            },
-          ]}
-          times={times}
-          xMaxMs={xMaxMs}
-          stages={stageBands}
-          unit="%"
-        />
+      <div
+        className="flex flex-wrap items-center gap-1 border-b border-slate-200 pb-1"
+        role="tablist"
+        aria-label={t("runResult.tabsAria")}
+      >
+        {TABS.map(({ key, labelKey }) => (
+          <button
+            key={key}
+            id={`run-result-tab-${key}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            aria-controls={`run-result-panel-${key}`}
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs ${
+              tab === key
+                ? "bg-slate-800 text-white"
+                : "border border-slate-200 text-slate-600 hover:bg-slate-50"
+            }`}
+            onClick={() => setTab(key)}
+          >
+            {t(labelKey)}
+            {key === "errors" && totalErrors > 0 ? (
+              <span
+                className={`rounded px-1 text-[10px] ${
+                  tab === key
+                    ? "bg-white/20 text-white"
+                    : "bg-red-50 text-red-600"
+                }`}
+              >
+                {totalErrors}
+              </span>
+            ) : null}
+          </button>
+        ))}
       </div>
 
-      <div className="rounded-lg border border-slate-200 bg-white p-3">
-        <div className="mb-2 text-xs font-medium text-slate-500">
-          {t("runResult.operationBreakdown")}
-        </div>
-        <div className="mb-1 text-[11px] text-slate-400">
-          {t("runResult.operationNote")}
-        </div>
-        {rows.length === 0 ? (
-          <div className="py-2 text-xs text-slate-400">
-            {t("runResult.noOperationData")}
+      {tab === "overview" ? (
+        <div
+          id="run-result-panel-overview"
+          role="tabpanel"
+          aria-labelledby="run-result-tab-overview"
+          className="space-y-3"
+        >
+          <div className="grid gap-2 md:grid-cols-2">
+            <SeriesChart
+              series={[
+                {
+                  label: t("runResult.chartTargetVus"),
+                  color: "#94a3b8",
+                  values: targetVus,
+                  dashed: true,
+                },
+                {
+                  label: t("runResult.chartActiveVus"),
+                  color: "#0284c7",
+                  values: activeVus,
+                },
+              ]}
+              times={times}
+              xMaxMs={xMaxMs}
+              stages={stageBands}
+              showStageLabels
+              unit={t("runResult.unitVus")}
+            />
+            <SeriesChart
+              series={[
+                {
+                  label: t("runResult.chartTps"),
+                  color: "#0284c7",
+                  values: run.series.map((point) =>
+                    scenarioMode ? (point.tps ?? 0) : point.rps,
+                  ),
+                },
+                ...(scenarioMode
+                  ? [
+                      {
+                        label: t("runResult.chartCallRps"),
+                        color: "#94a3b8",
+                        values: run.series.map((point) => point.rps),
+                        dashed: true,
+                      },
+                    ]
+                  : []),
+              ]}
+              times={times}
+              xMaxMs={xMaxMs}
+              stages={stageBands}
+              unit={t("runResult.unitTps")}
+            />
+            <SeriesChart
+              series={[
+                {
+                  label: t("runResult.chartP95"),
+                  color: "#7c3aed",
+                  values: run.series.map((point) => point.p95_ms),
+                },
+                {
+                  label: t("runResult.chartP99"),
+                  color: "#db2777",
+                  values: run.series.map((point) => point.p99_ms),
+                },
+              ]}
+              times={times}
+              xMaxMs={xMaxMs}
+              stages={stageBands}
+              unit={t("runResult.unitMs")}
+            />
+            <SeriesChart
+              series={[
+                {
+                  label: t("runResult.chartErrorRate"),
+                  color: "#dc2626",
+                  values: run.series.map((point) => point.error_rate * 100),
+                },
+              ]}
+              times={times}
+              xMaxMs={xMaxMs}
+              stages={stageBands}
+              unit="%"
+            />
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="text-[11px] text-slate-400">
-                <tr>
-                  <th className="py-1 pr-3">{t("runResult.colCase")}</th>
-                  <th className="py-1 pr-3">{t("runResult.colConfigured")}</th>
-                  <th className="py-1 pr-3">{t("runResult.colTotalActual")}</th>
-                  <th className="py-1 pr-3">{t("runResult.colOk")}</th>
-                  <th className="py-1 pr-3">{t("runResult.colErrors")}</th>
-                  <th className="py-1 pr-3">{t("runResult.colSuccessRate")}</th>
-                  <th className="py-1 pr-3">{t("runResult.colAvg")}</th>
-                  <th className="py-1 pr-3">{t("runResult.colP95")}</th>
-                  <th className="py-1">{t("runResult.colP99")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => {
-                  const eligible = row.summary?.eligible ?? 0;
-                  const total = row.summary?.total ?? 0;
-                  const canceled = row.summary?.canceled ?? 0;
-                  const configuredText =
-                    row.configured && configuredUnits.length > 0
-                      ? formatPercent(
-                          (configuredUnitByCase.get(row.caseId) ?? 0) /
-                            SHARE_UNITS,
-                        )
-                      : "-";
-                  const actualText = hasSamples
-                    ? formatPercent(eligible / summary.eligible)
-                    : "-";
-                  return (
-                    <tr key={row.caseId} className="border-t border-slate-100">
-                      <td className="py-1 pr-3 text-slate-700">{row.name}</td>
-                      <td className="py-1 pr-3">
-                        <div>{configuredText}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {row.configured
-                            ? t("runResult.weight", { weight: row.weight })
-                            : "-"}
-                        </div>
-                      </td>
-                      <td className="py-1 pr-3">
-                        <div>{total}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {t("runResult.actual", { value: actualText })}
-                          {canceled > 0
-                            ? t("runResult.canceledSuffix", {
-                                count: canceled,
-                              })
-                            : ""}
-                        </div>
-                      </td>
-                      <td className="py-1 pr-3 text-emerald-600">
-                        {row.summary?.ok ?? 0}
-                      </td>
-                      <td className="py-1 pr-3 text-red-600">
-                        {row.summary?.errors ?? 0}
-                      </td>
-                      <td className="py-1 pr-3">
-                        {eligible > 0
-                          ? formatPercent(row.summary?.success_rate ?? 0)
-                          : "-"}
-                      </td>
-                      <td className="py-1 pr-3">
-                        {eligible > 0
-                          ? `${(row.summary?.avg_ms ?? 0).toFixed(1)}ms`
-                          : "-"}
-                      </td>
-                      <td className="py-1 pr-3">
-                        {eligible > 0 ? `${row.summary?.p95_ms ?? 0}ms` : "-"}
-                      </td>
-                      <td className="py-1">
-                        {eligible > 0 ? `${row.summary?.p99_ms ?? 0}ms` : "-"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
 
-      <div className="grid gap-2 md:grid-cols-2">
-        <div className="rounded-lg border border-slate-200 bg-white p-3">
-          <div className="mb-2 text-xs font-medium text-slate-500">
-            {t("runResult.errorSamples")}
-          </div>
-          <div className="max-h-48 space-y-1 overflow-y-auto text-[11px]">
-            {run.errors.length === 0 ? (
-              <div className="text-slate-400">
-                {t("runResult.noErrorSamples")}
+          {scenarioMode ? (
+            <div className="rounded-lg border border-slate-200 bg-white p-3">
+              <div className="mb-2 flex flex-wrap items-baseline gap-2 text-xs font-medium text-slate-500">
+                <span>{t("runResult.scenarioBreakdown")}</span>
+                <span className="text-[11px] font-normal text-slate-400">
+                  {t("runResult.scenarioSummary", {
+                    total: summary.scenario_total ?? 0,
+                    rate: formatPercent(summary.scenario_success_rate ?? 0),
+                  })}
+                </span>
+              </div>
+              <div className="mb-1 text-[11px] text-slate-400">
+                {t("runResult.scenarioNote")}
+              </div>
+              {scenarioSummaries.length === 0 ? (
+                <div className="py-2 text-xs text-slate-400">
+                  {t("runResult.noScenarioData")}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-[11px] text-slate-400">
+                      <tr>
+                        <th className="py-1 pr-3">{t("runResult.colScenario")}</th>
+                        <th className="py-1 pr-3">{t("runResult.colSteps")}</th>
+                        <th className="py-1 pr-3">
+                          {t("runResult.colConfigured")}
+                        </th>
+                        <th className="py-1 pr-3">
+                          {t("runResult.colTotalActual")}
+                        </th>
+                        <th className="py-1 pr-3">
+                          {t("runResult.colSuccessRate")}
+                        </th>
+                        <th className="py-1 pr-3">{t("runResult.colTps")}</th>
+                        <th className="py-1 pr-3">{t("runResult.colAvg")}</th>
+                        <th className="py-1 pr-3">{t("runResult.colP95")}</th>
+                        <th className="py-1">{t("runResult.colP99")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {scenarioSummaries.map((scenario) => {
+                        const eligible =
+                          scenario.total - scenario.canceled;
+                        const configured =
+                          scenarioWeightTotal > 0
+                            ? formatPercent(
+                                scenario.weight / scenarioWeightTotal,
+                              )
+                            : "-";
+                        return (
+                          <tr
+                            key={scenario.scenario_id}
+                            className="border-t border-slate-100"
+                          >
+                            <td className="py-1 pr-3 text-slate-700">
+                              {scenario.name}
+                            </td>
+                            <td className="py-1 pr-3 text-slate-500">
+                              {scenario.steps}
+                            </td>
+                            <td className="py-1 pr-3">
+                              <div>{configured}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {t("runResult.weight", {
+                                  weight: scenario.weight,
+                                })}
+                              </div>
+                            </td>
+                            <td className="py-1 pr-3">
+                              <div>{scenario.total}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {scenario.canceled > 0
+                                  ? t("runResult.canceledSuffix", {
+                                      count: scenario.canceled,
+                                    })
+                                  : "-"}
+                              </div>
+                            </td>
+                            <td className="py-1 pr-3">
+                              {eligible > 0
+                                ? formatPercent(scenario.success_rate)
+                                : "-"}
+                            </td>
+                            <td className="py-1 pr-3 tabular-nums">
+                              {scenario.tps.toFixed(2)}
+                            </td>
+                            <td className="py-1 pr-3">
+                              {eligible > 0
+                                ? `${scenario.avg_ms.toFixed(1)}ms`
+                                : "-"}
+                            </td>
+                            <td className="py-1 pr-3">
+                              {eligible > 0 ? `${scenario.p95_ms}ms` : "-"}
+                            </td>
+                            <td className="py-1">
+                              {eligible > 0 ? `${scenario.p99_ms}ms` : "-"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          <div className="rounded-lg border border-slate-200 bg-white p-3">
+            <div className="mb-2 text-xs font-medium text-slate-500">
+              {t("runResult.operationBreakdown")}
+            </div>
+            <div className="mb-1 text-[11px] text-slate-400">
+              {t("runResult.operationNote")}
+            </div>
+            {rows.length === 0 ? (
+              <div className="py-2 text-xs text-slate-400">
+                {t("runResult.noOperationData")}
               </div>
             ) : (
-              run.errors.map((error, index) => (
-                <div key={`${error.at}-${index}`} className="text-red-600">
-                  {error.case_name} · {error.status} · {error.duration_ms}ms ·{" "}
-                  {error.message}
-                </div>
-              ))
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-[11px] text-slate-400">
+                    <tr>
+                      <th className="py-1 pr-3">{t("runResult.colCase")}</th>
+                      <th className="py-1 pr-3">
+                        {t("runResult.colConfigured")}
+                      </th>
+                      <th className="py-1 pr-3">
+                        {t("runResult.colTotalActual")}
+                      </th>
+                      <th className="py-1 pr-3">{t("runResult.colOk")}</th>
+                      <th className="py-1 pr-3">{t("runResult.colErrors")}</th>
+                      <th className="py-1 pr-3">
+                        {t("runResult.colSuccessRate")}
+                      </th>
+                      <th className="py-1 pr-3">{t("runResult.colAvg")}</th>
+                      <th className="py-1 pr-3">{t("runResult.colP95")}</th>
+                      <th className="py-1">{t("runResult.colP99")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row) => {
+                      const eligible = row.summary?.eligible ?? 0;
+                      const total = row.summary?.total ?? 0;
+                      const canceled = row.summary?.canceled ?? 0;
+                      const configuredText =
+                        !scenarioMode &&
+                        row.configured &&
+                        configuredUnits.length > 0
+                          ? formatPercent(
+                              (configuredUnitByCase.get(row.caseId) ?? 0) /
+                                SHARE_UNITS,
+                            )
+                          : "-";
+                      const actualText = hasSamples
+                        ? formatPercent(eligible / summary.eligible)
+                        : "-";
+                      return (
+                        <tr
+                          key={row.caseId}
+                          className="border-t border-slate-100"
+                        >
+                          <td className="py-1 pr-3 text-slate-700">
+                            {row.name}
+                          </td>
+                          <td className="py-1 pr-3">
+                            <div>{configuredText}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {row.configured && !scenarioMode
+                                ? t("runResult.weight", { weight: row.weight })
+                                : "-"}
+                            </div>
+                          </td>
+                          <td className="py-1 pr-3">
+                            <div>{total}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {t("runResult.actual", { value: actualText })}
+                              {canceled > 0
+                                ? t("runResult.canceledSuffix", {
+                                    count: canceled,
+                                  })
+                                : ""}
+                            </div>
+                          </td>
+                          <td className="py-1 pr-3 text-emerald-600">
+                            {row.summary?.ok ?? 0}
+                          </td>
+                          <td className="py-1 pr-3 text-red-600">
+                            {row.summary?.errors ?? 0}
+                          </td>
+                          <td className="py-1 pr-3">
+                            {eligible > 0
+                              ? formatPercent(row.summary?.success_rate ?? 0)
+                              : "-"}
+                          </td>
+                          <td className="py-1 pr-3">
+                            {eligible > 0
+                              ? `${(row.summary?.avg_ms ?? 0).toFixed(1)}ms`
+                              : "-"}
+                          </td>
+                          <td className="py-1 pr-3">
+                            {eligible > 0
+                              ? `${row.summary?.p95_ms ?? 0}ms`
+                              : "-"}
+                          </td>
+                          <td className="py-1">
+                            {eligible > 0
+                              ? `${row.summary?.p99_ms ?? 0}ms`
+                              : "-"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
-          <div className="mb-2 text-xs font-medium text-slate-500">
-            {t("runResult.environment")}
+      ) : tab === "errors" ? (
+        <div
+          id="run-result-panel-errors"
+          role="tabpanel"
+          aria-labelledby="run-result-tab-errors"
+          className="rounded-lg border border-slate-200 bg-white p-3"
+        >
+          <div className="mb-2 flex flex-wrap items-baseline gap-2">
+            <span className="text-xs font-medium text-slate-500">
+              {t("runResult.errorSamples")}
+            </span>
+            {run.errors.length > 0 ? (
+              <span className="text-[11px] text-slate-400">
+                {t("runResult.errorSamplesSummary", {
+                  total: totalErrors,
+                  samples: run.errors.length,
+                })}
+              </span>
+            ) : null}
           </div>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-600">
-            <span>{t("runResult.appVersion")}</span>
-            <span>{run.manifest.app_version}</span>
-            <span>{t("runResult.transport")}</span>
-            <span>{run.manifest.transport}</span>
-            <span>{t("runResult.protocol")}</span>
-            <span>{run.manifest.protocol_version}</span>
-            <span>{t("runResult.lifecycle")}</span>
-            <span>{run.manifest.lifecycle}</span>
-            <span>{t("runResult.capabilityHash")}</span>
-            <span className="truncate">{run.manifest.capability_hash}</span>
-            <span>{t("runResult.startedAt")}</span>
-            <span>{formatDate(run.started_at)}</span>
-            <span>{t("runResult.finishedAt")}</span>
-            <span>{run.finished_at ? formatDate(run.finished_at) : "-"}</span>
-          </div>
-          {run.manifest.capability_stale ? (
-            <div className="mt-2 text-amber-600">{t("runResult.stale")}</div>
-          ) : null}
+          {run.errors.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-400">
+              {t("runResult.noErrorSamples")}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-[11px] text-slate-400">
+                  <tr>
+                    <th className="py-1 pr-3">{t("runResult.errorColTime")}</th>
+                    <th className="py-1 pr-3">
+                      {scenarioMode
+                        ? t("runResult.errorColScenarioCase")
+                        : t("runResult.errorColCase")}
+                    </th>
+                    <th className="py-1 pr-3">
+                      {t("runResult.errorColStatus")}
+                    </th>
+                    <th className="py-1 pr-3">
+                      {t("runResult.errorColDuration")}
+                    </th>
+                    <th className="py-1">{t("runResult.errorColMessage")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {run.errors.map((error, index) => (
+                    <tr
+                      key={`${error.at}-${index}`}
+                      className="border-t border-slate-100 align-top"
+                    >
+                      <td className="whitespace-nowrap py-1 pr-3 text-slate-500">
+                        {formatTime(error.at, locale)}
+                      </td>
+                      <td className="whitespace-nowrap py-1 pr-3 text-slate-700">
+                        {error.scenario_name
+                          ? `${error.scenario_name} · ${error.case_name}`
+                          : error.case_name}
+                      </td>
+                      <td
+                        className={`whitespace-nowrap py-1 pr-3 ${
+                          error.status === "canceled"
+                            ? "text-slate-500"
+                            : "text-red-600"
+                        }`}
+                      >
+                        {t(CALL_STATUS_KEY[error.status])}
+                      </td>
+                      <td className="whitespace-nowrap py-1 pr-3 text-slate-500">
+                        {error.duration_ms}ms
+                      </td>
+                      <td className="break-words py-1 text-red-600">
+                        {error.message}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-      </div>
+      ) : (
+        <div
+          id="run-result-panel-info"
+          role="tabpanel"
+          aria-labelledby="run-result-tab-info"
+          className="grid gap-2 md:grid-cols-2"
+        >
+          <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
+            <div className="mb-2 text-xs font-medium text-slate-500">
+              {t("runResult.environment")}
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-600">
+              <span>{t("runResult.appVersion")}</span>
+              <span>{run.manifest.app_version}</span>
+              <span>{t("runResult.transport")}</span>
+              <span>{run.manifest.transport}</span>
+              <span>{t("runResult.protocol")}</span>
+              <span>{run.manifest.protocol_version}</span>
+              <span>{t("runResult.lifecycle")}</span>
+              <span>{run.manifest.lifecycle}</span>
+              <span>{t("runResult.capabilityHash")}</span>
+              <span className="truncate">{run.manifest.capability_hash}</span>
+              <span>{t("runResult.capabilityCounts")}</span>
+              <span>
+                {t("runResult.capabilityCountsValue", {
+                  tools: run.manifest.tool_count,
+                  resources: run.manifest.resource_count,
+                  templates: run.manifest.template_count,
+                  prompts: run.manifest.prompt_count,
+                })}
+              </span>
+              <span>{t("runResult.startedAt")}</span>
+              <span>{formatDate(run.started_at)}</span>
+              <span>{t("runResult.finishedAt")}</span>
+              <span>{run.finished_at ? formatDate(run.finished_at) : "-"}</span>
+            </div>
+            {run.manifest.capability_stale ? (
+              <div className="mt-2 text-amber-600">{t("runResult.stale")}</div>
+            ) : null}
+            {run.manifest.production ? (
+              <div className="mt-2 text-amber-600">
+                {t("runResult.production")}
+              </div>
+            ) : null}
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
+            <div className="mb-2 text-xs font-medium text-slate-500">
+              {t("runResult.runConfig")}
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-600">
+              <span>{t("runResult.configSessionMode")}</span>
+              <span>
+                {run.profile.session_mode === "shared"
+                  ? t("profileDialog.sessionShared")
+                  : t("profileDialog.sessionPerVu")}
+              </span>
+              <span>{t("runResult.configThinkTime")}</span>
+              <span>{thinkTime}</span>
+              <span>{t("runResult.configTimeout")}</span>
+              <span>{run.profile.timeout_secs}s</span>
+              <span>{t("runResult.configAbort")}</span>
+              <span>{abortText}</span>
+              <span>{t("runResult.configAuthorization")}</span>
+              <span>
+                {t("runResult.configAuthValue", {
+                  write: run.profile.allow_write ? yes : no,
+                  unknown: run.profile.allow_unknown ? yes : no,
+                })}
+              </span>
+              <span>{t("runResult.configSeed")}</span>
+              <span>{run.profile.seed}</span>
+            </div>
+            <div className="mt-2 text-[11px] text-slate-600">
+              <div className="mb-1 text-slate-400">
+                {t("runResult.configStages")}
+              </div>
+              <div className="space-y-0.5">
+                {run.profile.stages.map((stage, index) => (
+                  <div key={index}>
+                    {t("runResult.configStageLine", {
+                      index: index + 1,
+                      secs: stage.duration_secs,
+                      vus: stage.target_vus,
+                      ramp: stage.ramp_secs,
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="mt-2 text-[11px] text-slate-400">
+              {t("runResult.configOperationCount", {
+                count: operationCount,
+              })}
+            </div>
+            {scenarioMode ? (
+              <div className="mt-1 text-[11px] text-slate-400">
+                {t("runResult.configScenarioCount", {
+                  count: run.profile.scenarios?.length ?? 0,
+                })}
+              </div>
+            ) : null}
+            <div className="mt-1 text-[11px] text-slate-400">
+              {t("runResult.riskSummaryValue", {
+                readOnly: run.manifest.risk_summary.read_only,
+                write: run.manifest.risk_summary.write,
+                unknown: run.manifest.risk_summary.unknown,
+                destructive: run.manifest.risk_summary.destructive,
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { LoadTest } from "./pages/LoadTest";
 import { Reports } from "./pages/Reports";
 import { ToastContainer } from "./components/Toast";
 import { InputRequestHost } from "./components/InputRequestHost";
+import { ConnectionAutoReconnect } from "./components/ConnectionAutoReconnect";
 import { useT } from "./i18n";
 
 /** 监听 Rust 侧事件：连接状态变化驱动服务器列表刷新 */
@@ -99,6 +100,7 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <HashRouter>
         <TauriEvents />
+        <ConnectionAutoReconnect />
         <Layout />
         <InputRequestHost />
         <ToastContainer />

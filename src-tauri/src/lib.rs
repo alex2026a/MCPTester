@@ -7,8 +7,8 @@ mod commands;
 pub mod core;
 mod credentials;
 pub mod i18n;
-mod logging;
 pub mod loadtest;
+mod logging;
 pub mod mcp;
 pub mod storage;
 pub mod testing;
@@ -23,6 +23,51 @@ use mcp::models::RuntimeSettings;
 /// setup 闭包错误转换辅助
 fn setup_error(e: impl std::fmt::Display) -> Box<dyn std::error::Error> {
     e.to_string().into()
+}
+
+/// headless 启动自检。
+///
+/// 仅验证数据目录解析、日志初始化与数据库迁移；不启动 Tauri/WebView2，
+/// 不初始化凭据、配置文件 seed、事件转发或自动连接。仅用于打包 smoke，
+/// 要求显式设置 `MCPTESTER_DATA_DIR`。
+pub fn smoke_test() -> std::process::ExitCode {
+    match run_smoke_test() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("MCPTESTER_SMOKE_FAILED: {error:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_smoke_test() -> anyhow::Result<()> {
+    let env_dir = std::env::var_os("MCPTESTER_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or_else(|| anyhow::anyhow!("smoke-test requires MCPTESTER_DATA_DIR"))?;
+    let exe = std::env::current_exe()?;
+    let exe_dir = exe
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("cannot locate exe directory"))?;
+
+    // env 分支会提前返回，app_data 参数仅作占位。
+    let paths = bootstrap::paths::resolve(
+        exe_dir,
+        std::path::Path::new("."),
+        std::path::Path::new("."),
+        Some(&env_dir),
+    )?;
+    let _log_guard = logging::init(&paths.log_dir)?;
+
+    let db = storage::Database::open(&paths.data_dir.join("mcptester.db"))?;
+    db.migrate()?;
+
+    tracing::info!(
+        data_dir = %paths.data_dir.display(),
+        source = paths.source.as_str(),
+        "MCPTESTER_SMOKE_OK"
+    );
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -177,6 +222,7 @@ pub fn run() {
             commands::call::probe_server,
             commands::history::list_call_records,
             commands::history::list_recent_call_params,
+            commands::history::list_param_history,
             commands::history::get_call_params,
             commands::history::get_call_record,
             commands::history::get_full_result_path,
@@ -304,7 +350,13 @@ fn run_retention_cleanup(state: &AppState) {
         Ok((records, files, runs, load_runs))
             if records > 0 || files > 0 || runs > 0 || load_runs > 0 =>
         {
-            tracing::info!(records, files, runs, load_runs, "历史/测试/压测保留清理完成");
+            tracing::info!(
+                records,
+                files,
+                runs,
+                load_runs,
+                "历史/测试/压测保留清理完成"
+            );
         }
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "历史/测试/压测保留清理失败"),

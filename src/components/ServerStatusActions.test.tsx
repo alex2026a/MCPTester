@@ -87,7 +87,7 @@ describe("ServerStatusActions", () => {
     expect(screen.queryByText(/现代世代/)).not.toBeInTheDocument();
   });
 
-  it("OAuth 401 提示到服务器页登录（v0.3.0）", () => {
+  it("OAuth 401 提示到服务器页登录且不显示重连（v0.3.0）", () => {
     renderActions(
       server({
         state: "error",
@@ -95,5 +95,29 @@ describe("ServerStatusActions", () => {
       }),
     );
     expect(screen.getByText(/请到「服务器」页处理/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "重连" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("可重试错误显示重连，非可重试错误不显示按钮", () => {
+    const { unmount } = renderActions(
+      server({
+        state: "error",
+        error: { kind: "transport_failed", message: "无法连接服务器" },
+      }),
+    );
+    expect(screen.getByRole("button", { name: "重连" })).toBeInTheDocument();
+    unmount();
+
+    renderActions(
+      server({
+        state: "error",
+        error: { kind: "config", message: "配置错误" },
+      }),
+    );
+    expect(
+      screen.queryByRole("button", { name: "重连" }),
+    ).not.toBeInTheDocument();
   });
 });

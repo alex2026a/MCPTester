@@ -1,0 +1,28 @@
+{
+  "id": "srv-1",
+  "name": "Demo Server",
+  "transport": "stdio",
+  "stdio": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "@modelcontextprotocol/server-filesystem"
+    ],
+    "env": [
+      {
+        "key": "DEMO_ENV",
+        "value": "1",
+        "secret": false
+      }
+    ],
+    "cwd": "D:\\demo",
+    "shell_wrap": "never"
+  },
+  "http": null,
+  "protocol_version_pin": "2025-11-25",
+  "enabled": true,
+  "tags": [],
+  "created_at": "2026-01-02T03:04:05Z",
+  "updated_at": "2026-01-02T03:04:06Z",
+  "last_connected_at": null
+}

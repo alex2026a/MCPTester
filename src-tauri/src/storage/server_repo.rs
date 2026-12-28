@@ -132,7 +132,11 @@ pub fn reorder(conn: &mut Connection, ids: &[String]) -> anyhow::Result<()> {
 }
 
 /// 更新最后连接时间
-pub fn set_last_connected(conn: &Connection, id: &str, at: chrono::DateTime<chrono::Utc>) -> anyhow::Result<()> {
+pub fn set_last_connected(
+    conn: &Connection,
+    id: &str,
+    at: chrono::DateTime<chrono::Utc>,
+) -> anyhow::Result<()> {
     conn.execute(
         "UPDATE servers SET last_connected_at = ?2 WHERE id = ?1",
         rusqlite::params![id, at.to_rfc3339()],
@@ -212,7 +216,12 @@ pub fn delete_credentials(conn: &Connection, server_id: &str) -> anyhow::Result<
 }
 
 /// 删除单条凭据索引
-pub fn delete_credential(conn: &Connection, server_id: &str, kind: &str, name: &str) -> anyhow::Result<()> {
+pub fn delete_credential(
+    conn: &Connection,
+    server_id: &str,
+    kind: &str,
+    name: &str,
+) -> anyhow::Result<()> {
     conn.execute(
         "DELETE FROM credentials WHERE server_id = ?1 AND kind = ?2 AND name = ?3",
         rusqlite::params![server_id, kind, name],

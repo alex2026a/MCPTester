@@ -37,12 +37,8 @@ impl std::fmt::Display for AppError {
                 i18n::ta("core.credential_failed", &[("error", error.clone())])
             }
             AppError::CredentialNotFound => i18n::t("core.credential_not_found"),
-            AppError::Database(error) => {
-                i18n::ta("core.database", &[("error", error.clone())])
-            }
-            AppError::Io(error) => {
-                i18n::ta("core.io", &[("error", error.to_string())])
-            }
+            AppError::Database(error) => i18n::ta("core.database", &[("error", error.clone())]),
+            AppError::Io(error) => i18n::ta("core.io", &[("error", error.to_string())]),
         };
         formatter.write_str(&text)
     }

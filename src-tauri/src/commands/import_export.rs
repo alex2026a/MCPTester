@@ -10,10 +10,10 @@ use serde_json::{Map, Value};
 use tauri::State;
 
 use crate::commands::AppState;
-use crate::i18n;
 use crate::commands::server::{
     SecretAction, SecretInput, SecretKindInput, ServerDraft, add_server_inner,
 };
+use crate::i18n;
 use crate::mcp::models::{HttpConfig, KeyValue, ServerConfig, ShellWrap, TransportKind};
 use crate::storage::server_repo;
 
@@ -48,15 +48,23 @@ pub async fn import_servers_from_file(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<ImportReport, String> {
-    let json =
-        std::fs::read_to_string(&path).map_err(|e| i18n::ta("import_export.read_file_failed", &[("path", path.clone()), ("error", e.to_string())]))?;
+    let json = std::fs::read_to_string(&path).map_err(|e| {
+        i18n::ta(
+            "import_export.read_file_failed",
+            &[("path", path.clone()), ("error", e.to_string())],
+        )
+    })?;
     import_servers_inner(&state, &json).await
 }
 
 async fn import_servers_inner(state: &AppState, json: &str) -> Result<ImportReport, String> {
-    let root: Value = serde_json::from_str(json).map_err(|e| i18n::ta("import_export.json_parse_failed", &[("error", e.to_string())]))?;
-    let entries = detect_entries(&root)
-        .ok_or_else(|| i18n::t("import_export.unknown_format"))?;
+    let root: Value = serde_json::from_str(json).map_err(|e| {
+        i18n::ta(
+            "import_export.json_parse_failed",
+            &[("error", e.to_string())],
+        )
+    })?;
+    let entries = detect_entries(&root).ok_or_else(|| i18n::t("import_export.unknown_format"))?;
 
     let mut report = ImportReport {
         added: 0,
@@ -180,7 +188,12 @@ pub(crate) fn build_draft_with_options(
             TransportKind::StreamableHttp
         }
         Some("sse") => TransportKind::Sse,
-        Some(other) => return Err(i18n::ta("import_export.unsupported_transport", &[("transport", other.to_string())])),
+        Some(other) => {
+            return Err(i18n::ta(
+                "import_export.unsupported_transport",
+                &[("transport", other.to_string())],
+            ));
+        }
         None if has_command => TransportKind::Stdio,
         None if has_url => TransportKind::Sse, // 未标 type 的 URL 条目按旧协议处理
         None => return Err(i18n::t("import_export.missing_command_or_url")),
@@ -405,7 +418,12 @@ fn build_export(servers: &[ServerConfig], format: &str) -> Result<String, String
     let body = match format {
         "claude" => serde_json::json!({ "mcpServers": map }),
         "vscode" => serde_json::json!({ "servers": map }),
-        other => return Err(i18n::ta("import_export.unsupported_export_format", &[("format", other.to_string())])),
+        other => {
+            return Err(i18n::ta(
+                "import_export.unsupported_export_format",
+                &[("format", other.to_string())],
+            ));
+        }
     };
     let mut root = body;
     if let Some(object) = root.as_object_mut() {
