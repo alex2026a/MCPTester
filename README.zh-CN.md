@@ -15,7 +15,7 @@
   <a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 2024" /></a>
   <a href="https://modelcontextprotocol.io/"><img src="assets/badges/mcp.svg" alt="MCP 2026-07-28" /></a>
   <a href="#系统要求"><img src="assets/badges/windows.svg" alt="Windows 10/11" /></a>
-  <a href="../../releases"><img src="assets/badges/version.svg" alt="version 0.8.12" /></a>
+  <a href="../../releases"><img src="assets/badges/version.svg" alt="version 0.8.13" /></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
 </p>
 
@@ -42,7 +42,7 @@ MCP Tester 是一款面向 **Model Context Protocol（MCP）** 的 Windows 桌�
 - **本地优先** —— 无账号、无遥测、无云同步；安装版的敏感值进入系统凭据库，便携版数据放在可执行文件旁。MIT 开源。
 
 > [!NOTE]
-> 当前版本为 **v0.8.12**，以 Windows 为主要发布平台；界面提供简体中文与 English，全新安装默认英文。项目仍在快速迭代中。
+> 当前版本为 **v0.8.13**，以 Windows 为主要发布平台；界面提供简体中文与 English，全新安装默认英文。项目仍在快速迭代中。
 
 ## 核心功能
 

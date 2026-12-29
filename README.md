@@ -15,7 +15,7 @@
   <a href="https://www.rust-lang.org/"><img src="assets/badges/rust.svg" alt="Rust 2024" /></a>
   <a href="https://modelcontextprotocol.io/"><img src="assets/badges/mcp.svg" alt="MCP 2026-07-28" /></a>
   <a href="#requirements"><img src="assets/badges/windows.svg" alt="Windows 10/11" /></a>
-  <a href="../../releases"><img src="assets/badges/version.svg" alt="version 0.8.12" /></a>
+  <a href="../../releases"><img src="assets/badges/version.svg" alt="version 0.8.13" /></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
 </p>
 
@@ -42,7 +42,7 @@ MCP Tester is a Windows desktop client for testing **Model Context Protocol (MCP
 - **Local-first** — no account, no telemetry, no cloud sync; secrets stay in the OS keychain (installed) or next to the executable (portable). MIT licensed.
 
 > [!NOTE]
-> Current version: **v0.8.12**. Windows is the primary release target. The UI ships in Simplified Chinese and English, and fresh installs default to English. The project is under active development.
+> Current version: **v0.8.13**. Windows is the primary release target. The UI ships in Simplified Chinese and English, and fresh installs default to English. The project is under active development.
 
 ## Features
 
