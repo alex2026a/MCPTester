@@ -238,13 +238,36 @@ jobs:
       - name: Build universal DMG
         run: pnpm tauri build --target universal-apple-darwin --bundles dmg
 
+      - name: Stage macOS artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rm -rf release-artifacts
+          mkdir -p release-artifacts
+          # 只取第一个有产物的候选目录，避免两个目录同时存在时混入不同架构的 DMG。
+          for dir in \
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg \
+            src-tauri/target/release/bundle/dmg; do
+            matches=("$dir"/*.dmg)
+            if (( ${#matches[@]} > 0 )); then
+              echo "收集 macOS 产物：$dir"
+              cp "${matches[@]}" release-artifacts/
+              break
+            fi
+          done
+          staged=(release-artifacts/*.dmg)
+          if (( ${#staged[@]} == 0 )); then
+            echo "缺少 macOS 产物：未找到 *.dmg" >&2
+            exit 1
+          fi
+          ls -l release-artifacts
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: |
-            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            src-tauri/target/release/bundle/dmg/*.dmg
+          path: release-artifacts/*.dmg
           if-no-files-found: error
           retention-days: 7
 
@@ -296,13 +319,31 @@ jobs:
       - name: Build deb and AppImage
         run: pnpm tauri build --bundles deb,appimage
 
+      - name: Stage Linux artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rm -rf release-artifacts
+          mkdir -p release-artifacts
+          debs=(src-tauri/target/release/bundle/deb/*.deb)
+          appimages=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          if (( ${#debs[@]} == 0 )); then
+            echo "缺少 Linux 产物：未找到 *.deb" >&2
+            exit 1
+          fi
+          if (( ${#appimages[@]} == 0 )); then
+            echo "缺少 Linux 产物：未找到 *.AppImage" >&2
+            exit 1
+          fi
+          cp "${debs[@]}" "${appimages[@]}" release-artifacts/
+          ls -l release-artifacts
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/appimage/*.AppImage
+          path: release-artifacts/*
           if-no-files-found: error
           retention-days: 7
 
@@ -326,7 +367,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
           cd dist
+          missing=()
+          for pattern in '*.msi' '*.zip' '*.dmg' '*.AppImage' '*.deb'; do
+            if ! compgen -G "$pattern" > /dev/null; then
+              missing+=("$pattern")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "缺少发布产物：${missing[*]}" >&2
+            echo "当前 dist 内容：" >&2
+            find . -type f | sort >&2
+            exit 1
+          fi
           files=(*.msi *.zip *.dmg *.AppImage *.deb)
           sha256sum "${files[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
